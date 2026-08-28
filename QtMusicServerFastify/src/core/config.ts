@@ -26,6 +26,8 @@ export interface AppConfig {
   catalogRescanSeconds: number;
   securityDatabasePath: string;
   protocolVersion: number;
+  adminPort: number;
+  mdnsEnabled: boolean;
   publicBaseUrl: string;
   serverIdentity: ServerIdentityConfig;
   mysql: MySqlConfig;
@@ -67,6 +69,8 @@ export function loadConfig(): AppConfig {
       resolve(dataDir, 'devices.db')
     )),
     protocolVersion: Math.max(1, numberEnv('QTMUSIC_PROTOCOL_VERSION', 1)),
+    adminPort: Math.max(1, numberEnv('QTMUSIC_ADMIN_PORT', 9002)),
+    mdnsEnabled: boolEnv('QTMUSIC_MDNS_ENABLED', true),
     publicBaseUrl: env('QTMUSIC_PUBLIC_BASE_URL', `https://${host}:${port}`),
     serverIdentity: {
       serverIdPath: resolve(env('QTMUSIC_SERVER_ID_PATH', resolve(dataDir, 'server-id'))),
