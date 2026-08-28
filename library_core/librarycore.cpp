@@ -18,7 +18,7 @@
 
 namespace
 {
-constexpr int kSchemaVersion = 1;
+constexpr int kSchemaVersion = 2;
 constexpr int kFingerprintChunkSize = 64 * 1024;
 constexpr int kHistoryLimit = 500;
 
@@ -108,6 +108,8 @@ QString rootKindText(LibraryRootKind kind)
         return QStringLiteral("managed");
     case LibraryRootKind::Removable:
         return QStringLiteral("removable");
+    case LibraryRootKind::Remote:
+        return QStringLiteral("remote");
     case LibraryRootKind::Reference:
     default:
         return QStringLiteral("reference");
@@ -124,6 +126,10 @@ LibraryRootKind rootKindFromText(const QString& text)
     {
         return LibraryRootKind::Removable;
     }
+    if (text == QStringLiteral("remote"))
+    {
+        return LibraryRootKind::Remote;
+    }
     return LibraryRootKind::Reference;
 }
 
@@ -139,6 +145,44 @@ bool execute(QSqlDatabase& database, const QString& sql, QString* errorMessage)
         *errorMessage = query.lastError().text();
     }
     return false;
+}
+
+bool columnExists(
+    QSqlDatabase& database,
+    const QString& tableName,
+    const QString& columnName)
+{
+    QSqlQuery query(database);
+    if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(tableName)))
+    {
+        return false;
+    }
+    while (query.next())
+    {
+        if (query.value(1).toString() == columnName)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool addColumnIfMissing(
+    QSqlDatabase& database,
+    const QString& tableName,
+    const QString& columnName,
+    const QString& declaration,
+    QString* errorMessage)
+{
+    if (columnExists(database, tableName, columnName))
+    {
+        return true;
+    }
+    return execute(
+        database,
+        QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3")
+            .arg(tableName, columnName, declaration),
+        errorMessage);
 }
 
 std::unique_ptr<ScopedDatabase> openDatabase(
@@ -273,13 +317,17 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
             "CREATE TABLE IF NOT EXISTS library_roots ("
             "root_id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,"
             "recursive INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'available',"
-            "last_scanned_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+            "last_scanned_at TEXT, server_id TEXT, catalog_revision INTEGER NOT NULL DEFAULT 0,"
+            "protocol_version INTEGER NOT NULL DEFAULT 0,"
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS library_entries ("
             "entry_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, root_id TEXT,"
             "relative_path TEXT, source_url TEXT NOT NULL, source_kind TEXT NOT NULL,"
             "state TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0,"
             "modified_ms INTEGER NOT NULL DEFAULT 0, observed_fingerprint TEXT NOT NULL,"
+            "download_url TEXT, content_type TEXT, etag TEXT, last_modified TEXT,"
+            "accepts_ranges INTEGER NOT NULL DEFAULT 0,"
             "last_seen_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,"
             "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id),"
             "FOREIGN KEY(root_id) REFERENCES library_roots(root_id),"
@@ -351,11 +399,70 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         return false;
     }
     const int version = readVersion.value(0).toInt();
-    if (version != kSchemaVersion)
+    if (version > kSchemaVersion)
     {
-        *errorMessage = version > kSchemaVersion
-            ? QStringLiteral("资料库 schema 版本高于当前客户端")
-            : QStringLiteral("资料库 schema 需要未提供的升级路径");
+        *errorMessage = QStringLiteral("资料库 schema 版本高于当前客户端");
+        return false;
+    }
+
+    if (version < 1)
+    {
+        *errorMessage = QStringLiteral("资料库 schema 版本无效");
+        return false;
+    }
+
+    if (version == 1)
+    {
+        const bool migrated =
+            addColumnIfMissing(database, QStringLiteral("library_roots"),
+                               QStringLiteral("server_id"), QStringLiteral("TEXT"),
+                               errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("library_roots"),
+                                  QStringLiteral("catalog_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"),
+                                  errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("library_roots"),
+                                  QStringLiteral("protocol_version"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"),
+                                  errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("library_entries"),
+                                  QStringLiteral("download_url"), QStringLiteral("TEXT"),
+                                  errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("library_entries"),
+                                  QStringLiteral("content_type"), QStringLiteral("TEXT"),
+                                  errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("library_entries"),
+                                  QStringLiteral("etag"), QStringLiteral("TEXT"),
+                                  errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("library_entries"),
+                                  QStringLiteral("last_modified"), QStringLiteral("TEXT"),
+                                  errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("library_entries"),
+                                  QStringLiteral("accepts_ranges"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"),
+                                  errorMessage);
+        if (!migrated)
+        {
+            return false;
+        }
+        QSqlQuery updateVersion(database);
+        updateVersion.prepare(QStringLiteral(
+            "UPDATE library_schema SET version=?, updated_at=? WHERE singleton_id=1"));
+        updateVersion.addBindValue(kSchemaVersion);
+        updateVersion.addBindValue(nowUtc());
+        if (!updateVersion.exec())
+        {
+            *errorMessage = updateVersion.lastError().text();
+            return false;
+        }
+    }
+
+    if (!execute(database,
+                 QStringLiteral("CREATE UNIQUE INDEX IF NOT EXISTS "
+                                "idx_roots_server_id ON library_roots(server_id) "
+                                "WHERE server_id IS NOT NULL"),
+                 errorMessage))
+    {
         return false;
     }
     return true;
@@ -691,6 +798,10 @@ bool migrateLegacyMusicInfo(
     {
         return true;
     }
+    if (options.legacyDatabasePaths.isEmpty())
+    {
+        return true;
+    }
 
     QSet<QString> seenSources;
     for (const QString& candidate : options.legacyDatabasePaths)
@@ -828,6 +939,10 @@ bool migrateLegacyPlaylists(
 {
     const QString migrationId = QStringLiteral("legacy_playlist_store_v1");
     if (migrationCompleted(libraryDatabase, migrationId))
+    {
+        return true;
+    }
+    if (options.legacyPlaylistDatabasePaths.isEmpty())
     {
         return true;
     }
@@ -1030,6 +1145,301 @@ bool migrateLegacyPlaylists(
     return true;
 }
 
+QString remoteRootId(const QString& serverId)
+{
+    return deterministicId(QStringLiteral("remote_root_"), serverId.toUtf8());
+}
+
+QString remoteEntryId(const QString& serverId, const QString& mediaId)
+{
+    return deterministicId(
+        QStringLiteral("remote_entry_"),
+        serverId.toUtf8() + '\0' + mediaId.toUtf8());
+}
+
+QString remoteAssetId(
+    const QString& serverId,
+    const QString& mediaId,
+    const QString& versionTag)
+{
+    return deterministicId(
+        QStringLiteral("remote_asset_"),
+        serverId.toUtf8() + '\0' + mediaId.toUtf8()
+            + '\0' + versionTag.toUtf8());
+}
+
+QString remoteFingerprint(
+    const QString& serverId,
+    const QString& mediaId,
+    const QString& versionTag)
+{
+    return deterministicId(
+        QStringLiteral("remote:"),
+        serverId.toUtf8() + '\0' + mediaId.toUtf8()
+            + '\0' + versionTag.toUtf8());
+}
+
+bool validateRemoteIdentity(
+    const QString& serverId,
+    int protocolVersion,
+    qint64 revision,
+    QString* errorMessage)
+{
+    if (serverId.trimmed().isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("远端服务器 ID 为空");
+        }
+        return false;
+    }
+    if (protocolVersion <= 0)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("远端目录协议版本无效");
+        }
+        return false;
+    }
+    if (revision < 0)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("远端目录 revision 无效");
+        }
+        return false;
+    }
+    return true;
+}
+
+bool ensureRemoteRoot(
+    QSqlDatabase& database,
+    const QString& serverId,
+    int protocolVersion,
+    QString* errorMessage)
+{
+    const QString rootId = remoteRootId(serverId);
+    const QString now = nowUtc();
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "INSERT INTO library_roots("
+        "root_id,path,kind,recursive,state,last_scanned_at,server_id,"
+        "catalog_revision,protocol_version,created_at,updated_at) "
+        "VALUES(?,?,'remote',0,'available',?,?,0,?,?,?) "
+        "ON CONFLICT(root_id) DO UPDATE SET "
+        "state='available',last_scanned_at=excluded.last_scanned_at,"
+        "protocol_version=excluded.protocol_version,updated_at=excluded.updated_at"));
+    query.addBindValue(rootId);
+    query.addBindValue(QStringLiteral("lan://catalog/%1").arg(rootId));
+    query.addBindValue(now);
+    query.addBindValue(serverId);
+    query.addBindValue(protocolVersion);
+    query.addBindValue(now);
+    query.addBindValue(now);
+    if (!query.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool upsertRemoteEntry(
+    QSqlDatabase& database,
+    const QString& serverId,
+    const RemoteCatalogEntry& entry,
+    QString* errorMessage)
+{
+    const QString rootId = remoteRootId(serverId);
+    const QString entryId = remoteEntryId(serverId, entry.mediaId);
+    const QString assetId = remoteAssetId(
+        serverId, entry.mediaId, entry.versionTag);
+    const QString fingerprint = remoteFingerprint(
+        serverId, entry.mediaId, entry.versionTag);
+    const QString now = nowUtc();
+
+    QString previousAssetId;
+    QSqlQuery previous(database);
+    previous.prepare(QStringLiteral(
+        "SELECT asset_id FROM library_entries WHERE entry_id=?"));
+    previous.addBindValue(entryId);
+    if (!previous.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = previous.lastError().text();
+        }
+        return false;
+    }
+    if (previous.next())
+    {
+        previousAssetId = previous.value(0).toString();
+    }
+
+    QSqlQuery asset(database);
+    asset.prepare(QStringLiteral(
+        "INSERT INTO media_assets("
+        "asset_id,content_fingerprint,legacy_id,title,artist,album,duration_ms,"
+        "cover_url,lyric_url,quality,version_tag,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(asset_id) DO UPDATE SET "
+        "title=excluded.title,artist=excluded.artist,album=excluded.album,"
+        "duration_ms=excluded.duration_ms,cover_url=excluded.cover_url,"
+        "lyric_url=excluded.lyric_url,quality=excluded.quality,"
+        "version_tag=excluded.version_tag,updated_at=excluded.updated_at"));
+    asset.addBindValue(assetId);
+    asset.addBindValue(fingerprint);
+    asset.addBindValue(entry.mediaId);
+    asset.addBindValue(entry.title);
+    asset.addBindValue(entry.artist);
+    asset.addBindValue(entry.album);
+    asset.addBindValue(entry.durationMs);
+    asset.addBindValue(entry.coverUrl);
+    asset.addBindValue(entry.lyricUrl);
+    asset.addBindValue(entry.quality);
+    asset.addBindValue(entry.versionTag);
+    asset.addBindValue(now);
+    asset.addBindValue(now);
+    if (!asset.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = asset.lastError().text();
+        }
+        return false;
+    }
+
+    if (!previousAssetId.isEmpty() && previousAssetId != assetId)
+    {
+        QSqlQuery migrateFavorite(database);
+        migrateFavorite.prepare(QStringLiteral(
+            "INSERT OR IGNORE INTO favorites(asset_id,created_at) "
+            "SELECT ?,created_at FROM favorites WHERE asset_id=?"));
+        migrateFavorite.addBindValue(assetId);
+        migrateFavorite.addBindValue(previousAssetId);
+        if (!migrateFavorite.exec())
+        {
+            if (errorMessage)
+            {
+                *errorMessage = migrateFavorite.lastError().text();
+            }
+            return false;
+        }
+        QSqlQuery retireFavorite(database);
+        retireFavorite.prepare(QStringLiteral(
+            "DELETE FROM favorites WHERE asset_id=? AND "
+            "EXISTS(SELECT 1 FROM favorites WHERE asset_id=?)"));
+        retireFavorite.addBindValue(previousAssetId);
+        retireFavorite.addBindValue(assetId);
+        if (!retireFavorite.exec())
+        {
+            if (errorMessage)
+            {
+                *errorMessage = retireFavorite.lastError().text();
+            }
+            return false;
+        }
+    }
+
+    QSqlQuery projected(database);
+    projected.prepare(QStringLiteral(
+        "INSERT INTO library_entries("
+        "entry_id,asset_id,root_id,relative_path,source_url,source_kind,state,"
+        "file_size,modified_ms,observed_fingerprint,download_url,content_type,"
+        "etag,last_modified,accepts_ranges,last_seen_at,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,'remote','available',?,0,?,?,?,?,?,?,?, ?,?) "
+        "ON CONFLICT(entry_id) DO UPDATE SET "
+        "asset_id=excluded.asset_id,root_id=excluded.root_id,"
+        "relative_path=excluded.relative_path,source_url=excluded.source_url,"
+        "source_kind='remote',state='available',file_size=excluded.file_size,"
+        "observed_fingerprint=excluded.observed_fingerprint,"
+        "download_url=excluded.download_url,content_type=excluded.content_type,"
+        "etag=excluded.etag,last_modified=excluded.last_modified,"
+        "accepts_ranges=excluded.accepts_ranges,last_seen_at=excluded.last_seen_at,"
+        "updated_at=excluded.updated_at"));
+    projected.addBindValue(entryId);
+    projected.addBindValue(assetId);
+    projected.addBindValue(rootId);
+    projected.addBindValue(entry.mediaId);
+    projected.addBindValue(entry.streamUrl.toString(QUrl::FullyEncoded));
+    projected.addBindValue(entry.fileSize);
+    projected.addBindValue(fingerprint);
+    projected.addBindValue(entry.downloadUrl.isValid()
+                               ? entry.downloadUrl.toString(QUrl::FullyEncoded)
+                               : QString());
+    projected.addBindValue(entry.contentType);
+    projected.addBindValue(entry.etag);
+    projected.addBindValue(entry.lastModified);
+    projected.addBindValue(entry.acceptsRanges ? 1 : 0);
+    projected.addBindValue(now);
+    projected.addBindValue(now);
+    projected.addBindValue(now);
+    if (!projected.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = projected.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool tombstoneRemoteEntry(
+    QSqlDatabase& database,
+    const QString& serverId,
+    const QString& mediaId,
+    QString* errorMessage)
+{
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "UPDATE library_entries SET state='removed',updated_at=? "
+        "WHERE entry_id=? AND root_id=?"));
+    query.addBindValue(nowUtc());
+    query.addBindValue(remoteEntryId(serverId, mediaId));
+    query.addBindValue(remoteRootId(serverId));
+    if (!query.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool advanceRemoteRevision(
+    QSqlDatabase& database,
+    const QString& serverId,
+    qint64 revision,
+    QString* errorMessage)
+{
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "UPDATE library_roots SET catalog_revision=?,state='available',"
+        "last_scanned_at=?,updated_at=? WHERE server_id=?"));
+    const QString now = nowUtc();
+    query.addBindValue(revision);
+    query.addBindValue(now);
+    query.addBindValue(now);
+    query.addBindValue(serverId);
+    if (!query.exec() || query.numRowsAffected() != 1)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text().isEmpty()
+                ? QStringLiteral("远端目录根不存在")
+                : query.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
 LibraryTrack trackFromQuery(const QSqlQuery& query)
 {
     LibraryTrack track;
@@ -1047,6 +1457,14 @@ LibraryTrack trackFromQuery(const QSqlQuery& query)
     track.available = query.value(11).toString() == QStringLiteral("available");
     track.favorite = query.value(12).toInt() != 0;
     track.playedAt = QDateTime::fromString(query.value(13).toString(), Qt::ISODateWithMs);
+    track.downloadUrl = QUrl::fromEncoded(query.value(14).toString().toUtf8());
+    track.fileSize = query.value(15).isNull() ? -1 : query.value(15).toLongLong();
+    track.contentType = query.value(16).toString();
+    track.acceptsRanges = query.value(17).toBool();
+    track.etag = query.value(18).toString();
+    track.lastModified = query.value(19).toString();
+    track.versionTag = query.value(20).toString();
+    track.requestContextId = query.value(21).toString();
     return track;
 }
 }
@@ -1161,7 +1579,8 @@ QList<LibraryRoot> LibraryCore::roots(QString* errorMessage) const
     }
     QSqlQuery query(connection->database());
     if (!query.exec(QStringLiteral(
-            "SELECT root_id, path, kind, recursive, state, last_scanned_at "
+            "SELECT root_id, path, kind, recursive, state, last_scanned_at, "
+            "COALESCE(server_id,''), catalog_revision, protocol_version "
             "FROM library_roots ORDER BY created_at")))
     {
         if (errorMessage)
@@ -1179,6 +1598,9 @@ QList<LibraryRoot> LibraryCore::roots(QString* errorMessage) const
         root.recursive = query.value(3).toBool();
         root.available = query.value(4).toString() == QStringLiteral("available");
         root.lastScannedAt = QDateTime::fromString(query.value(5).toString(), Qt::ISODateWithMs);
+        root.serverId = query.value(6).toString();
+        root.catalogRevision = query.value(7).toLongLong();
+        root.protocolVersion = query.value(8).toInt();
         result.append(root);
     }
     return result;
@@ -1212,8 +1634,12 @@ QList<LibraryTrack> LibraryCore::tracks(
             "h.snapshot_title, h.snapshot_artist, h.snapshot_album, h.duration_ms, "
             "h.snapshot_cover_url, h.snapshot_lyric_url, a.quality, h.snapshot_source_url, "
             "COALESCE(e.state,'offline'), EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), "
-            "h.played_at FROM playback_history h JOIN media_assets a ON a.asset_id=h.asset_id "
+            "h.played_at, COALESCE(e.download_url,''), e.file_size, COALESCE(e.content_type,''), "
+            "COALESCE(e.accepts_ranges,0), COALESCE(e.etag,''), COALESCE(e.last_modified,''), "
+            "a.version_tag, COALESCE(r.server_id,'') "
+            "FROM playback_history h JOIN media_assets a ON a.asset_id=h.asset_id "
             "LEFT JOIN library_entries e ON e.entry_id=h.entry_id AND e.asset_id=h.asset_id "
+            "LEFT JOIN library_roots r ON r.root_id=e.root_id "
             "ORDER BY h.played_at DESC, h.history_id DESC LIMIT 500");
     }
     else
@@ -1221,13 +1647,24 @@ QList<LibraryTrack> LibraryCore::tracks(
         sql = QStringLiteral(
             "SELECT a.asset_id, e.entry_id, COALESCE(a.legacy_id,''), a.title, a.artist, a.album, "
             "a.duration_ms, a.cover_url, a.lyric_url, a.quality, e.source_url, e.state, "
-            "EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), '' "
-            "FROM library_entries e JOIN media_assets a ON a.asset_id=e.asset_id ");
+            "EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), '', "
+            "COALESCE(e.download_url,''), e.file_size, COALESCE(e.content_type,''), "
+            "e.accepts_ranges, COALESCE(e.etag,''), COALESCE(e.last_modified,''), "
+            "a.version_tag, COALESCE(r.server_id,'') "
+            "FROM library_entries e JOIN media_assets a ON a.asset_id=e.asset_id "
+            "LEFT JOIN library_roots r ON r.root_id=e.root_id ");
         if (view == LibraryView::Local)
         {
             sql += QStringLiteral(
                 "WHERE e.source_kind='local' AND e.state='available' "
                 "ORDER BY a.title COLLATE NOCASE, a.artist COLLATE NOCASE");
+        }
+        else if (view == LibraryView::Remote)
+        {
+            sql += QStringLiteral(
+                "WHERE e.source_kind='remote' AND e.state<>'removed' "
+                "ORDER BY e.state='available' DESC, a.title COLLATE NOCASE, "
+                "a.artist COLLATE NOCASE");
         }
         else
         {
@@ -1259,6 +1696,362 @@ QList<LibraryTrack> LibraryCore::tracks(
         result.append(track);
     }
     return result;
+}
+
+bool LibraryCore::applyRemoteSnapshot(
+    const RemoteCatalogSnapshot& snapshot,
+    QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 不可写");
+        }
+        return false;
+    }
+    if (!validateRemoteIdentity(snapshot.serverId,
+                                snapshot.protocolVersion,
+                                snapshot.revision,
+                                errorMessage))
+    {
+        return false;
+    }
+    QSet<QString> mediaIds;
+    for (const RemoteCatalogEntry& entry : snapshot.entries)
+    {
+        if (!entry.isValid() || mediaIds.contains(entry.mediaId))
+        {
+            if (errorMessage)
+            {
+                *errorMessage = entry.isValid()
+                    ? QStringLiteral("远端快照包含重复媒体 ID: %1").arg(entry.mediaId)
+                    : QStringLiteral("远端快照包含无效媒体条目");
+            }
+            return false;
+        }
+        mediaIds.insert(entry.mediaId);
+    }
+
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlDatabase& database = connection->database();
+    if (!database.transaction())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = database.lastError().text();
+        }
+        return false;
+    }
+    if (!ensureRemoteRoot(database, snapshot.serverId,
+                          snapshot.protocolVersion, errorMessage))
+    {
+        database.rollback();
+        return false;
+    }
+
+    QSqlQuery stored(database);
+    stored.prepare(QStringLiteral(
+        "SELECT catalog_revision FROM library_roots WHERE server_id=?"));
+    stored.addBindValue(snapshot.serverId);
+    if (!stored.exec() || !stored.next())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = stored.lastError().text();
+        }
+        database.rollback();
+        return false;
+    }
+    if (snapshot.revision < stored.value(0).toLongLong())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("远端快照 revision 发生倒退");
+        }
+        database.rollback();
+        return false;
+    }
+
+    QSqlQuery unseen(database);
+    unseen.prepare(QStringLiteral(
+        "UPDATE library_entries SET state='unseen',updated_at=? "
+        "WHERE root_id=? AND state<>'removed'"));
+    unseen.addBindValue(nowUtc());
+    unseen.addBindValue(remoteRootId(snapshot.serverId));
+    if (!unseen.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = unseen.lastError().text();
+        }
+        database.rollback();
+        return false;
+    }
+
+    for (const RemoteCatalogEntry& entry : snapshot.entries)
+    {
+        if (!upsertRemoteEntry(database, snapshot.serverId, entry, errorMessage))
+        {
+            database.rollback();
+            return false;
+        }
+    }
+
+    QSqlQuery removed(database);
+    removed.prepare(QStringLiteral(
+        "UPDATE library_entries SET state='removed',updated_at=? "
+        "WHERE root_id=? AND state='unseen'"));
+    removed.addBindValue(nowUtc());
+    removed.addBindValue(remoteRootId(snapshot.serverId));
+    if (!removed.exec()
+        || !advanceRemoteRevision(database, snapshot.serverId,
+                                  snapshot.revision, errorMessage))
+    {
+        if (errorMessage && errorMessage->isEmpty())
+        {
+            *errorMessage = removed.lastError().text();
+        }
+        database.rollback();
+        return false;
+    }
+    if (!database.commit())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = database.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool LibraryCore::applyRemoteRevision(
+    const RemoteCatalogRevision& revision,
+    QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 不可写");
+        }
+        return false;
+    }
+    if (!validateRemoteIdentity(revision.serverId,
+                                revision.protocolVersion,
+                                revision.targetRevision,
+                                errorMessage)
+        || revision.baseRevision < 0
+        || revision.targetRevision < revision.baseRevision)
+    {
+        if (errorMessage && errorMessage->isEmpty())
+        {
+            *errorMessage = QStringLiteral("远端增量 revision 范围无效");
+        }
+        return false;
+    }
+    for (const RemoteCatalogChange& change : revision.changes)
+    {
+        if (!change.isValid())
+        {
+            if (errorMessage)
+            {
+                *errorMessage = QStringLiteral("远端增量包含无效变更");
+            }
+            return false;
+        }
+    }
+    if (revision.targetRevision == revision.baseRevision
+        && !revision.changes.isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("无 revision 推进时不能包含变更");
+        }
+        return false;
+    }
+
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlDatabase& database = connection->database();
+    if (!database.transaction())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = database.lastError().text();
+        }
+        return false;
+    }
+    if (!ensureRemoteRoot(database, revision.serverId,
+                          revision.protocolVersion, errorMessage))
+    {
+        database.rollback();
+        return false;
+    }
+
+    QSqlQuery stored(database);
+    stored.prepare(QStringLiteral(
+        "SELECT catalog_revision FROM library_roots WHERE server_id=?"));
+    stored.addBindValue(revision.serverId);
+    if (!stored.exec() || !stored.next())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = stored.lastError().text();
+        }
+        database.rollback();
+        return false;
+    }
+    const qint64 currentRevision = stored.value(0).toLongLong();
+    if (currentRevision != revision.baseRevision)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral(
+                "远端增量基线不匹配: 本地 %1，收到 %2")
+                .arg(currentRevision)
+                .arg(revision.baseRevision);
+        }
+        database.rollback();
+        return false;
+    }
+
+    for (const RemoteCatalogChange& change : revision.changes)
+    {
+        const bool applied = change.kind == RemoteCatalogChangeKind::Remove
+            ? tombstoneRemoteEntry(database, revision.serverId,
+                                   change.mediaId, errorMessage)
+            : upsertRemoteEntry(database, revision.serverId,
+                                change.entry, errorMessage);
+        if (!applied)
+        {
+            database.rollback();
+            return false;
+        }
+    }
+    if (!advanceRemoteRevision(database, revision.serverId,
+                               revision.targetRevision, errorMessage))
+    {
+        database.rollback();
+        return false;
+    }
+    if (!database.commit())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = database.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool LibraryCore::markRemoteServerOffline(
+    const QString& serverId,
+    QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly || serverId.trimmed().isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 不可写或服务器 ID 无效");
+        }
+        return false;
+    }
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlDatabase& database = connection->database();
+    if (!database.transaction())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = database.lastError().text();
+        }
+        return false;
+    }
+    QSqlQuery root(database);
+    root.prepare(QStringLiteral(
+        "UPDATE library_roots SET state='offline',updated_at=? WHERE server_id=?"));
+    root.addBindValue(nowUtc());
+    root.addBindValue(serverId);
+    if (!root.exec() || root.numRowsAffected() != 1)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = root.lastError().text().isEmpty()
+                ? QStringLiteral("远端服务器尚未投影")
+                : root.lastError().text();
+        }
+        database.rollback();
+        return false;
+    }
+    QSqlQuery entries(database);
+    entries.prepare(QStringLiteral(
+        "UPDATE library_entries SET state='offline',updated_at=? "
+        "WHERE root_id=? AND state='available'"));
+    entries.addBindValue(nowUtc());
+    entries.addBindValue(remoteRootId(serverId));
+    if (!entries.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = entries.lastError().text();
+        }
+        database.rollback();
+        return false;
+    }
+    if (!database.commit())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = database.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+qint64 LibraryCore::remoteCatalogRevision(
+    const QString& serverId,
+    QString* errorMessage) const
+{
+    if (!m_ready || serverId.trimmed().isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 未就绪或服务器 ID 无效");
+        }
+        return -1;
+    }
+    auto connection = openDatabase(m_databasePath, true, errorMessage);
+    if (!connection)
+    {
+        return -1;
+    }
+    QSqlQuery query(connection->database());
+    query.prepare(QStringLiteral(
+        "SELECT catalog_revision FROM library_roots WHERE server_id=?"));
+    query.addBindValue(serverId);
+    if (!query.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return -1;
+    }
+    return query.next() ? query.value(0).toLongLong() : 0;
 }
 
 LibraryReconcileResult LibraryCore::reconcileRoot(

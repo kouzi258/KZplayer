@@ -11,12 +11,14 @@ enum class LibraryRootKind
 {
     Managed,
     Reference,
-    Removable
+    Removable,
+    Remote
 };
 
 enum class LibraryView
 {
     Local,
+    Remote,
     Favorites,
     Recent
 };
@@ -43,6 +45,9 @@ struct LibraryRoot
     bool recursive = true;
     bool available = false;
     QDateTime lastScannedAt;
+    QString serverId;
+    qint64 catalogRevision = 0;
+    int protocolVersion = 0;
 };
 
 struct LibraryTrack
@@ -54,10 +59,18 @@ struct LibraryTrack
     QString artist;
     QString album;
     QUrl sourceUrl;
+    QUrl downloadUrl;
     QString coverUrl;
     QString lyricUrl;
     QString quality;
+    QString contentType;
+    QString etag;
+    QString lastModified;
+    QString versionTag;
+    QString requestContextId;
     qint64 durationMs = 0;
+    qint64 fileSize = -1;
+    bool acceptsRanges = false;
     bool favorite = false;
     bool available = false;
     QDateTime playedAt;

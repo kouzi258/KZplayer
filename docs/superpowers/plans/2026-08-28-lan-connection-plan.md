@@ -606,7 +606,7 @@ git commit -m "feat(client): authorize probe cache and download requests"
 - Produces: `RemoteCatalogProjection::applySnapshot()` and `applyRevision()`.
 - Produces: server-backed `LibraryRootKind::Remote` entries in the existing `library.db`.
 
-- [ ] **Step 1: Write failing projection tests**
+- [x] **Step 1: Write failing projection tests**
 
 Use one temporary `library.db` and assert:
 
@@ -618,13 +618,13 @@ Use one temporary `library.db` and assert:
 - `markServerOffline()` retains entries with `available=false`.
 - Reconnect at the last committed revision applies only missing changes.
 
-- [ ] **Step 2: Run focused tests and verify failure**
+- [x] **Step 2: Run focused tests and verify failure**
 
 Run: `ctest --test-dir build -C Release -R "RemoteCatalog|LanCatalog" --output-on-failure`
 
 Expected: FAIL because remote root kinds and projection APIs are absent.
 
-- [ ] **Step 3: Extend the existing schema only inside LibraryCore**
+- [x] **Step 3: Extend the existing schema only inside LibraryCore**
 
 Add `LibraryRootKind::Remote`. Extend `library_roots` with `server_id`, `catalog_revision`, and `protocol_version` through the existing versioned migration in `librarycore.cpp`. Do not create a second database or put DDL in the LAN plugin.
 
@@ -650,15 +650,15 @@ struct RemoteCatalogEntry {
 
 Asset identity is deterministic from `serverId + mediaId + versionTag`; entry identity is deterministic from `serverId + mediaId`. A new version updates the asset link without changing the entry ID.
 
-- [ ] **Step 4: Implement atomic snapshot and revision application**
+- [x] **Step 4: Implement atomic snapshot and revision application**
 
 `applySnapshot()` and `applyRevision()` run in explicit SQLite transactions. `applyRevision()` requires `baseRevision == storedRevision` and advances the root revision only after all pages for one revision validate and write successfully. Tombstones remove the remote entry row only after preserving user-facing playlist/history snapshots already stored by existing modules.
 
-- [ ] **Step 5: Implement the authenticated catalog client**
+- [x] **Step 5: Implement the authenticated catalog client**
 
 `LanCatalogClient` requests snapshot or changes, applies `PinnedRequestPolicy`, validates envelope shape, protocol version, monotonically increasing revisions, complete-revision page boundaries, and stable server ID. It emits immutable page values and never writes the database itself.
 
-- [ ] **Step 6: Run library and catalog tests**
+- [x] **Step 6: Run library and catalog tests**
 
 Run:
 

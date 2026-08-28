@@ -2,6 +2,7 @@
 #define LIBRARYCORE_H
 
 #include "librarytypes.h"
+#include "remotecatalogtypes.h"
 
 #include <functional>
 
@@ -22,6 +23,19 @@ public:
     LibraryReconcileResult reconcileRoot(
         const QString& rootId,
         const std::function<bool()>& cancelled = {}) const;
+
+    bool applyRemoteSnapshot(
+        const RemoteCatalogSnapshot& snapshot,
+        QString* errorMessage = nullptr) const;
+    bool applyRemoteRevision(
+        const RemoteCatalogRevision& revision,
+        QString* errorMessage = nullptr) const;
+    bool markRemoteServerOffline(
+        const QString& serverId,
+        QString* errorMessage = nullptr) const;
+    qint64 remoteCatalogRevision(
+        const QString& serverId,
+        QString* errorMessage = nullptr) const;
 
     bool setFavorite(
         const QString& assetId,

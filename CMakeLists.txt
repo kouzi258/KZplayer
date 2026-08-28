@@ -64,6 +64,8 @@ set_target_properties(QtMusicUserDataCore PROPERTIES
 
 add_library(QtMusicLanConnectionCore STATIC
     lan_connection/lanconnectiontypes.h
+    lan_connection/lancatalogclient.cpp
+    lan_connection/lancatalogclient.h
     lan_connection/lancredentialstore.cpp
     lan_connection/lancredentialstore.h
     lan_connection/landiscoverysource.h
@@ -95,6 +97,9 @@ add_library(QtMusicLibraryCore STATIC
     library_core/libraryplaylistbridge.cpp
     library_core/libraryplaylistbridge.h
     library_core/librarytypes.h
+    library_core/remotecatalogprojection.cpp
+    library_core/remotecatalogprojection.h
+    library_core/remotecatalogtypes.h
 )
 
 target_link_libraries(QtMusicLibraryCore
@@ -487,6 +492,9 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_qtmusic_lan_test(
         QtMusicPinnedRequestPolicyTest
         tests/lan_connection/tst_pinnedrequestpolicy.cpp)
+    add_qtmusic_lan_test(
+        QtMusicLanCatalogTest
+        tests/lan_connection/tst_lancatalogclient.cpp)
 
     function(add_qtmusic_cache_test target)
         qt_add_executable(${target} ${ARGN})
@@ -655,6 +663,28 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_test(
         NAME QtMusicLibraryCoreTest
         COMMAND QtMusicLibraryCoreTest
+    )
+
+    qt_add_executable(
+        QtMusicRemoteCatalogProjectionTest
+        tests/library_core/tst_remotecatalogprojection.cpp
+    )
+    target_link_libraries(
+        QtMusicRemoteCatalogProjectionTest
+        PRIVATE
+            Qt::Core
+            Qt::Sql
+            Qt::Test
+            QtMusicLibraryCore
+    )
+    target_include_directories(
+        QtMusicRemoteCatalogProjectionTest
+        PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(
+        NAME QtMusicRemoteCatalogProjectionTest
+        COMMAND QtMusicRemoteCatalogProjectionTest
     )
 
     qt_add_executable(
