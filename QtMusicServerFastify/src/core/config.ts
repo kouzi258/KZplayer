@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import type { ServerIdentityConfig } from '../security/securityTypes.js';
 
 export type StorageDriver = 'mysql' | 'json';
 
@@ -24,6 +25,7 @@ export interface AppConfig {
   catalogDatabasePath: string;
   catalogRescanSeconds: number;
   publicBaseUrl: string;
+  serverIdentity: ServerIdentityConfig;
   mysql: MySqlConfig;
 }
 
@@ -58,7 +60,19 @@ export function loadConfig(): AppConfig {
     lyricDir: resolve(dataDir, 'lyrics'),
     catalogDatabasePath: resolve(env('QTMUSIC_CATALOG_DB', resolve(dataDir, 'catalog.db'))),
     catalogRescanSeconds: Math.max(1, numberEnv('QTMUSIC_CATALOG_RESCAN_SECONDS', 30)),
-    publicBaseUrl: env('QTMUSIC_PUBLIC_BASE_URL', `http://${host}:${port}`),
+    publicBaseUrl: env('QTMUSIC_PUBLIC_BASE_URL', `https://${host}:${port}`),
+    serverIdentity: {
+      serverIdPath: resolve(env('QTMUSIC_SERVER_ID_PATH', resolve(dataDir, 'server-id'))),
+      certificatePath: resolve(env(
+        'QTMUSIC_TLS_CERT_PATH',
+        resolve(dataDir, 'tls', 'server-cert.pem')
+      )),
+      privateKeyPath: resolve(env(
+        'QTMUSIC_TLS_KEY_PATH',
+        resolve(dataDir, 'tls', 'server-key.pem')
+      )),
+      displayName: env('QTMUSIC_SERVER_NAME', 'QtMusic Library')
+    },
     mysql: {
       host: env('QTMUSIC_MYSQL_HOST', '127.0.0.1'),
       port: numberEnv('QTMUSIC_MYSQL_PORT', 3306),

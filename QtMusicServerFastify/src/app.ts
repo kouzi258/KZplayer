@@ -21,6 +21,7 @@ import { playlistRoutes } from './modules/playlists/playlistRoutes.js';
 import { favoriteRoutes } from './modules/favorites/favoriteRoutes.js';
 import { wsRoutes } from './modules/ws/wsRoutes.js';
 import { catalogRoutes } from './modules/catalog/catalogRoutes.js';
+import { loadOrCreateServerIdentity } from './security/serverIdentity.js';
 
 export async function buildApp() {
   const config = loadConfig();
@@ -30,7 +31,14 @@ export async function buildApp() {
   await mkdir(config.coverDir, { recursive: true });
   await mkdir(config.lyricDir, { recursive: true });
 
-  const app = Fastify({ logger: true });
+  const identity = await loadOrCreateServerIdentity(config.serverIdentity);
+  const app = Fastify({
+    logger: true,
+    https: {
+      cert: identity.certificatePem,
+      key: identity.privateKeyPem
+    }
+  });
   const store = config.storageDriver === 'mysql'
     ? new MySqlStore(config.mysql)
     : new JsonFileStore(join(config.dataDir, 'qtmusic-store.json'));
@@ -66,5 +74,5 @@ export async function buildApp() {
   await app.register(favoriteRoutes);
   await app.register(wsRoutes);
 
-  return { app, config };
+  return { app, config, identity };
 }
