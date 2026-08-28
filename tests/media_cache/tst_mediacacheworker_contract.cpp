@@ -53,6 +53,6 @@ void MediaCacheWorkerContractTest::
         MediaCacheKey::fromIdentity(source.identity));
 }
 
-QTEST_APPLESS_MAIN(MediaCacheWorkerContractTest)
+QTEST_GUILESS_MAIN(MediaCacheWorkerContractTest)
 
 #include "tst_mediacacheworker_contract.moc"

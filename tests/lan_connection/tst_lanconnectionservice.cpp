@@ -2,6 +2,8 @@
 
 #include <QtTest>
 
+#include <memory>
+
 class LanConnectionServiceTest final : public QObject
 {
     Q_OBJECT
@@ -9,6 +11,7 @@ class LanConnectionServiceTest final : public QObject
 private slots:
     void disabledAdapterHasNoCredentials();
     void requestContextRequiresEverySecurityField();
+    void storedCredentialStaysUnavailableUntilOnline();
 };
 
 void LanConnectionServiceTest::disabledAdapterHasNoCredentials()
@@ -29,6 +32,24 @@ void LanConnectionServiceTest::requestContextRequiresEverySecurityField()
     QVERIFY(context.isValid());
     context.bearerToken.clear();
     QVERIFY(!context.isValid());
+}
+
+void LanConnectionServiceTest::storedCredentialStaysUnavailableUntilOnline()
+{
+    auto store = std::make_unique<EphemeralLanCredentialStore>();
+    LanServerCredential credential;
+    credential.serverId = QStringLiteral("server-a");
+    credential.baseUrl = QUrl(QStringLiteral("https://127.0.0.1:9001"));
+    credential.certificateSha256 = QByteArray(32, '\x31');
+    credential.deviceId = QStringLiteral("device-a");
+    credential.bearerToken = QByteArrayLiteral("token-a");
+    QVERIFY(store->save(credential));
+
+    LanConnectionService service(std::move(store), 1);
+
+    QCOMPARE(service.state(credential.serverId),
+             LanConnectionState::Offline);
+    QVERIFY(!service.requestContext(credential.serverId).isValid());
 }
 
 QTEST_MAIN(LanConnectionServiceTest)

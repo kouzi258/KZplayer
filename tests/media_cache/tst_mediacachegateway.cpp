@@ -84,6 +84,6 @@ void MediaCacheGatewayTest::bypassesUnstableHttpMedia()
     QCOMPARE(bypassed.playbackUrl, media.playbackUrl);
 }
 
-QTEST_APPLESS_MAIN(MediaCacheGatewayTest)
+QTEST_GUILESS_MAIN(MediaCacheGatewayTest)
 
 #include "tst_mediacachegateway.moc"

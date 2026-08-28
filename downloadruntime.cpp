@@ -73,9 +73,10 @@ void DownloadRuntime::setMediaBaseUrl(const QUrl& baseUrl)
     m_mediaBaseUrl = baseUrl;
 }
 
-void DownloadRuntime::setBearerToken(const QString& token)
+void DownloadRuntime::setLanConnectionService(
+    ILanConnectionService* service)
 {
-    m_bearerToken = token.trimmed();
+    m_resolver->setLanConnectionService(service);
 }
 
 void DownloadRuntime::setPlaybackCoordinator(PlaybackCoordinator* coordinator)
@@ -178,6 +179,8 @@ void DownloadRuntime::setTaskRuntime(UserTaskRuntime* taskRuntime)
         item.album = payload.value(QStringLiteral("album")).toString();
         item.url = QUrl(payload.value(QStringLiteral("sourceUrl")).toString());
         item.quality = payload.value(QStringLiteral("quality")).toString();
+        item.requestContextId = payload.value(
+            QStringLiteral("requestContextId")).toString();
         m_resolver->resolve(operationId, item);
     });
     connect(m_taskRuntime,
@@ -278,7 +281,8 @@ bool DownloadRuntime::enqueue(const HostMediaTrack& track,
         {QStringLiteral("etag"), track.etag},
         {QStringLiteral("lastModified"), track.lastModified},
         {QStringLiteral("quality"), track.quality},
-        {QStringLiteral("versionTag"), track.versionTag}
+        {QStringLiteral("versionTag"), track.versionTag},
+        {QStringLiteral("requestContextId"), track.requestContextId}
     };
     QString taskError;
     const QString taskId = m_taskRuntime->submitCacheExport(payload, &taskError);

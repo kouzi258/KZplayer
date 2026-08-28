@@ -24,6 +24,7 @@ void MediaCacheKeyTest::stableForSameIdentity()
         MediaCacheKey::fromIdentity(identity);
     QCOMPARE(first, second);
     QCOMPARE(first.size(), qsizetype(64));
+    QVERIFY(!first.contains(QStringLiteral("test-token")));
 }
 
 void MediaCacheKeyTest::separatesFieldBoundaries()

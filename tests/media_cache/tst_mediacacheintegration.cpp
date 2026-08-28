@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -159,6 +160,24 @@ RemoteRangeRequest remoteRequest(
         QStringLiteral(
             "Wed, 29 Jul 2026 00:00:00 GMT")};
 }
+
+QList<QByteArray> authorizationHeaders(
+    FakeRangeOriginProcess& origin)
+{
+    QJsonObject state;
+    if (!origin.state(&state))
+    {
+        return {};
+    }
+    QList<QByteArray> headers;
+    const QJsonArray values = state.value(
+        QStringLiteral("authorization_headers")).toArray();
+    for (const QJsonValue& value : values)
+    {
+        headers.append(value.toString().toLatin1());
+    }
+    return headers;
+}
 }
 
 class MediaCacheIntegrationTest : public QObject
@@ -168,6 +187,7 @@ class MediaCacheIntegrationTest : public QObject
 private slots:
     void initTestCase();
     void fetchesThenUsesMemory();
+    void authorizesProtectedRanges();
     void usesDiskAfterRestart();
     void deduplicatesOverlappingRequests();
     void playsCompleteCacheAfterOriginStops();
@@ -250,6 +270,56 @@ void MediaCacheIntegrationTest::
                 .diagnostics.memoryHits
             >= 1,
         3000);
+    gateway.shutdown();
+}
+
+void MediaCacheIntegrationTest::authorizesProtectedRanges()
+{
+    FakeRangeOriginProcess server(
+        m_pythonExecutable,
+        m_scriptPath);
+    QString error;
+    QVERIFY2(server.start(kPayloadSize, kPayloadSeed, &error),
+             qPrintable(error));
+    QVERIFY2(server.setProfile(
+                 QJsonObject{{QStringLiteral("required_token"),
+                              QStringLiteral("test-token")}},
+                 &error),
+             qPrintable(error));
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    MediaCacheGateway gateway;
+    QSignalSpy readySpy(
+        &gateway,
+        &MediaCacheGateway::leaseReady);
+    gateway.start(cacheConfig(temporary.path()));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        gateway.healthSnapshot().available,
+        5000);
+
+    PlayableMedia media = mediaFor(server);
+    media.requestContext = LanRequestContext{
+        QStringLiteral("server-a"),
+        QByteArrayLiteral("test-token"),
+        QByteArray(32, '\x24')};
+    gateway.requestPlaybackLease(90, media);
+    PlayableMedia rewritten;
+    const bool leaseReady = takeLease(readySpy, 90, &rewritten);
+    const MediaCacheHealthSnapshot health = gateway.healthSnapshot();
+    QVERIFY2(
+        leaseReady,
+        qPrintable(QStringLiteral("%1 (pending=%2)")
+                       .arg(health.lastError)
+                       .arg(health.pendingLeaseCount)));
+    const HttpResult result = getUrl(
+        rewritten.playbackUrl,
+        QByteArrayLiteral("bytes=0-65535"));
+    QCOMPARE(result.status, 206);
+    QCOMPARE(
+        authorizationHeaders(server),
+        QList<QByteArray>{
+            QByteArrayLiteral("Bearer test-token")});
     gateway.shutdown();
 }
 
@@ -665,6 +735,6 @@ void MediaCacheIntegrationTest::
         kTimeoutMs);
 }
 
-QTEST_APPLESS_MAIN(MediaCacheIntegrationTest)
+QTEST_GUILESS_MAIN(MediaCacheIntegrationTest)
 
 #include "tst_mediacacheintegration.moc"

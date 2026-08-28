@@ -1,12 +1,20 @@
 #ifndef HTTPMEDIAPROBE_H
 #define HTTPMEDIAPROBE_H
 
+#include "lan_connection/lanconnectiontypes.h"
+
 #include <QMetaType>
 #include <QObject>
 #include <QString>
 #include <QUrl>
 
 class QNetworkReply;
+
+struct HttpProbeRequest
+{
+    QUrl url;
+    LanRequestContext requestContext;
+};
 
 struct HttpMediaDescription
 {
@@ -53,8 +61,9 @@ public:
 
     ~IHttpMediaProbe() override = default;
 
-    virtual void probe(quint64 sessionId,
-                       const QUrl& url) = 0;
+    virtual void probe(
+        quint64 sessionId,
+        const HttpProbeRequest& request) = 0;
     virtual void cancelBefore(quint64 sessionId) = 0;
 
 signals:
@@ -73,8 +82,9 @@ public:
     explicit QtHttpMediaProbe(QObject* parent = nullptr);
     ~QtHttpMediaProbe() override;
 
-    void probe(quint64 sessionId,
-               const QUrl& url) override;
+    void probe(
+        quint64 sessionId,
+        const HttpProbeRequest& request) override;
     void cancelBefore(quint64 sessionId) override;
 
 private:

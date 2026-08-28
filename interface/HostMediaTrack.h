@@ -23,6 +23,7 @@ struct HostMediaTrack
     QString etag;
     QString lastModified;
     QString versionTag;
+    QString requestContextId;
 
     bool isPlayable() const
     {

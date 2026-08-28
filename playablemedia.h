@@ -1,6 +1,8 @@
 #ifndef PLAYABLEMEDIA_H
 #define PLAYABLEMEDIA_H
 
+#include "lan_connection/lanconnectiontypes.h"
+
 #include <QMetaType>
 #include <QString>
 #include <QUrl>
@@ -35,6 +37,7 @@ struct PlayableMedia
     QString lyricUrl;
     QString qualityProfile;
     QString versionTag;
+    LanRequestContext requestContext;
 
     bool isValid() const
     {

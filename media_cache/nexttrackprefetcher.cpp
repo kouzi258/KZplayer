@@ -27,6 +27,16 @@ NextTrackPrefetcher::~NextTrackPrefetcher()
     cancel();
 }
 
+void NextTrackPrefetcher::setLanConnectionService(
+    ILanConnectionService* service)
+{
+    if (auto* resolver = qobject_cast<DefaultMediaSourceResolver*>(
+            m_resolver))
+    {
+        resolver->setLanConnectionService(service);
+    }
+}
+
 void NextTrackPrefetcher::schedule(
     quint64 generation,
     const PlaybackQueueItem& item)

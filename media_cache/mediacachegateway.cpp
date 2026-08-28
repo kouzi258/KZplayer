@@ -680,6 +680,7 @@ CacheMediaSource MediaCacheGateway::sourceFor(
         source.strongEtag = media.etag.trimmed();
     }
     source.lastModified = media.lastModified.trimmed();
+    source.requestContext = media.requestContext;
     return source;
 }
 

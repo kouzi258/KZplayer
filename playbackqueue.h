@@ -17,6 +17,7 @@ struct PlaybackQueueItem
     QString lyricUrl;
     QString downloadUrl;
     QString quality;
+    QString requestContextId;
     qint64 durationMs = 0;
     bool history = false;
 };

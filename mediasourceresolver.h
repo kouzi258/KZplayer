@@ -10,6 +10,8 @@
 #include <QObject>
 #include <QString>
 
+class ILanConnectionService;
+
 enum class MediaResolveErrorCode
 {
     InvalidSource,
@@ -67,6 +69,9 @@ public:
         QObject* parent = nullptr);
     ~DefaultMediaSourceResolver() override;
 
+    void setLanConnectionService(
+        ILanConnectionService* service);
+
     void resolve(quint64 sessionId,
                  const PlaybackQueueItem& item) override;
     void cancelBefore(quint64 sessionId) override;
@@ -81,7 +86,9 @@ private slots:
 
 private:
     IHttpMediaProbe* m_httpProbe;
+    ILanConnectionService* m_lanConnections = nullptr;
     QHash<quint64, PlaybackQueueItem> m_httpItems;
+    QHash<quint64, LanRequestContext> m_requestContexts;
 };
 
 #endif // MEDIASOURCERESOLVER_H

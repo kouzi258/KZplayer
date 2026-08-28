@@ -1175,7 +1175,8 @@ void MediaCacheWorker::pumpFetchQueue()
                 group->range,
                 source.fileSize,
                 source.strongEtag,
-                source.lastModified});
+                source.lastModified,
+                source.requestContext});
     }
 }
 

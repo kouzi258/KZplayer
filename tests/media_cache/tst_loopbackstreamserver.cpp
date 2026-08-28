@@ -111,6 +111,6 @@ void LoopbackStreamServerTest::rejectsUnknownToken()
         QByteArrayLiteral("HTTP/1.1 404")));
 }
 
-QTEST_APPLESS_MAIN(LoopbackStreamServerTest)
+QTEST_GUILESS_MAIN(LoopbackStreamServerTest)
 
 #include "tst_loopbackstreamserver.moc"

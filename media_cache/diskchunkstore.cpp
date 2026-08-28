@@ -598,9 +598,13 @@ bool DiskChunkStore::isInsideRoot(
         return false;
     }
     const QString root =
-        QDir::cleanPath(QDir(m_rootPath).absolutePath());
+        QDir::fromNativeSeparators(
+            QDir::cleanPath(
+                QDir(m_rootPath).absolutePath()));
     const QString candidate =
-        QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+        QDir::fromNativeSeparators(
+            QDir::cleanPath(
+                QFileInfo(path).absoluteFilePath()));
     const Qt::CaseSensitivity sensitivity =
 #ifdef Q_OS_WIN
         Qt::CaseInsensitive;
@@ -611,8 +615,7 @@ bool DiskChunkStore::isInsideRoot(
     {
         return true;
     }
-    const QString prefix =
-        root + QDir::separator();
+    const QString prefix = root + QLatin1Char('/');
     return candidate.startsWith(prefix, sensitivity);
 }
 

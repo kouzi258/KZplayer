@@ -1,6 +1,8 @@
 #ifndef MEDIACACHETYPES_H
 #define MEDIACACHETYPES_H
 
+#include "lan_connection/lanconnectiontypes.h"
+
 #include <QByteArray>
 #include <QMetaType>
 #include <QString>
@@ -113,6 +115,7 @@ struct CacheMediaSource
     QString contentType;
     QString strongEtag;
     QString lastModified;
+    LanRequestContext requestContext;
 
     QString expectedVersionTag() const
     {

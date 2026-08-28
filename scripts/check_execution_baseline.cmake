@@ -195,9 +195,11 @@ endif()
 
 file(READ "${project_root}/downloadruntime.cpp" download_runtime_contents)
 if(download_runtime_contents MATCHES "QNetworkAccessManager"
-   OR download_runtime_contents MATCHES "QNetworkReply")
+   OR download_runtime_contents MATCHES "QNetworkReply"
+   OR download_runtime_contents MATCHES "bearerToken"
+   OR download_runtime_contents MATCHES "Authorization")
     message(FATAL_ERROR
-            "DownloadRuntime recreated an independent network download engine")
+            "DownloadRuntime bypassed the host cache or credential boundary")
 endif()
 
 file(READ "${project_root}/plugins/playlist/playlistplugin.cpp" playlist_plugin_contents)

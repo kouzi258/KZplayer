@@ -13,6 +13,7 @@ class DownloadPage;
 class PlaybackCoordinator;
 class UserTaskRuntime;
 class DefaultMediaSourceResolver;
+class ILanConnectionService;
 
 class DownloadRuntime final : public QObject
 {
@@ -23,7 +24,8 @@ public:
 
     void setPresentation(DownloadPage* page);
     void setMediaBaseUrl(const QUrl& baseUrl);
-    void setBearerToken(const QString& token);
+    void setLanConnectionService(
+        ILanConnectionService* service);
     void setPlaybackCoordinator(PlaybackCoordinator* coordinator);
     void setTaskRuntime(UserTaskRuntime* taskRuntime);
     void setDownloadDirectory(
@@ -48,7 +50,6 @@ private:
     UserTaskRuntime* m_taskRuntime = nullptr;
     DefaultMediaSourceResolver* m_resolver = nullptr;
     QUrl m_mediaBaseUrl;
-    QString m_bearerToken;
     QString m_downloadDirectory;
     quint64 m_nextOperationId = 1;
     QHash<quint64, QString> m_operationTasks;

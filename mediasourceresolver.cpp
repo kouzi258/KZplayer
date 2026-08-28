@@ -1,5 +1,7 @@
 #include "mediasourceresolver.h"
 
+#include "interface/ILanConnectionService.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -223,6 +225,12 @@ DefaultMediaSourceResolver::DefaultMediaSourceResolver(
 DefaultMediaSourceResolver::~DefaultMediaSourceResolver() =
     default;
 
+void DefaultMediaSourceResolver::setLanConnectionService(
+    ILanConnectionService* service)
+{
+    m_lanConnections = service;
+}
+
 void DefaultMediaSourceResolver::resolve(
     quint64 sessionId,
     const PlaybackQueueItem& item)
@@ -289,8 +297,38 @@ void DefaultMediaSourceResolver::resolve(
         return;
     }
 
+    LanRequestContext requestContext;
+    if (!item.requestContextId.trimmed().isEmpty())
+    {
+        if (!m_lanConnections)
+        {
+            emit resolveFailed(
+                sessionId,
+                MediaResolveError{
+                    MediaResolveErrorCode::AuthenticationRequired,
+                    QStringLiteral("局域网连接服务不可用。"),
+                    false});
+            return;
+        }
+        requestContext = m_lanConnections->requestContext(
+            item.requestContextId.trimmed());
+        if (!requestContext.isValid())
+        {
+            emit resolveFailed(
+                sessionId,
+                MediaResolveError{
+                    MediaResolveErrorCode::AuthenticationRequired,
+                    QStringLiteral("局域网设备凭据已失效或服务器离线。"),
+                    false});
+            return;
+        }
+    }
+
     m_httpItems.insert(sessionId, item);
-    m_httpProbe->probe(sessionId, item.url);
+    m_requestContexts.insert(sessionId, requestContext);
+    m_httpProbe->probe(
+        sessionId,
+        HttpProbeRequest{item.url, requestContext});
 }
 
 void DefaultMediaSourceResolver::cancelBefore(
@@ -305,6 +343,7 @@ void DefaultMediaSourceResolver::cancelBefore(
         iterator.next();
         if (iterator.key() < sessionId)
         {
+            m_requestContexts.remove(iterator.key());
             iterator.remove();
         }
     }
@@ -322,6 +361,8 @@ void DefaultMediaSourceResolver::onHttpProbeSucceeded(
 
     const PlaybackQueueItem item = iterator.value();
     m_httpItems.erase(iterator);
+    const LanRequestContext requestContext =
+        m_requestContexts.take(sessionId);
     PlayableMedia media = baseMedia(item);
     media.sourceKind = MediaSourceKind::Http;
     media.playbackUrl =
@@ -339,6 +380,7 @@ void DefaultMediaSourceResolver::onHttpProbeSucceeded(
     media.lastModified = description.lastModified;
     media.versionTag =
         httpVersionTag(description, item.url);
+    media.requestContext = requestContext;
 
     if (!media.isValid())
     {
@@ -362,6 +404,7 @@ void DefaultMediaSourceResolver::onHttpProbeFailed(
     {
         return;
     }
+    m_requestContexts.remove(sessionId);
     if (error.code == HttpProbeErrorCode::Cancelled)
     {
         return;

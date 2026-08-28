@@ -93,6 +93,7 @@ void CacheManifestTest::neverSerializesOriginSecrets()
     QVERIFY(!json.contains("https://"));
     QVERIFY(!json.contains("Authorization"));
     QVERIFY(!json.contains("token="));
+    QVERIFY(!json.contains("test-token"));
 }
 
 QTEST_APPLESS_MAIN(CacheManifestTest)

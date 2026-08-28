@@ -1,5 +1,7 @@
 #include "httpmediaprobe.h"
 
+#include "lan_connection/pinnedrequestpolicy.h"
+
 #include <QByteArray>
 #include <QHash>
 #include <QList>
@@ -45,6 +47,8 @@ public:
     {
         quint64 sessionId = 0;
         QUrl requestedUrl;
+        LanRequestContext requestContext;
+        QString tlsRejection;
     };
 
     QNetworkAccessManager* manager = nullptr;
@@ -74,8 +78,9 @@ QtHttpMediaProbe::~QtHttpMediaProbe()
 
 void QtHttpMediaProbe::probe(
     quint64 sessionId,
-    const QUrl& url)
+    const HttpProbeRequest& probeRequest)
 {
+    const QUrl url = probeRequest.url;
     const QString scheme = url.scheme().toLower();
     if (!url.isValid()
         || url.isEmpty()
@@ -92,15 +97,35 @@ void QtHttpMediaProbe::probe(
     QNetworkRequest request(url);
     request.setAttribute(
         QNetworkRequest::RedirectPolicyAttribute,
-        QNetworkRequest::NoLessSafeRedirectPolicy);
+        probeRequest.requestContext.isValid()
+            ? QNetworkRequest::SameOriginRedirectPolicy
+            : QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(
         QNetworkRequest::UserAgentHeader,
         QStringLiteral("QtMusic/1.0"));
+    PinnedRequestPolicy::applyHeaders(
+        request,
+        probeRequest.requestContext);
 
     QNetworkReply* reply = d->manager->head(request);
     d->requests.insert(
         reply,
-        Impl::RequestContext{sessionId, url});
+        Impl::RequestContext{
+            sessionId,
+            url,
+            probeRequest.requestContext,
+            {}});
+    PinnedRequestPolicy::attachTlsGuard(
+        reply,
+        probeRequest.requestContext,
+        this,
+        [this, reply](const QString& message) {
+        const auto found = d->requests.find(reply);
+        if (found != d->requests.end())
+        {
+            found->tlsRejection = message;
+        }
+    });
     connect(reply,
             &QNetworkReply::finished,
             this,
@@ -142,6 +167,18 @@ void QtHttpMediaProbe::finishReply(QNetworkReply* reply)
     const auto finish = [reply]() {
         reply->deleteLater();
     };
+
+    if (!context.tlsRejection.isEmpty())
+    {
+        emit probeFailed(
+            context.sessionId,
+            probeError(
+                HttpProbeErrorCode::AuthenticationRequired,
+                context.tlsRejection,
+                false));
+        finish();
+        return;
+    }
 
     if (reply->error()
         == QNetworkReply::OperationCanceledError)

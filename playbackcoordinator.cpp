@@ -1209,6 +1209,17 @@ void PlaybackCoordinator::onCacheLeaseBypassed(
     {
         return;
     }
+    if (media.requestContext.isValid())
+    {
+        m_resolutionPending = false;
+        reportError(
+            PlaybackErrorCode::ResolveFailed,
+            QStringLiteral("lan-cache"),
+            QStringLiteral(
+                "局域网媒体必须通过受信任缓存通道播放。"),
+            false);
+        return;
+    }
     openResolvedMedia(sessionId, media);
 }
 

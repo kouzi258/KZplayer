@@ -89,6 +89,7 @@ Q_DECLARE_METATYPE(PlaybackError)
 
 class MediaCacheGateway;
 class NextTrackPrefetcher;
+class ILanConnectionService;
 struct MediaCacheError;
 
 class PlaybackCoordinator final : public QObject
@@ -135,6 +136,8 @@ public:
                             const PlayableMedia& media,
                             const QString& destinationPath);
     void cancelMediaExport(quint64 operationId);
+    void setLanConnectionService(
+        ILanConnectionService* service);
 
 signals:
     void snapshotChanged(const PlaybackSnapshot& snapshot);

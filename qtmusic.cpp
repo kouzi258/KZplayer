@@ -475,8 +475,6 @@ void QtMusic::publishUserSessionChanged()
     {
         downloadRuntime->setMediaBaseUrl(
             QUrl(mediaBaseUrl));
-        downloadRuntime->setBearerToken(
-            authSession.token());
     }
 
     if (corePluginAdapter->eventManager())

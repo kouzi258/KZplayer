@@ -1,6 +1,7 @@
 #include "media_cache/remoterangefetcher.h"
 
 #include "media_cache/httpbyterange.h"
+#include "lan_connection/pinnedrequestpolicy.h"
 
 #include <QList>
 #include <QNetworkAccessManager>
@@ -104,7 +105,9 @@ void RemoteRangeFetcher::fetch(
     QNetworkRequest networkRequest(request.originUrl);
     networkRequest.setAttribute(
         QNetworkRequest::RedirectPolicyAttribute,
-        QNetworkRequest::NoLessSafeRedirectPolicy);
+        request.requestContext.isValid()
+            ? QNetworkRequest::SameOriginRedirectPolicy
+            : QNetworkRequest::NoLessSafeRedirectPolicy);
     networkRequest.setHeader(
         QNetworkRequest::UserAgentHeader,
         QStringLiteral("QtMusic/1.0"));
@@ -126,6 +129,9 @@ void RemoteRangeFetcher::fetch(
             QByteArrayLiteral("If-Range"),
             request.lastModified.trimmed().toLatin1());
     }
+    PinnedRequestPolicy::applyHeaders(
+        networkRequest,
+        request.requestContext);
 
     QNetworkReply* reply = m_manager->get(networkRequest);
     Context context;
@@ -133,6 +139,22 @@ void RemoteRangeFetcher::fetch(
     context.bytes.reserve(
         static_cast<qsizetype>(request.range.length()));
     m_requests.insert(reply, std::move(context));
+    PinnedRequestPolicy::attachTlsGuard(
+        reply,
+        request.requestContext,
+        this,
+        [this, reply](const QString& message) {
+        const auto found = m_requests.find(reply);
+        if (found == m_requests.end())
+        {
+            return;
+        }
+        found->forcedFailure = true;
+        found->forcedError = rangeError(
+            RemoteRangeErrorCode::AuthenticationRequired,
+            message,
+            false);
+    });
 
     connect(reply,
             &QNetworkReply::readyRead,

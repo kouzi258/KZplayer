@@ -8,6 +8,7 @@
 #include <QtGlobal>
 
 class MediaCacheGateway;
+class ILanConnectionService;
 
 class NextTrackPrefetcher final : public QObject
 {
@@ -23,6 +24,8 @@ public:
     void schedule(quint64 generation,
                   const PlaybackQueueItem& item);
     void cancel();
+    void setLanConnectionService(
+        ILanConnectionService* service);
 
 private slots:
     void onMediaResolved(quint64 requestId,

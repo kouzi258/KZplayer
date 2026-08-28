@@ -33,6 +33,7 @@ struct RemoteRangeRequest
     qint64 expectedTotalSize = -1;
     QString strongEtag;
     QString lastModified;
+    LanRequestContext requestContext;
 
     bool isValid() const;
 };

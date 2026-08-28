@@ -27,6 +27,7 @@ def default_profile():
         "status": 0,
         "etag": '"fixture-v1"',
         "last_modified": "Wed, 29 Jul 2026 00:00:00 GMT",
+        "required_token": "",
     }
 
 
@@ -37,6 +38,7 @@ def default_counters():
         "range_requests": 0,
         "bytes_sent": 0,
         "connections_closed_early": 0,
+        "authorization_headers": [],
     }
 
 
@@ -97,6 +99,11 @@ class OriginState:
             or len(profile["last_modified"]) > 256
         ):
             raise ValueError("last_modified is invalid")
+        if (
+            not isinstance(profile["required_token"], str)
+            or len(profile["required_token"]) > 512
+        ):
+            raise ValueError("required_token is invalid")
 
         with self.lock:
             self.profile = profile
@@ -104,6 +111,10 @@ class OriginState:
     def count(self, field, amount=1):
         with self.lock:
             self.counters[field] += amount
+
+    def record_authorization(self, value):
+        with self.lock:
+            self.counters["authorization_headers"].append(value)
 
     def snapshot(self):
         with self.lock:
@@ -206,6 +217,12 @@ class FakeRangeOriginHandler(BaseHTTPRequestHandler):
     def _serve_media(self, head_only):
         payload = self.origin_state.payload
         profile = self.origin_state.profile_snapshot()
+        authorization = self.headers.get("Authorization", "")
+        self.origin_state.record_authorization(authorization)
+        required_token = profile["required_token"]
+        if required_token and authorization != "Bearer " + required_token:
+            self._send_empty(401)
+            return
         if head_only:
             self.origin_state.count("head_requests")
         else:

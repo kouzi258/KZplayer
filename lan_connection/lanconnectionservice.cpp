@@ -375,6 +375,10 @@ void LanConnectionService::forget(const QString& serverId)
 LanRequestContext LanConnectionService::requestContext(
     const QString& serverId) const
 {
+    if (state(serverId) != LanConnectionState::Online)
+    {
+        return {};
+    }
     const LanServerCredential credential = m_credentials.value(serverId);
     return {credential.serverId,
             credential.bearerToken,

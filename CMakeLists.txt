@@ -73,6 +73,8 @@ add_library(QtMusicLanConnectionCore STATIC
     lan_connection/windowsdnssdsource.h
     lan_connection/lanconnectionservice.cpp
     lan_connection/lanconnectionservice.h
+    lan_connection/pinnedrequestpolicy.cpp
+    lan_connection/pinnedrequestpolicy.h
     interface/ILanConnectionService.h
 )
 
@@ -151,6 +153,7 @@ target_link_libraries(QtMusicMediaResolutionCore
     PUBLIC
         Qt::Core
         Qt::Network
+        QtMusicLanConnectionCore
 )
 
 target_include_directories(
@@ -200,6 +203,7 @@ target_link_libraries(QtMusicMediaCacheCore
         Qt::Core
         Qt::Sql
         Qt::Network
+        QtMusicLanConnectionCore
 )
 
 target_include_directories(
@@ -480,6 +484,9 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_qtmusic_lan_test(
         QtMusicLanConnectionTest
         tests/lan_connection/tst_lanconnectionservice.cpp)
+    add_qtmusic_lan_test(
+        QtMusicPinnedRequestPolicyTest
+        tests/lan_connection/tst_pinnedrequestpolicy.cpp)
 
     function(add_qtmusic_cache_test target)
         qt_add_executable(${target} ${ARGN})

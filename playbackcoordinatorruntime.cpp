@@ -26,3 +26,17 @@ PlaybackCoordinator::PlaybackCoordinator(QObject* parent)
             this);
     prefetchResolver->setParent(m_prefetcher);
 }
+
+void PlaybackCoordinator::setLanConnectionService(
+    ILanConnectionService* service)
+{
+    if (auto* resolver = qobject_cast<DefaultMediaSourceResolver*>(
+            m_resolver))
+    {
+        resolver->setLanConnectionService(service);
+    }
+    if (m_prefetcher)
+    {
+        m_prefetcher->setLanConnectionService(service);
+    }
+}
