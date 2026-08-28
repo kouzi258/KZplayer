@@ -62,6 +62,29 @@ set_target_properties(QtMusicUserDataCore PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 
+add_library(QtMusicLanConnectionCore STATIC
+    lan_connection/lanconnectiontypes.h
+    lan_connection/lancredentialstore.cpp
+    lan_connection/lancredentialstore.h
+    lan_connection/landiscoverysource.h
+    lan_connection/manualdiscoverysource.cpp
+    lan_connection/manualdiscoverysource.h
+    lan_connection/windowsdnssdsource.cpp
+    lan_connection/windowsdnssdsource.h
+    lan_connection/lanconnectionservice.cpp
+    lan_connection/lanconnectionservice.h
+    interface/ILanConnectionService.h
+)
+
+target_link_libraries(QtMusicLanConnectionCore
+    PUBLIC Qt::Core Qt::Network
+)
+if(WIN32)
+    target_link_libraries(QtMusicLanConnectionCore PRIVATE Crypt32 Dnsapi)
+endif()
+target_include_directories(QtMusicLanConnectionCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(QtMusicLanConnectionCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_library(QtMusicLibraryCore STATIC
     library_core/librarycore.cpp
     library_core/librarycore.h
@@ -434,11 +457,30 @@ target_link_libraries(QtMusic
         QtMusicUserDataCore
         QtMusicLibraryCore
         QtMusicUserTaskCore
+        QtMusicLanConnectionCore
 )
 
 target_include_directories(QtMusic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(BUILD_TESTING AND TARGET Qt6::Test)
+    function(add_qtmusic_lan_test target source)
+        qt_add_executable(${target} ${source})
+        target_link_libraries(${target}
+            PRIVATE Qt::Core Qt::Network Qt::Test QtMusicLanConnectionCore)
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(NAME ${target} COMMAND ${target})
+    endfunction()
+
+    add_qtmusic_lan_test(
+        QtMusicLanCredentialTest
+        tests/lan_connection/tst_lancredentialstore.cpp)
+    add_qtmusic_lan_test(
+        QtMusicLanDiscoveryTest
+        tests/lan_connection/tst_landiscovery.cpp)
+    add_qtmusic_lan_test(
+        QtMusicLanConnectionTest
+        tests/lan_connection/tst_lanconnectionservice.cpp)
+
     function(add_qtmusic_cache_test target)
         qt_add_executable(${target} ${ARGN})
         target_link_libraries(${target}

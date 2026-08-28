@@ -1,0 +1,30 @@
+#ifndef ILANCONNECTIONSERVICE_H
+#define ILANCONNECTIONSERVICE_H
+
+#include "lan_connection/lanconnectiontypes.h"
+
+#include <QtPlugin>
+
+class ILanConnectionService
+{
+public:
+    virtual ~ILanConnectionService() = default;
+
+    virtual QList<LanServerCandidate> candidates() const = 0;
+    virtual LanConnectionState state(const QString& serverId) const = 0;
+    virtual void startDiscovery() = 0;
+    virtual void addManualAddress(const QString& address) = 0;
+    virtual void connectToServer(const QString& serverId) = 0;
+    virtual void pair(const QString& serverId,
+                      const QString& code,
+                      bool acceptObservedFingerprint) = 0;
+    virtual void forget(const QString& serverId) = 0;
+    virtual LanRequestContext requestContext(const QString& serverId) const = 0;
+};
+
+#define ILANCONNECTIONSERVICE_IID \
+    "com.qtmusic.ILanConnectionService/1.0"
+Q_DECLARE_INTERFACE(ILanConnectionService,
+                    ILANCONNECTIONSERVICE_IID)
+
+#endif // ILANCONNECTIONSERVICE_H

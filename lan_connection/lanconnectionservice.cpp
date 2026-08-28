@@ -1,0 +1,419 @@
+#include "lanconnectionservice.h"
+
+#include "landiscoverysource.h"
+#include "manualdiscoverysource.h"
+#include "windowsdnssdsource.h"
+
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QSslError>
+#include <QSysInfo>
+#include <QUuid>
+
+namespace
+{
+QByteArray peerDigest(QNetworkReply* reply)
+{
+    return reply->sslConfiguration()
+        .peerCertificate()
+        .digest(QCryptographicHash::Sha256);
+}
+
+bool sameDigest(const QByteArray& left,
+                const QByteArray& right)
+{
+    if (left.size() != right.size() || left.isEmpty())
+    {
+        return false;
+    }
+    unsigned char difference = 0;
+    for (qsizetype index = 0; index < left.size(); ++index)
+    {
+        difference |= static_cast<unsigned char>(left.at(index))
+                      ^ static_cast<unsigned char>(right.at(index));
+    }
+    return difference == 0;
+}
+}
+
+LanConnectionService::LanConnectionService(
+    std::unique_ptr<ILanCredentialStore> credentialStore,
+    int protocolVersion,
+    QObject* parent)
+    : QObject(parent)
+    , m_credentialStore(std::move(credentialStore))
+    , m_protocolVersion(qMax(1, protocolVersion))
+    , m_network(new QNetworkAccessManager(this))
+    , m_manual(new ManualLanDiscoverySource(this))
+{
+    qRegisterMetaType<LanConnectionState>();
+    qRegisterMetaType<LanServerCandidate>();
+    addDiscoverySource(m_manual);
+    addDiscoverySource(new WindowsDnsSdSource(this));
+
+    if (m_credentialStore)
+    {
+        QString error;
+        const QList<LanServerCredential> credentials =
+            m_credentialStore->loadAll(&error);
+        for (const LanServerCredential& credential : credentials)
+        {
+            m_credentials.insert(credential.serverId, credential);
+            LanServerCandidate candidate;
+            candidate.serverId = credential.serverId;
+            candidate.displayName = credential.baseUrl.host();
+            candidate.addresses = {credential.baseUrl};
+            candidate.protocolVersion = m_protocolVersion;
+            candidate.expiresAtUtc = QDateTime::currentDateTimeUtc().addYears(10);
+            m_candidates.insert(candidate.serverId, candidate);
+            m_states.insert(candidate.serverId, LanConnectionState::Offline);
+        }
+    }
+}
+
+LanConnectionService::~LanConnectionService()
+{
+    for (LanDiscoverySource* source : m_discoverySources)
+    {
+        source->stop();
+    }
+    const QList<QNetworkReply*> replies = m_pending.keys();
+    for (QNetworkReply* reply : replies)
+    {
+        reply->abort();
+        reply->deleteLater();
+    }
+}
+
+QList<LanServerCandidate> LanConnectionService::candidates() const
+{
+    return m_candidates.values();
+}
+
+LanConnectionState LanConnectionService::state(
+    const QString& serverId) const
+{
+    return m_states.value(serverId, LanConnectionState::Discovered);
+}
+
+void LanConnectionService::addDiscoverySource(
+    LanDiscoverySource* source)
+{
+    m_discoverySources.append(source);
+    connect(source, &LanDiscoverySource::candidateUpserted,
+            this, &LanConnectionService::upsertCandidate);
+    connect(source, &LanDiscoverySource::candidateRemoved,
+            this, [this](const QString& serverId) {
+        if (!m_credentials.contains(serverId))
+        {
+            m_candidates.remove(serverId);
+            m_states.remove(serverId);
+            emit candidatesChanged();
+        }
+    });
+}
+
+void LanConnectionService::startDiscovery()
+{
+    for (LanDiscoverySource* source : m_discoverySources)
+    {
+        source->start();
+    }
+}
+
+void LanConnectionService::addManualAddress(
+    const QString& address)
+{
+    m_manual->addAddress(address);
+}
+
+void LanConnectionService::upsertCandidate(
+    const LanServerCandidate& candidate)
+{
+    if (!candidate.isValid())
+    {
+        return;
+    }
+    LanServerCandidate merged = m_candidates.value(candidate.serverId);
+    if (merged.serverId.isEmpty())
+    {
+        merged = candidate;
+    }
+    else
+    {
+        merged.displayName = candidate.displayName;
+        merged.protocolVersion = candidate.protocolVersion;
+        merged.tlsRequired = candidate.tlsRequired;
+        merged.expiresAtUtc = candidate.expiresAtUtc;
+        for (const QUrl& address : candidate.addresses)
+        {
+            if (!merged.addresses.contains(address))
+            {
+                merged.addresses.append(address);
+            }
+        }
+    }
+    m_candidates.insert(candidate.serverId, merged);
+    m_states.insert(candidate.serverId, LanConnectionState::Discovered);
+    emit candidatesChanged();
+}
+
+QUrl LanConnectionService::endpoint(
+    const QUrl& base,
+    const QString& path) const
+{
+    QUrl normalized = base;
+    normalized.setPath(QStringLiteral("/"));
+    return normalized.resolved(QUrl(path));
+}
+
+void LanConnectionService::connectToServer(
+    const QString& serverId)
+{
+    const LanServerCandidate candidate = m_candidates.value(serverId);
+    if (!candidate.isValid())
+    {
+        setState(serverId, LanConnectionState::ServerUnavailable,
+                 tr("服务器地址不可用"));
+        return;
+    }
+    const QUrl base = candidate.addresses.first();
+    QNetworkReply* reply = m_network->get(
+        QNetworkRequest(endpoint(base, QStringLiteral("/connection/info"))));
+    PendingRequest pending;
+    pending.operation = Operation::Information;
+    pending.candidateId = serverId;
+    pending.baseUrl = base;
+    if (m_credentials.contains(serverId))
+    {
+        pending.expectedFingerprint =
+            m_credentials.value(serverId).certificateSha256;
+    }
+    m_pending.insert(reply, pending);
+    setState(serverId, LanConnectionState::Connecting);
+    guardTls(reply);
+    connect(reply, &QNetworkReply::finished,
+            this, [this, reply]() { finishRequest(reply); });
+}
+
+void LanConnectionService::guardTls(QNetworkReply* reply)
+{
+    connect(reply, &QNetworkReply::sslErrors,
+            this, [this, reply](const QList<QSslError>&) {
+        auto found = m_pending.find(reply);
+        if (found == m_pending.end())
+        {
+            reply->abort();
+            return;
+        }
+        const QByteArray digest = peerDigest(reply);
+        if (found->expectedFingerprint.isEmpty())
+        {
+            found->observedFingerprint = digest;
+            reply->ignoreSslErrors();
+            return;
+        }
+        if (sameDigest(found->expectedFingerprint, digest))
+        {
+            found->observedFingerprint = digest;
+            reply->ignoreSslErrors();
+            return;
+        }
+        setState(found->candidateId,
+                 LanConnectionState::CertificateMismatch,
+                 tr("服务器证书与已固定指纹不一致"));
+        reply->abort();
+    });
+}
+
+void LanConnectionService::finishRequest(QNetworkReply* reply)
+{
+    const PendingRequest pending = m_pending.take(reply);
+    const int status = reply->attribute(
+        QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QByteArray body = reply->readAll();
+    reply->deleteLater();
+    if (networkError != QNetworkReply::NoError || status < 200 || status >= 300)
+    {
+        if (state(pending.candidateId) != LanConnectionState::CertificateMismatch)
+        {
+            setState(pending.candidateId,
+                     pending.operation == Operation::Pairing && status == 409
+                         ? LanConnectionState::PairingCodeRejected
+                         : LanConnectionState::ServerUnavailable,
+                     tr("局域网服务器请求失败"));
+        }
+        return;
+    }
+    const QJsonObject envelope = QJsonDocument::fromJson(body).object();
+    const QJsonObject payload = envelope.value(QStringLiteral("payload")).toObject();
+    if (pending.operation == Operation::Information)
+    {
+        const QString resolvedId = payload.value(QStringLiteral("serverId")).toString();
+        const int protocol = payload.value(QStringLiteral("protocolVersion")).toInt();
+        if (resolvedId.isEmpty() || protocol != m_protocolVersion)
+        {
+            setState(pending.candidateId,
+                     LanConnectionState::ProtocolMismatch,
+                     tr("局域网协议版本不兼容"));
+            return;
+        }
+        LanServerCandidate candidate = m_candidates.take(pending.candidateId);
+        candidate.serverId = resolvedId;
+        candidate.displayName = payload.value(QStringLiteral("displayName")).toString();
+        candidate.protocolVersion = protocol;
+        m_candidates.insert(resolvedId, candidate);
+        m_states.remove(pending.candidateId);
+        if (!pending.observedFingerprint.isEmpty())
+        {
+            m_observedFingerprints.insert(resolvedId, pending.observedFingerprint);
+            emit observedFingerprintChanged(resolvedId,
+                                             pending.observedFingerprint);
+        }
+        const bool paired = m_credentials.contains(resolvedId);
+        setState(resolvedId,
+                 paired ? LanConnectionState::Online
+                        : LanConnectionState::PairingRequired);
+        emit candidatesChanged();
+        return;
+    }
+
+    const QString token = payload.value(QStringLiteral("token")).toString();
+    if (token.isEmpty())
+    {
+        setState(pending.resolvedServerId,
+                 LanConnectionState::PairingCodeRejected,
+                 tr("服务器未返回设备令牌"));
+        return;
+    }
+    LanServerCredential credential;
+    credential.serverId = pending.resolvedServerId;
+    credential.baseUrl = pending.baseUrl;
+    credential.certificateSha256 = pending.expectedFingerprint;
+    credential.deviceId = pending.deviceId;
+    credential.bearerToken = token.toUtf8();
+    QString error;
+    if (!credential.isValid()
+        || !m_credentialStore
+        || !m_credentialStore->save(credential, &error))
+    {
+        credential.bearerToken.fill('\0');
+        setState(pending.resolvedServerId,
+                 LanConnectionState::ServerUnavailable,
+                 error.isEmpty() ? tr("无法保存设备凭据") : error);
+        return;
+    }
+    m_credentials.insert(credential.serverId, credential);
+    setState(credential.serverId, LanConnectionState::Online);
+}
+
+void LanConnectionService::pair(
+    const QString& serverId,
+    const QString& code,
+    bool acceptObservedFingerprint)
+{
+    const LanServerCandidate candidate = m_candidates.value(serverId);
+    const QByteArray fingerprint = m_observedFingerprints.value(serverId);
+    if (!acceptObservedFingerprint
+        || !candidate.isValid()
+        || fingerprint.size() != 32
+        || code.size() != 6)
+    {
+        setState(serverId, LanConnectionState::PairingCodeRejected,
+                 tr("请确认服务器指纹并输入六位配对码"));
+        return;
+    }
+    const QString deviceId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QJsonObject payload{
+        {QStringLiteral("code"), code},
+        {QStringLiteral("deviceId"), deviceId},
+        {QStringLiteral("displayName"),
+         QSysInfo::machineHostName().isEmpty()
+             ? QCoreApplication::applicationName()
+             : QSysInfo::machineHostName()},
+        {QStringLiteral("protocolVersion"), m_protocolVersion}};
+    QNetworkRequest request(endpoint(
+        candidate.addresses.first(),
+        QStringLiteral("/connection/pair")));
+    request.setHeader(QNetworkRequest::ContentTypeHeader,
+                      QStringLiteral("application/json"));
+    QNetworkReply* reply = m_network->post(
+        request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    PendingRequest pending;
+    pending.operation = Operation::Pairing;
+    pending.candidateId = serverId;
+    pending.resolvedServerId = serverId;
+    pending.baseUrl = candidate.addresses.first();
+    pending.expectedFingerprint = fingerprint;
+    pending.deviceId = deviceId;
+    m_pending.insert(reply, pending);
+    setState(serverId, LanConnectionState::Connecting);
+    guardTls(reply);
+    connect(reply, &QNetworkReply::finished,
+            this, [this, reply]() { finishRequest(reply); });
+}
+
+void LanConnectionService::forget(const QString& serverId)
+{
+    if (m_credentialStore)
+    {
+        m_credentialStore->remove(serverId);
+    }
+    LanServerCredential credential = m_credentials.take(serverId);
+    credential.bearerToken.fill('\0');
+    m_observedFingerprints.remove(serverId);
+    m_states.insert(serverId, LanConnectionState::Discovered);
+    emit candidatesChanged();
+}
+
+LanRequestContext LanConnectionService::requestContext(
+    const QString& serverId) const
+{
+    const LanServerCredential credential = m_credentials.value(serverId);
+    return {credential.serverId,
+            credential.bearerToken,
+            credential.certificateSha256};
+}
+
+void LanConnectionService::setState(
+    const QString& serverId,
+    LanConnectionState value,
+    const QString& message)
+{
+    m_states.insert(serverId, value);
+    emit connectionStateChanged(serverId, value, message);
+}
+
+DisabledLanConnectionService::DisabledLanConnectionService(
+    QObject* parent)
+    : QObject(parent)
+{
+}
+
+QList<LanServerCandidate> DisabledLanConnectionService::candidates() const
+{
+    return {};
+}
+
+LanConnectionState DisabledLanConnectionService::state(const QString&) const
+{
+    return LanConnectionState::Disabled;
+}
+
+void DisabledLanConnectionService::startDiscovery() {}
+void DisabledLanConnectionService::addManualAddress(const QString&) {}
+void DisabledLanConnectionService::connectToServer(const QString&) {}
+void DisabledLanConnectionService::pair(const QString&, const QString&, bool) {}
+void DisabledLanConnectionService::forget(const QString&) {}
+
+LanRequestContext DisabledLanConnectionService::requestContext(
+    const QString&) const
+{
+    return {};
+}
