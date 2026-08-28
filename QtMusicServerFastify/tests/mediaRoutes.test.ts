@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { buildApp } from '../src/app.js';
+import { pairTestDevice } from './testDevice.js';
 
 test('catalog and media routes preserve HEAD and byte-range behavior', async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), 'qtmusic-media-routes-'));
@@ -23,9 +24,15 @@ test('catalog and media routes preserve HEAD and byte-range behavior', async () 
   process.env.QTMUSIC_PUBLIC_BASE_URL = 'http://127.0.0.1:9001';
   process.env.QTMUSIC_CATALOG_RESCAN_SECONDS = '3600';
 
-  const { app } = await buildApp();
+  const { app, pairing } = await buildApp();
   try {
-    const snapshotResponse = await app.inject({ method: 'GET', url: '/catalog/snapshot' });
+    const authorization = await pairTestDevice(app, pairing, 'media-route-tests');
+    const authHeaders = { authorization };
+    const snapshotResponse = await app.inject({
+      method: 'GET',
+      url: '/catalog/snapshot',
+      headers: authHeaders
+    });
     assert.equal(snapshotResponse.statusCode, 200);
     const snapshot = snapshotResponse.json().payload as {
       revision: number;
@@ -38,7 +45,11 @@ test('catalog and media routes preserve HEAD and byte-range behavior', async () 
     assert.ok(snapshot.list[0].version_tag);
     const musicId = snapshot.list[0].music_id;
 
-    const head = await app.inject({ method: 'HEAD', url: `/media/stream/${musicId}` });
+    const head = await app.inject({
+      method: 'HEAD',
+      url: `/media/stream/${musicId}`,
+      headers: authHeaders
+    });
     assert.equal(head.statusCode, 200);
     assert.equal(head.headers['accept-ranges'], 'bytes');
     assert.equal(head.headers['content-length'], '10');
@@ -47,7 +58,7 @@ test('catalog and media routes preserve HEAD and byte-range behavior', async () 
     const range = await app.inject({
       method: 'GET',
       url: `/media/stream/${musicId}`,
-      headers: { range: 'bytes=2-5' }
+      headers: { ...authHeaders, range: 'bytes=2-5' }
     });
     assert.equal(range.statusCode, 206);
     assert.equal(range.headers['content-range'], 'bytes 2-5/10');
@@ -56,7 +67,7 @@ test('catalog and media routes preserve HEAD and byte-range behavior', async () 
     const downloadRange = await app.inject({
       method: 'GET',
       url: `/media/download/${musicId}`,
-      headers: { range: 'bytes=6-' }
+      headers: { ...authHeaders, range: 'bytes=6-' }
     });
     assert.equal(downloadRange.statusCode, 206);
     assert.equal(downloadRange.headers['content-range'], 'bytes 6-9/10');
@@ -66,13 +77,17 @@ test('catalog and media routes preserve HEAD and byte-range behavior', async () 
     const invalid = await app.inject({
       method: 'GET',
       url: `/media/stream/${musicId}`,
-      headers: { range: 'bytes=20-' }
+      headers: { ...authHeaders, range: 'bytes=20-' }
     });
     assert.equal(invalid.statusCode, 416);
     assert.equal(invalid.headers['content-range'], 'bytes */10');
 
     await writeFile(mediaPath, Buffer.from('changed bytes'));
-    const changed = await app.inject({ method: 'HEAD', url: `/media/stream/${musicId}` });
+    const changed = await app.inject({
+      method: 'HEAD',
+      url: `/media/stream/${musicId}`,
+      headers: authHeaders
+    });
     assert.equal(changed.statusCode, 409);
   } finally {
     await app.close();

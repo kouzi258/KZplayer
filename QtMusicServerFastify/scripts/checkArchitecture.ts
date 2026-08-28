@@ -28,6 +28,25 @@ if (/storage\/store|\bStore\b/.test(mediaService)) {
   failures.push('mediaService.ts: full Store dependency is forbidden');
 }
 
+const sourceRoot = join(process.cwd(), 'src');
+const ddlOwners: string[] = [];
+for (const file of await sourceFiles(sourceRoot)) {
+  const source = await readFile(file, 'utf8');
+  if (/\bCREATE\s+TABLE\b|\bALTER\s+TABLE\b/i.test(source)) {
+    ddlOwners.push(file.replaceAll('\\', '/'));
+  }
+}
+const allowedDdlSuffixes = [
+  '/catalog/sqlite/sqliteMediaCatalogRepository.ts',
+  '/security/sqlite/sqliteDeviceRepository.ts',
+  '/storage/mysql/schema.ts'
+];
+for (const file of ddlOwners) {
+  if (!allowedDdlSuffixes.some((suffix) => file.endsWith(suffix))) {
+    failures.push(`${file}: SQL DDL escaped an approved repository`);
+  }
+}
+
 if (failures.length > 0) {
   for (const failure of failures) console.error(failure);
   process.exitCode = 1;

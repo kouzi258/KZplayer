@@ -22,6 +22,10 @@ import { favoriteRoutes } from './modules/favorites/favoriteRoutes.js';
 import { wsRoutes } from './modules/ws/wsRoutes.js';
 import { catalogRoutes } from './modules/catalog/catalogRoutes.js';
 import { loadOrCreateServerIdentity } from './security/serverIdentity.js';
+import { SqliteDeviceRepository } from './security/sqlite/sqliteDeviceRepository.js';
+import { PairingService } from './security/pairingService.js';
+import { deviceAuthPlugin } from './security/deviceAuthPlugin.js';
+import { connectionRoutes } from './modules/connection/connectionRoutes.js';
 
 export async function buildApp() {
   const config = loadConfig();
@@ -32,6 +36,10 @@ export async function buildApp() {
   await mkdir(config.lyricDir, { recursive: true });
 
   const identity = await loadOrCreateServerIdentity(config.serverIdentity);
+  const devices = new SqliteDeviceRepository(config.securityDatabasePath);
+  const pairing = new PairingService(devices, {
+    protocolVersion: config.protocolVersion
+  });
   const app = Fastify({
     logger: true,
     https: {
@@ -55,15 +63,27 @@ export async function buildApp() {
     app.log.warn({ status: catalog.status() }, 'initial media catalog scan failed; serving last snapshot');
   }
 
-  await app.register(contextPlugin({ config, catalog, store }));
+  await app.register(contextPlugin({
+    config,
+    catalog,
+    store,
+    identity,
+    devices,
+    pairing
+  }));
   app.addHook('onClose', async () => {
     await catalog.close();
+    await devices.close();
   });
   await app.register(cors, { origin: true });
   await app.register(multipart, { limits: { fileSize: 200 * 1024 * 1024 } });
   await app.register(websocket);
 
-  app.get('/health', async () => ok({ status: 'alive' }));
+  await app.register(deviceAuthPlugin(devices));
+  app.get('/health', {
+    config: { publicConnectionRoute: true }
+  }, async () => ok({ status: 'alive' }));
+  await app.register(connectionRoutes);
   await app.register(catalogRoutes);
   await app.register(mediaRoutes);
   await app.register(uploadRoutes);
@@ -74,5 +94,5 @@ export async function buildApp() {
   await app.register(favoriteRoutes);
   await app.register(wsRoutes);
 
-  return { app, config, identity };
+  return { app, config, identity, devices, pairing };
 }

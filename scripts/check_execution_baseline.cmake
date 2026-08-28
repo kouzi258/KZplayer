@@ -130,7 +130,7 @@ foreach(source IN LISTS server_typescript)
 endforeach()
 
 if(NOT server_ddl_files STREQUAL
-       "QtMusicServerFastify/src/catalog/sqlite/sqliteMediaCatalogRepository.ts;QtMusicServerFastify/src/storage/mysql/schema.ts")
+       "QtMusicServerFastify/src/catalog/sqlite/sqliteMediaCatalogRepository.ts;QtMusicServerFastify/src/security/sqlite/sqliteDeviceRepository.ts;QtMusicServerFastify/src/storage/mysql/schema.ts")
     message(FATAL_ERROR
             "Server SQL DDL escaped its frozen schema file: ${server_ddl_files}")
 endif()

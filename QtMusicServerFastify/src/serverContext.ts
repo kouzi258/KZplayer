@@ -1,11 +1,17 @@
 import type { AppConfig } from './core/config.js';
 import type { MediaCatalog } from './catalog/mediaCatalog.js';
 import type { Store } from './storage/store.js';
+import type { DeviceRepository } from './security/deviceRepository.js';
+import type { PairingService } from './security/pairingService.js';
+import type { ServerIdentity } from './security/securityTypes.js';
 
 export interface ServerContext {
   config: AppConfig;
   catalog: MediaCatalog;
   store: Store;
+  identity: ServerIdentity;
+  devices: DeviceRepository;
+  pairing: PairingService;
 }
 
 declare module 'fastify' {

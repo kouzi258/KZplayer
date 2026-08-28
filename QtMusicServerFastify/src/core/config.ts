@@ -24,6 +24,8 @@ export interface AppConfig {
   lyricDir: string;
   catalogDatabasePath: string;
   catalogRescanSeconds: number;
+  securityDatabasePath: string;
+  protocolVersion: number;
   publicBaseUrl: string;
   serverIdentity: ServerIdentityConfig;
   mysql: MySqlConfig;
@@ -60,6 +62,11 @@ export function loadConfig(): AppConfig {
     lyricDir: resolve(dataDir, 'lyrics'),
     catalogDatabasePath: resolve(env('QTMUSIC_CATALOG_DB', resolve(dataDir, 'catalog.db'))),
     catalogRescanSeconds: Math.max(1, numberEnv('QTMUSIC_CATALOG_RESCAN_SECONDS', 30)),
+    securityDatabasePath: resolve(env(
+      'QTMUSIC_SECURITY_DB',
+      resolve(dataDir, 'devices.db')
+    )),
+    protocolVersion: Math.max(1, numberEnv('QTMUSIC_PROTOCOL_VERSION', 1)),
     publicBaseUrl: env('QTMUSIC_PUBLIC_BASE_URL', `https://${host}:${port}`),
     serverIdentity: {
       serverIdPath: resolve(env('QTMUSIC_SERVER_ID_PATH', resolve(dataDir, 'server-id'))),
