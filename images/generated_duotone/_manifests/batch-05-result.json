@@ -1,0 +1,14 @@
+{
+  "created_at": "2026-07-23T11:59:49.500109Z",
+  "error": null,
+  "id": "4gczv2nddp5gbnyfh780ypg9vn",
+  "output": {
+    "images": [
+      "https://cloud.inference.sh/app/files/t/0tmr355f/icg7qvqo.png"
+    ]
+  },
+  "session_id": null,
+  "status": 10,
+  "status_text": "completed",
+  "updated_at": "2026-07-23T11:59:49.628844Z"
+}

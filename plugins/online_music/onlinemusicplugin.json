@@ -1,0 +1,11 @@
+{
+  "id": "qt_music.online_music",
+  "name": "音乐馆",
+  "version": "0.1.0",
+  "description": "Online browsing, search, playback, download and favorite synchronization.",
+  "author": "QtMusic",
+  "capabilities": ["music.online-source"],
+  "defaultEnabled": false,
+  "navigationPlacement": "online_music",
+  "requiresSession": false
+}

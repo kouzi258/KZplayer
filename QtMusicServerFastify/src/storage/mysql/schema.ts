@@ -1,0 +1,150 @@
+export const schemaStatements = [
+  `CREATE TABLE IF NOT EXISTS users (
+    user_id VARCHAR(64) PRIMARY KEY,
+    username VARCHAR(128) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    nickname VARCHAR(128) NOT NULL DEFAULT '',
+    email VARCHAR(255) NOT NULL DEFAULT '',
+    phone VARCHAR(64) NOT NULL DEFAULT '',
+    created_at DATETIME(3) NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS user_tokens (
+    token VARCHAR(128) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    INDEX idx_user_tokens_user_id (user_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS songs (
+    music_id VARCHAR(64) PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    artist VARCHAR(255) NOT NULL DEFAULT '',
+    album VARCHAR(255) NOT NULL DEFAULT '',
+    duration INT NOT NULL DEFAULT 0,
+    file_name VARCHAR(512) NOT NULL DEFAULT '',
+    stream_url VARCHAR(1024) NOT NULL DEFAULT '',
+    download_url VARCHAR(1024) NOT NULL DEFAULT '',
+    cover_url VARCHAR(1024) NOT NULL DEFAULT '',
+    lyric_url VARCHAR(1024) NOT NULL DEFAULT '',
+    quality VARCHAR(64) NOT NULL DEFAULT '',
+    created_at DATETIME(3) NOT NULL,
+    INDEX idx_songs_title (title),
+    INDEX idx_songs_artist (artist),
+    INDEX idx_songs_created_at (created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS tags (
+    tag_key VARCHAR(96) PRIMARY KEY,
+    title VARCHAR(128) NOT NULL,
+    description TEXT NOT NULL,
+    color VARCHAR(32) NOT NULL DEFAULT '',
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    INDEX idx_tags_title (title)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS song_tags (
+    music_id VARCHAR(64) NOT NULL,
+    tag_key VARCHAR(96) NOT NULL,
+    weight INT NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (music_id, tag_key),
+    INDEX idx_song_tags_tag_key (tag_key),
+    INDEX idx_song_tags_music_id (music_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS user_favorites (
+    user_id VARCHAR(64) NOT NULL,
+    music_id VARCHAR(64) NOT NULL,
+    scope VARCHAR(32) NOT NULL DEFAULT 'music',
+    title VARCHAR(255) NOT NULL,
+    artist VARCHAR(255) NOT NULL DEFAULT '',
+    album VARCHAR(255) NOT NULL DEFAULT '',
+    duration INT NOT NULL DEFAULT 0,
+    file_name VARCHAR(512) NOT NULL DEFAULT '',
+    stream_url VARCHAR(1024) NOT NULL DEFAULT '',
+    download_url VARCHAR(1024) NOT NULL DEFAULT '',
+    cover_url VARCHAR(1024) NOT NULL DEFAULT '',
+    lyric_url VARCHAR(1024) NOT NULL DEFAULT '',
+    quality VARCHAR(64) NOT NULL DEFAULT '',
+    music_url VARCHAR(1024) NOT NULL DEFAULT '',
+    created_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (user_id, music_id, scope),
+    INDEX idx_user_favorites_user_id (user_id),
+    INDEX idx_user_favorites_music_id (music_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS playlists (
+    playlist_id VARCHAR(64) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL DEFAULT '',
+    title VARCHAR(255) NOT NULL,
+    cover_url VARCHAR(1024) NOT NULL DEFAULT '',
+    description TEXT NOT NULL,
+    is_public TINYINT(1) NOT NULL DEFAULT 0,
+    sort_order INT NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    INDEX idx_playlists_user_id (user_id),
+    INDEX idx_playlists_public (is_public, sort_order)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS playlist_songs (
+    playlist_id VARCHAR(64) NOT NULL,
+    music_id VARCHAR(64) NOT NULL,
+    position INT NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (playlist_id, music_id),
+    INDEX idx_playlist_songs_playlist (playlist_id, position),
+    INDEX idx_playlist_songs_music (music_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS inbox_messages (
+    message_id VARCHAR(64) PRIMARY KEY,
+    sender VARCHAR(128) NOT NULL DEFAULT '',
+    subject VARCHAR(255) NOT NULL,
+    body TEXT NOT NULL,
+    category VARCHAR(64) NOT NULL DEFAULT '',
+    recipient_scope ENUM('broadcast', 'private') NOT NULL DEFAULT 'broadcast',
+    recipient_user_id VARCHAR(64) NOT NULL DEFAULT '',
+    payload JSON NULL,
+    expire_at DATETIME(3) NULL,
+    created_at DATETIME(3) NOT NULL,
+    INDEX idx_inbox_recipient (recipient_scope, recipient_user_id),
+    INDEX idx_inbox_created_at (created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS uploads (
+    upload_id VARCHAR(64) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL DEFAULT '',
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    original_name VARCHAR(512) NOT NULL,
+    stored_name VARCHAR(512) NOT NULL,
+    size BIGINT NOT NULL DEFAULT 0,
+    status VARCHAR(64) NOT NULL DEFAULT '',
+    created_at DATETIME(3) NOT NULL,
+    INDEX idx_uploads_user_id (user_id),
+    INDEX idx_uploads_created_at (created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS themes (
+    theme_key VARCHAR(96) PRIMARY KEY,
+    title VARCHAR(128) NOT NULL,
+    keyword VARCHAR(128) NOT NULL DEFAULT '',
+    cover_url VARCHAR(1024) NOT NULL DEFAULT '',
+    description TEXT NOT NULL,
+    sort_order INT NOT NULL DEFAULT 0,
+    enabled TINYINT(1) NOT NULL DEFAULT 1,
+    created_at DATETIME(3) NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS music_themes (
+    music_id VARCHAR(64) NOT NULL,
+    theme_key VARCHAR(96) NOT NULL,
+    weight INT NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (music_id, theme_key),
+    INDEX idx_music_themes_theme_key (theme_key),
+    INDEX idx_music_themes_music_id (music_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+];

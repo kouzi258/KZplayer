@@ -1,0 +1,59 @@
+#ifndef AUDIOANALYSISFRAME_H
+#define AUDIOANALYSISFRAME_H
+
+#include <QMetaType>
+#include <QtGlobal>
+
+#include <array>
+
+namespace AudioAnalysis
+{
+constexpr int PcmSampleCapacity = 8192;
+constexpr int SpectrumBandCount = 8;
+
+struct PcmFrame
+{
+    quint64 sessionId = 0;
+    qint64 presentationTimestampMs = 0;
+    int sampleRate = 0;
+    int channels = 0;
+    int sampleCount = 0;
+    std::array<qint16, PcmSampleCapacity> samples{};
+};
+
+struct Frame
+{
+    quint64 sessionId = 0;
+    qint64 playbackTimestampMs = 0;
+    float rms = 0.0F;
+    float peak = 0.0F;
+    std::array<float, SpectrumBandCount> bands{};
+    float beatStrength = 0.0F;
+    float beatConfidence = 0.0F;
+};
+
+enum class Availability
+{
+    Inactive,
+    Ready,
+    Unavailable,
+    Desynchronized,
+    Overloaded
+};
+
+struct Diagnostics
+{
+    Availability availability = Availability::Inactive;
+    quint64 sessionId = 0;
+    quint64 producedFrames = 0;
+    quint64 analyzedFrames = 0;
+    quint64 droppedFrames = 0;
+    quint64 skippedFrames = 0;
+    qint64 driftMs = 0;
+};
+}
+
+Q_DECLARE_METATYPE(AudioAnalysis::Frame)
+Q_DECLARE_METATYPE(AudioAnalysis::Diagnostics)
+
+#endif // AUDIOANALYSISFRAME_H

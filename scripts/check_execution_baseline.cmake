@@ -1,0 +1,209 @@
+cmake_minimum_required(VERSION 3.19)
+
+if(NOT DEFINED QTMUSIC_SOURCE_DIR)
+    message(FATAL_ERROR "QTMUSIC_SOURCE_DIR is required")
+endif()
+
+cmake_path(ABSOLUTE_PATH QTMUSIC_SOURCE_DIR
+           NORMALIZE
+           OUTPUT_VARIABLE project_root)
+
+function(assert_plugin_disabled relative_path expected_id)
+    set(path "${project_root}/${relative_path}")
+    if(NOT EXISTS "${path}")
+        message(FATAL_ERROR "Missing plugin metadata: ${relative_path}")
+    endif()
+
+    file(READ "${path}" metadata_json)
+    string(JSON plugin_id ERROR_VARIABLE id_error
+           GET "${metadata_json}" id)
+    string(JSON default_enabled ERROR_VARIABLE enabled_error
+           GET "${metadata_json}" defaultEnabled)
+    if(id_error OR enabled_error)
+        message(FATAL_ERROR "Invalid plugin metadata: ${relative_path}")
+    endif()
+    if(NOT plugin_id STREQUAL expected_id)
+        message(FATAL_ERROR
+                "Unexpected plugin id in ${relative_path}: ${plugin_id}")
+    endif()
+    if(default_enabled)
+        message(FATAL_ERROR
+                "Postponed plugin must be disabled by default: ${plugin_id}")
+    endif()
+endfunction()
+
+assert_plugin_disabled(
+    "plugins/online_music/onlinemusicplugin.json"
+    "qt_music.online_music")
+assert_plugin_disabled(
+    "plugins/upload/uploadplugin.json"
+    "qt_music.upload")
+assert_plugin_disabled(
+    "plugins/mailbox/mailboxplugin.json"
+    "qt_music.mailbox")
+
+file(GLOB_RECURSE production_cpp LIST_DIRECTORIES false
+     "${project_root}/*.cpp")
+list(FILTER production_cpp EXCLUDE REGEX
+     "[/\\](build|tests|VLC|Thired-party|QtMusicServerFastify|\\.git)[/\\]")
+
+set(playback_coordinator_constructions 0)
+set(media_cache_gateway_constructions 0)
+set(media_cache_gateway_files "")
+set(legacy_ddl_files "")
+set(library_reconcile_call_files "")
+
+foreach(source IN LISTS production_cpp)
+    file(READ "${source}" contents)
+    file(RELATIVE_PATH relative_path "${project_root}" "${source}")
+    string(REPLACE "\\" "/" relative_path "${relative_path}")
+
+    string(REGEX MATCHALL
+           "new[ \t\r\n]+PlaybackCoordinator[ \t\r\n]*\\("
+           playback_matches "${contents}")
+    list(LENGTH playback_matches playback_count)
+    math(EXPR playback_coordinator_constructions
+         "${playback_coordinator_constructions} + ${playback_count}")
+
+    string(REGEX MATCHALL
+           "new[ \t\r\n]+MediaCacheGateway[ \t\r\n]*\\("
+           cache_matches "${contents}")
+    list(LENGTH cache_matches cache_count)
+    if(cache_count GREATER 0)
+        math(EXPR media_cache_gateway_constructions
+             "${media_cache_gateway_constructions} + ${cache_count}")
+        list(APPEND media_cache_gateway_files "${relative_path}")
+    endif()
+
+    if(contents MATCHES "CREATE[ \t\r\n]+TABLE"
+       OR contents MATCHES "ALTER[ \t\r\n]+TABLE")
+        list(APPEND legacy_ddl_files "${relative_path}")
+    endif()
+
+    if(contents MATCHES "->[ \t\r\n]*reconcileRoot[ \t\r\n]*\\(")
+        list(APPEND library_reconcile_call_files "${relative_path}")
+    endif()
+endforeach()
+
+if(NOT playback_coordinator_constructions EQUAL 1)
+    message(FATAL_ERROR
+            "Expected one production PlaybackCoordinator construction, found ${playback_coordinator_constructions}")
+endif()
+
+if(NOT media_cache_gateway_constructions EQUAL 1
+   OR NOT media_cache_gateway_files STREQUAL "playbackcoordinatorruntime.cpp")
+    message(FATAL_ERROR
+            "MediaCacheGateway ownership escaped PlaybackCoordinator runtime: ${media_cache_gateway_files}")
+endif()
+
+set(allowed_legacy_ddl_files
+    "library_core/librarycore.cpp"
+    "media_cache/cacheindex.cpp"
+    "playlist_module/playliststore.cpp"
+    "plugins/mailbox/mailboxmodulepage.cpp"
+    "qtmusic_library.cpp"
+    "task_core/usertaskstore.cpp")
+list(SORT legacy_ddl_files)
+list(SORT allowed_legacy_ddl_files)
+if(NOT legacy_ddl_files STREQUAL allowed_legacy_ddl_files)
+    message(FATAL_ERROR
+            "Legacy SQL DDL locations changed. Expected '${allowed_legacy_ddl_files}', found '${legacy_ddl_files}'")
+endif()
+
+if(NOT library_reconcile_call_files STREQUAL
+       "task_core/usertaskexecutor.cpp")
+    message(FATAL_ERROR
+            "Library reconciliation escaped its scan controller: ${library_reconcile_call_files}")
+endif()
+
+file(GLOB_RECURSE server_typescript LIST_DIRECTORIES false
+     "${project_root}/QtMusicServerFastify/src/*.ts")
+set(server_ddl_files "")
+foreach(source IN LISTS server_typescript)
+    file(READ "${source}" contents)
+    if(contents MATCHES "CREATE[ \t\r\n]+TABLE"
+       OR contents MATCHES "ALTER[ \t\r\n]+TABLE")
+        file(RELATIVE_PATH relative_path "${project_root}" "${source}")
+        string(REPLACE "\\" "/" relative_path "${relative_path}")
+        list(APPEND server_ddl_files "${relative_path}")
+    endif()
+endforeach()
+
+if(NOT server_ddl_files STREQUAL
+       "QtMusicServerFastify/src/catalog/sqlite/sqliteMediaCatalogRepository.ts;QtMusicServerFastify/src/storage/mysql/schema.ts")
+    message(FATAL_ERROR
+            "Server SQL DDL escaped its frozen schema file: ${server_ddl_files}")
+endif()
+
+file(READ "${project_root}/main.cpp" main_contents)
+string(FIND "${main_contents}"
+       "UserDataBootstrap userDataBootstrap"
+       user_data_bootstrap_position)
+string(FIND "${main_contents}" "LibraryCore libraryCore" library_core_position)
+string(FIND "${main_contents}" "libraryCore.open" library_open_position)
+string(FIND "${main_contents}"
+       "QtMusic w(activeLibraryCore)"
+       main_window_position)
+if(user_data_bootstrap_position EQUAL -1
+   OR library_core_position EQUAL -1
+   OR library_open_position EQUAL -1
+   OR main_window_position EQUAL -1
+   OR NOT user_data_bootstrap_position LESS library_core_position
+   OR NOT library_core_position LESS library_open_position
+   OR NOT library_open_position LESS main_window_position)
+    message(FATAL_ERROR
+            "UserDataBootstrap and LibraryCore must open before the QtMusic window")
+endif()
+
+set(legacy_write_gate_files
+    "music.cpp"
+    "musiclist.cpp"
+    "qtmusic_library.cpp"
+    "playlist_module/playliststore.cpp")
+foreach(relative_path IN LISTS legacy_write_gate_files)
+    file(READ "${project_root}/${relative_path}" contents)
+    if(NOT contents MATCHES "UserDataRuntimeContext")
+        message(FATAL_ERROR
+                "Legacy database writer has no recovery-mode gate: ${relative_path}")
+    endif()
+endforeach()
+
+file(READ "${project_root}/CMakeLists.txt" cmake_contents)
+string(REGEX MATCHALL "QtMusicUserDataCore" user_data_core_references
+       "${cmake_contents}")
+list(LENGTH user_data_core_references user_data_core_reference_count)
+if(user_data_core_reference_count LESS 6)
+    message(FATAL_ERROR
+            "QtMusicUserDataCore is not registered and shared by its host/plugin/test owners")
+endif()
+
+string(REGEX MATCHALL "QtMusicLibraryCore" library_core_references
+       "${cmake_contents}")
+list(LENGTH library_core_references library_core_reference_count)
+if(library_core_reference_count LESS 4)
+    message(FATAL_ERROR
+            "QtMusicLibraryCore is not registered and shared by host/test owners")
+endif()
+
+string(REGEX MATCHALL "QtMusicUserTaskCore" user_task_core_references
+       "${cmake_contents}")
+list(LENGTH user_task_core_references user_task_core_reference_count)
+if(user_task_core_reference_count LESS 4)
+    message(FATAL_ERROR
+            "QtMusicUserTaskCore is not registered and shared by host/test owners")
+endif()
+
+file(READ "${project_root}/downloadruntime.cpp" download_runtime_contents)
+if(download_runtime_contents MATCHES "QNetworkAccessManager"
+   OR download_runtime_contents MATCHES "QNetworkReply")
+    message(FATAL_ERROR
+            "DownloadRuntime recreated an independent network download engine")
+endif()
+
+file(READ "${project_root}/plugins/playlist/playlistplugin.cpp" playlist_plugin_contents)
+if(NOT playlist_plugin_contents MATCHES "PluginCapabilities::PlaylistLibrary")
+    message(FATAL_ERROR
+            "Playlist plugin no longer consumes the host LibraryCore capability")
+endif()
+
+message(STATUS "QtMusic execution baseline check passed")

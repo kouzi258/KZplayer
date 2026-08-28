@@ -1,0 +1,218 @@
+{
+  "schemaVersion": 1,
+  "canvasSize": 128,
+  "icons": [
+    {
+      "stem": "play_2",
+      "batch": "batch-01-playback",
+      "primaryPixels": 2983,
+      "accentPixels": 972,
+      "primary": "play_2_primary.png",
+      "accent": "play_2_accent.png"
+    },
+    {
+      "stem": "play3",
+      "batch": "batch-01-playback",
+      "primaryPixels": 4280,
+      "accentPixels": 620,
+      "primary": "play3_primary.png",
+      "accent": "play3_accent.png"
+    },
+    {
+      "stem": "play_on",
+      "batch": "batch-01-playback",
+      "primaryPixels": 4802,
+      "accentPixels": 2375,
+      "primary": "play_on_primary.png",
+      "accent": "play_on_accent.png"
+    },
+    {
+      "stem": "up",
+      "batch": "batch-01-playback",
+      "primaryPixels": 4173,
+      "accentPixels": 1128,
+      "primary": "up_primary.png",
+      "accent": "up_accent.png"
+    },
+    {
+      "stem": "down",
+      "batch": "batch-01-playback",
+      "primaryPixels": 4061,
+      "accentPixels": 1205,
+      "primary": "down_primary.png",
+      "accent": "down_accent.png"
+    },
+    {
+      "stem": "shuffle_2",
+      "batch": "batch-01-playback",
+      "primaryPixels": 1739,
+      "accentPixels": 673,
+      "primary": "shuffle_2_primary.png",
+      "accent": "shuffle_2_accent.png"
+    },
+    {
+      "stem": "single_play",
+      "batch": "batch-02-audio",
+      "primaryPixels": 2509,
+      "accentPixels": 241,
+      "primary": "single_play_primary.png",
+      "accent": "single_play_accent.png"
+    },
+    {
+      "stem": "list_play",
+      "batch": "batch-02-audio",
+      "primaryPixels": 2461,
+      "accentPixels": 434,
+      "primary": "list_play_primary.png",
+      "accent": "list_play_accent.png"
+    },
+    {
+      "stem": "volumn",
+      "batch": "batch-02-audio",
+      "primaryPixels": 2283,
+      "accentPixels": 458,
+      "primary": "volumn_primary.png",
+      "accent": "volumn_accent.png"
+    },
+    {
+      "stem": "silent",
+      "batch": "batch-02-audio",
+      "primaryPixels": 2899,
+      "accentPixels": 861,
+      "primary": "silent_primary.png",
+      "accent": "silent_accent.png"
+    },
+    {
+      "stem": "xiala",
+      "batch": "batch-02-audio",
+      "primaryPixels": 1128,
+      "accentPixels": 351,
+      "primary": "xiala_primary.png",
+      "accent": "xiala_accent.png"
+    },
+    {
+      "stem": "rec",
+      "batch": "batch-03-navigation",
+      "primaryPixels": 2907,
+      "accentPixels": 534,
+      "primary": "rec_primary.png",
+      "accent": "rec_accent.png"
+    },
+    {
+      "stem": "radio",
+      "batch": "batch-03-navigation",
+      "primaryPixels": 3738,
+      "accentPixels": 61,
+      "primary": "radio_primary.png",
+      "accent": "radio_accent.png"
+    },
+    {
+      "stem": "music",
+      "batch": "batch-03-navigation",
+      "primaryPixels": 2329,
+      "accentPixels": 1097,
+      "primary": "music_primary.png",
+      "accent": "music_accent.png"
+    },
+    {
+      "stem": "like",
+      "batch": "batch-03-navigation",
+      "primaryPixels": 2109,
+      "accentPixels": 391,
+      "primary": "like_primary.png",
+      "accent": "like_accent.png"
+    },
+    {
+      "stem": "local",
+      "batch": "batch-03-navigation",
+      "primaryPixels": 2400,
+      "accentPixels": 486,
+      "primary": "local_primary.png",
+      "accent": "local_accent.png"
+    },
+    {
+      "stem": "recent",
+      "batch": "batch-03-navigation",
+      "primaryPixels": 2231,
+      "accentPixels": 547,
+      "primary": "recent_primary.png",
+      "accent": "recent_accent.png"
+    },
+    {
+      "stem": "add",
+      "batch": "batch-04-commands",
+      "primaryPixels": 2134,
+      "accentPixels": 388,
+      "primary": "add_primary.png",
+      "accent": "add_accent.png"
+    },
+    {
+      "stem": "download",
+      "batch": "batch-04-commands",
+      "primaryPixels": 1275,
+      "accentPixels": 1029,
+      "primary": "download_primary.png",
+      "accent": "download_accent.png"
+    },
+    {
+      "stem": "upload",
+      "batch": "batch-04-commands",
+      "primaryPixels": 1805,
+      "accentPixels": 552,
+      "primary": "upload_primary.png",
+      "accent": "upload_accent.png"
+    },
+    {
+      "stem": "Email",
+      "batch": "batch-04-commands",
+      "primaryPixels": 2299,
+      "accentPixels": 240,
+      "primary": "Email_primary.png",
+      "accent": "Email_accent.png"
+    },
+    {
+      "stem": "skin",
+      "batch": "batch-04-commands",
+      "primaryPixels": 2138,
+      "accentPixels": 144,
+      "primary": "skin_primary.png",
+      "accent": "skin_accent.png"
+    },
+    {
+      "stem": "like_2",
+      "batch": "batch-05-states",
+      "primaryPixels": 5220,
+      "accentPixels": 203,
+      "primary": "like_2_primary.png",
+      "accent": "like_2_accent.png"
+    },
+    {
+      "stem": "like_3",
+      "batch": "batch-05-states",
+      "primaryPixels": 2389,
+      "accentPixels": 152,
+      "primary": "like_3_primary.png",
+      "accent": "like_3_accent.png"
+    },
+    {
+      "stem": "up_page",
+      "batch": "batch-05-states",
+      "primaryPixels": 1617,
+      "accentPixels": 163,
+      "primary": "up_page_primary.png",
+      "accent": "up_page_accent.png"
+    },
+    {
+      "stem": "down_page",
+      "batch": "batch-05-states",
+      "primaryPixels": 1587,
+      "accentPixels": 162,
+      "primary": "down_page_primary.png",
+      "accent": "down_page_accent.png"
+    }
+  ],
+  "previews": [
+    "contact-sheet-studio-light.png",
+    "contact-sheet-stage-dark.png"
+  ]
+}

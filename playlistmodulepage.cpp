@@ -1,0 +1,683 @@
+#include "playlistmodulepage.h"
+
+#include "themediconbutton.h"
+
+#include <QApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QColor>
+#include <QEvent>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QInputDialog>
+#include <QLabel>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QFrame>
+#include <QScrollArea>
+#include <QSize>
+#include <QStackedWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include "listitembox.h"
+#include "music.h"
+#include "user_data/userdataruntimecontext.h"
+
+namespace
+{
+QString playlistDbPath()
+{
+    const UserDataPaths paths = UserDataRuntimeContext::paths();
+    const QString migrated = QDir(paths.databaseDirectory)
+        .filePath(QStringLiteral("playlist_module.db"));
+    return QFileInfo::exists(migrated)
+        ? migrated
+        : QDir(qApp->applicationDirPath()).filePath(QStringLiteral("playlist_module.db"));
+}
+
+QString playlistCoverDir()
+{
+    const QString root = UserDataRuntimeContext::paths().root;
+    return QDir(root.isEmpty() ? qApp->applicationDirPath() : root)
+        .filePath(QStringLiteral("playlist_covers"));
+}
+
+QPixmap roundedPixmap(const QString& imagePath, const QSize& size)
+{
+    QPixmap source;
+    if (!imagePath.isEmpty())
+    {
+        source.load(imagePath);
+    }
+    if (source.isNull())
+    {
+        source.load(QStringLiteral(":/images/default_cover.png"));
+    }
+    if (source.isNull())
+    {
+        source = QPixmap(size);
+        source.fill(qApp
+                        ? qApp->palette().color(QPalette::AlternateBase)
+                        : QColor(QStringLiteral("#EEF1F6")));
+    }
+
+    QPixmap scaled = source.scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const QRect crop((scaled.width() - size.width()) / 2,
+                     (scaled.height() - size.height()) / 2,
+                     size.width(),
+                     size.height());
+    scaled = scaled.copy(crop);
+
+    QPixmap rounded(size);
+    rounded.fill(Qt::transparent);
+
+    QPainter painter(&rounded);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(QPointF(0, 0), QSizeF(size)), 12, 12);
+    painter.setClipPath(path);
+    painter.drawPixmap(0, 0, scaled);
+    return rounded;
+}
+
+QLabel* makeSectionTitle(const QString& text)
+{
+    auto* label = new QLabel(text);
+    label->setObjectName(QStringLiteral("playlistSectionTitle"));
+    label->setMinimumHeight(42);
+    return label;
+}
+
+QPushButton* makePlainButton(const QString& text)
+{
+    auto* button = new QPushButton(text);
+    button->setProperty("plainActionButton", true);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setMinimumHeight(34);
+    return button;
+}
+}
+
+PlaylistModulePage::PlaylistModulePage(IPlaylistLibrary* library, QWidget* parent)
+    : QWidget(parent)
+    , m_store(QStringLiteral("QtMusicPlaylistMainConnection"))
+    , m_repository(library)
+    , m_stack(nullptr)
+    , m_gridPage(nullptr)
+    , m_gridTitle(nullptr)
+    , m_scrollArea(nullptr)
+    , m_gridContent(nullptr)
+    , m_gridLayout(nullptr)
+    , m_detailPage(nullptr)
+    , m_detailCover(nullptr)
+    , m_detailTitle(nullptr)
+    , m_detailHint(nullptr)
+    , m_songList(nullptr)
+    , m_backButton(nullptr)
+    , m_playAllButton(nullptr)
+    , m_currentPlaylistId(-1)
+    , m_hasPendingMusic(false)
+{
+    setObjectName(QStringLiteral("playlistModulePage"));
+    setAcceptDrops(true);
+    setProperty("modulePage", true);
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(28, 24, 28, 24);
+    root->setSpacing(14);
+
+    m_stack = new QStackedWidget(this);
+    root->addWidget(m_stack, 1);
+
+    m_gridPage = new QWidget(m_stack);
+    auto* gridPageLayout = new QVBoxLayout(m_gridPage);
+    gridPageLayout->setContentsMargins(0, 0, 0, 0);
+    gridPageLayout->setSpacing(10);
+    m_gridTitle = makeSectionTitle(QStringLiteral("我的歌单"));
+    gridPageLayout->addWidget(m_gridTitle);
+
+    m_scrollArea = new QScrollArea(m_gridPage);
+    m_scrollArea->setWidgetResizable(true);
+    m_scrollArea->setFrameShape(QFrame::NoFrame);
+    m_gridContent = new QWidget(m_scrollArea);
+    m_gridLayout = new QGridLayout(m_gridContent);
+    m_gridLayout->setContentsMargins(0, 0, 0, 0);
+    m_gridLayout->setHorizontalSpacing(24);
+    m_gridLayout->setVerticalSpacing(18);
+    m_scrollArea->setWidget(m_gridContent);
+    gridPageLayout->addWidget(m_scrollArea, 1);
+
+    m_detailPage = new QWidget(m_stack);
+    m_detailPage->setAcceptDrops(true);
+    m_detailPage->installEventFilter(this);
+    auto* detailLayout = new QVBoxLayout(m_detailPage);
+    detailLayout->setContentsMargins(0, 0, 0, 0);
+    detailLayout->setSpacing(12);
+
+    auto* detailTop = new QHBoxLayout;
+    m_backButton = makePlainButton(QStringLiteral("返回"));
+    m_playAllButton = makePlainButton(QStringLiteral("播放全部"));
+    m_detailCover = new QLabel(m_detailPage);
+    m_detailCover->setObjectName(QStringLiteral("playlistDetailCover"));
+    m_detailCover->setFixedSize(120, 120);
+    m_detailCover->setScaledContents(true);
+    m_detailCover->setAcceptDrops(true);
+    m_detailCover->installEventFilter(this);
+    m_detailTitle = new QLabel(m_detailPage);
+    m_detailTitle->setObjectName(QStringLiteral("playlistDetailTitle"));
+    m_detailHint = new QLabel(QStringLiteral("拖拽音乐文件到这里，会导入本地下载并加入当前歌单"), m_detailPage);
+    m_detailHint->setObjectName(QStringLiteral("playlistHint"));
+
+    auto* titleBox = new QVBoxLayout;
+    titleBox->addWidget(m_detailTitle);
+    titleBox->addWidget(m_detailHint);
+    titleBox->addStretch();
+    detailTop->addWidget(m_backButton);
+    detailTop->addWidget(m_playAllButton);
+    detailTop->addWidget(m_detailCover);
+    detailTop->addLayout(titleBox, 1);
+    detailLayout->addLayout(detailTop);
+
+    m_songList = new QListWidget(m_detailPage);
+    m_songList->setAcceptDrops(true);
+    m_songList->installEventFilter(this);
+    detailLayout->addWidget(m_songList, 1);
+
+    m_stack->addWidget(m_gridPage);
+    m_stack->addWidget(m_detailPage);
+
+    connect(m_backButton, &QPushButton::clicked, this, &PlaylistModulePage::showGridPage);
+    connect(m_playAllButton, &QPushButton::clicked, this, [this]() {
+        if (m_currentPlaylistId <= 0)
+        {
+            return;
+        }
+
+        const QList<PlaylistSong> songs = repository().songsOfPlaylist(m_currentPlaylistId);
+        if (!songs.isEmpty())
+        {
+            emit playPlaylistRequested(songs, 0);
+        }
+    });
+    connect(m_songList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        if (!item || m_currentPlaylistId <= 0)
+        {
+            return;
+        }
+
+        const int row = m_songList->row(item);
+        const QList<PlaylistSong> songs = repository().songsOfPlaylist(m_currentPlaylistId);
+        if (row >= 0 && row < songs.size())
+        {
+            emit playPlaylistRequested(songs, row);
+        }
+    });
+
+    if (ensureStoreReady())
+    {
+        refreshPlaylistGrid();
+    }
+}
+
+bool PlaylistModulePage::ensureStoreReady()
+{
+    if (m_repository)
+    {
+        return true;
+    }
+    if (UserDataRuntimeContext::canWrite())
+    {
+        QMessageBox::critical(this,
+                              QStringLiteral("歌单"),
+                              QStringLiteral("宿主未提供 LibraryCore 歌单能力。"));
+        return false;
+    }
+    if (!m_store.open(playlistDbPath()))
+    {
+        QMessageBox::critical(this, QStringLiteral("歌单"), QStringLiteral("数据库初始化失败:\n%1").arg(m_store.lastError()));
+        return false;
+    }
+    return true;
+}
+
+IPlaylistLibrary& PlaylistModulePage::repository()
+{
+    return m_repository ? *m_repository : static_cast<IPlaylistLibrary&>(m_store);
+}
+
+const IPlaylistLibrary& PlaylistModulePage::repository() const
+{
+    return m_repository ? *m_repository : static_cast<const IPlaylistLibrary&>(m_store);
+}
+
+void PlaylistModulePage::selectPlaylistForMusic(const Music& music)
+{
+    if (!ensureStoreReady())
+    {
+        return;
+    }
+
+    m_pendingMusic = music;
+    m_hasPendingMusic = true;
+    m_currentPlaylistId = -1;
+    updateGridTitle();
+    refreshPlaylistGrid();
+    m_stack->setCurrentWidget(m_gridPage);
+}
+
+void PlaylistModulePage::updateGridTitle()
+{
+    if (!m_gridTitle)
+    {
+        return;
+    }
+
+    if (m_hasPendingMusic)
+    {
+        m_gridTitle->setText(QStringLiteral("选择歌单：%1").arg(m_pendingMusic.getMusicName()));
+    }
+    else
+    {
+        m_gridTitle->setText(QStringLiteral("我的歌单"));
+    }
+}
+
+void PlaylistModulePage::refreshPlaylistGrid()
+{
+    while (QLayoutItem* item = m_gridLayout->takeAt(0))
+    {
+        if (item->widget())
+        {
+            item->widget()->deleteLater();
+        }
+        delete item;
+    }
+
+    const QList<PlaylistInfo> playlists = repository().allPlaylists();
+    int index = 0;
+    if (playlists.isEmpty())
+    {
+        m_gridLayout->addWidget(createAddPlaylistCard(), 0, 0, Qt::AlignLeft | Qt::AlignTop);
+        return;
+    }
+
+    for (const PlaylistInfo& info : playlists)
+    {
+        m_gridLayout->addWidget(createPlaylistCard(info), index / 4, index % 4, Qt::AlignLeft | Qt::AlignTop);
+        ++index;
+    }
+    m_gridLayout->addWidget(createAddPlaylistCard(), index / 4, index % 4, Qt::AlignLeft | Qt::AlignTop);
+    m_gridLayout->setRowStretch(index / 4 + 1, 1);
+}
+
+QWidget* PlaylistModulePage::createPlaylistCard(const PlaylistInfo& info)
+{
+    auto* card = new QWidget(m_gridContent);
+    card->setFixedSize(150, 200);
+    card->setCursor(Qt::PointingHandCursor);
+    auto* layout = new QVBoxLayout(card);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+
+    auto* imageButton = new QPushButton(card);
+    imageButton->setFixedSize(150, 150);
+    imageButton->setIcon(QIcon(roundedPixmap(info.coverPath, QSize(150, 150))));
+    imageButton->setIconSize(QSize(150, 150));
+    imageButton->setCursor(Qt::PointingHandCursor);
+    imageButton->setProperty("playlistCoverButton", true);
+
+    auto* nameLabel = new QLabel(info.name, card);
+    nameLabel->setObjectName(QStringLiteral("playlistCardName"));
+    nameLabel->setAlignment(Qt::AlignCenter);
+    nameLabel->setWordWrap(true);
+
+    layout->addWidget(imageButton);
+    layout->addWidget(nameLabel);
+
+    connect(imageButton, &QPushButton::clicked, this, [this, id = info.id]() {
+        if (m_hasPendingMusic)
+        {
+            addMusicToPlaylist(m_pendingMusic, id);
+            m_hasPendingMusic = false;
+            updateGridTitle();
+            openPlaylist(id);
+            return;
+        }
+        openPlaylist(id);
+    });
+    return card;
+}
+
+QWidget* PlaylistModulePage::createAddPlaylistCard()
+{
+    auto* card = new QWidget(m_gridContent);
+    card->setFixedSize(150, 200);
+    auto* layout = new QVBoxLayout(card);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+
+    auto* addButton = new ThemedIconButton(card);
+    addButton->setFixedSize(150, 150);
+    addButton->setIconStem(QStringLiteral("add"));
+    addButton->setIconSize(QSize(48, 48));
+    addButton->setCursor(Qt::PointingHandCursor);
+    addButton->setProperty("playlistAddCoverButton", true);
+
+    auto* nameLabel = new QLabel(m_hasPendingMusic ? QStringLiteral("新建并加入") : QStringLiteral("新建歌单"), card);
+    nameLabel->setObjectName(QStringLiteral("playlistAddName"));
+    nameLabel->setAlignment(Qt::AlignCenter);
+
+    layout->addWidget(addButton);
+    layout->addWidget(nameLabel);
+    connect(addButton, &QPushButton::clicked, this, [this]() {
+        const int playlistId = createPlaylist();
+        if (playlistId > 0 && m_hasPendingMusic)
+        {
+            addMusicToPlaylist(m_pendingMusic, playlistId);
+            m_hasPendingMusic = false;
+            updateGridTitle();
+            openPlaylist(playlistId);
+        }
+    });
+    return card;
+}
+
+int PlaylistModulePage::createPlaylist()
+{
+    const QString coverPath = QFileDialog::getOpenFileName(this,
+                                                           QStringLiteral("选择歌单封面"),
+                                                           QDir::homePath(),
+                                                           QStringLiteral("图片文件 (*.png *.jpg *.jpeg *.bmp)"));
+    if (coverPath.isEmpty())
+    {
+        return -1;
+    }
+
+    const QString name = QInputDialog::getText(this,
+                                               QStringLiteral("新建歌单"),
+                                               QStringLiteral("歌单名称:"));
+    if (name.trimmed().isEmpty())
+    {
+        return -1;
+    }
+
+    const QString storedCover = copyCoverToPlaylistDir(coverPath);
+    if (!repository().createPlaylist(name, QString(), storedCover))
+    {
+        QMessageBox::warning(this, QStringLiteral("新建失败"), repository().lastError());
+        return -1;
+    }
+
+    refreshPlaylistGrid();
+
+    const QList<PlaylistInfo> playlists = repository().allPlaylists();
+    for (const PlaylistInfo& info : playlists)
+    {
+        if (info.name == name.trimmed())
+        {
+            syncPlaylistToServer(info);
+            return info.id;
+        }
+    }
+    return -1;
+}
+
+QString PlaylistModulePage::copyCoverToPlaylistDir(const QString& sourcePath) const
+{
+    QDir dir(playlistCoverDir());
+    if (!dir.exists())
+    {
+        dir.mkpath(QStringLiteral("."));
+    }
+
+    const QFileInfo sourceInfo(sourcePath);
+    const QString suffix = sourceInfo.suffix().isEmpty() ? QStringLiteral("png") : sourceInfo.suffix();
+    QString targetPath = dir.filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz")) + QStringLiteral(".") + suffix);
+    int index = 1;
+    while (QFileInfo::exists(targetPath))
+    {
+        targetPath = dir.filePath(QStringLiteral("%1_%2.%3")
+                                      .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz")))
+                                      .arg(index++)
+                                      .arg(suffix));
+    }
+
+    if (QFile::copy(sourcePath, targetPath))
+    {
+        return targetPath;
+    }
+    return sourcePath;
+}
+
+void PlaylistModulePage::openPlaylist(int playlistId)
+{
+    const QList<PlaylistInfo> playlists = repository().allPlaylists();
+    for (const PlaylistInfo& info : playlists)
+    {
+        if (info.id == playlistId)
+        {
+            m_currentPlaylistId = playlistId;
+            m_detailTitle->setText(info.name);
+            m_detailCover->setPixmap(roundedPixmap(info.coverPath, QSize(120, 120)));
+            refreshSongList();
+            m_stack->setCurrentWidget(m_detailPage);
+            return;
+        }
+    }
+}
+
+void PlaylistModulePage::showGridPage()
+{
+    m_currentPlaylistId = -1;
+    m_hasPendingMusic = false;
+    updateGridTitle();
+    refreshPlaylistGrid();
+    m_stack->setCurrentWidget(m_gridPage);
+}
+
+void PlaylistModulePage::refreshSongList()
+{
+    m_songList->clear();
+    if (m_currentPlaylistId <= 0)
+    {
+        return;
+    }
+
+    const QList<PlaylistSong> songs = repository().songsOfPlaylist(m_currentPlaylistId);
+    for (const PlaylistSong& song : songs)
+    {
+        auto* listItemBox = new ListItemBox(m_songList);
+        listItemBox->setMusicName(song.title);
+        listItemBox->setMusicSinger(song.artist);
+        listItemBox->setMusicAlbum(song.album);
+        listItemBox->setShowLikeBtn(false);
+        listItemBox->setShowDownloadBtn(false);
+        listItemBox->setShowAddPlaylistBtn(false);
+
+        const QUrl sourceUrl = QUrl::fromEncoded(song.sourceUrl.toUtf8());
+        listItemBox->setShowLogoLabel(true);
+        listItemBox->setSourceTag(!sourceUrl.isLocalFile());
+
+        auto* item = new QListWidgetItem(m_songList);
+        item->setSizeHint(QSize(listItemBox->width(), listItemBox->height()));
+        item->setToolTip(song.sourceUrl);
+        m_songList->setItemWidget(item, listItemBox);
+    }
+}
+
+void PlaylistModulePage::dragEnterEvent(QDragEnterEvent* event)
+{
+    if (m_stack->currentWidget() == m_detailPage && event->mimeData()->hasUrls())
+    {
+        event->acceptProposedAction();
+        return;
+    }
+    QWidget::dragEnterEvent(event);
+}
+
+void PlaylistModulePage::dropEvent(QDropEvent* event)
+{
+    if (m_stack->currentWidget() != m_detailPage || m_currentPlaylistId <= 0 || !event->mimeData()->hasUrls())
+    {
+        QWidget::dropEvent(event);
+        return;
+    }
+
+    if (handlePlaylistDropUrls(event->mimeData()->urls()))
+    {
+        event->acceptProposedAction();
+        return;
+    }
+
+    QWidget::dropEvent(event);
+}
+
+bool PlaylistModulePage::eventFilter(QObject* watched, QEvent* event)
+{
+    const bool isDetailDropTarget = watched == m_detailPage || watched == m_detailCover || watched == m_songList;
+    if (!isDetailDropTarget || m_stack->currentWidget() != m_detailPage || m_currentPlaylistId <= 0)
+    {
+        return QWidget::eventFilter(watched, event);
+    }
+
+    if (event->type() == QEvent::DragEnter)
+    {
+        auto* dragEvent = static_cast<QDragEnterEvent*>(event);
+        if (dragEvent->mimeData()->hasUrls())
+        {
+            dragEvent->acceptProposedAction();
+            return true;
+        }
+    }
+
+    if (event->type() == QEvent::Drop)
+    {
+        auto* dropEvent = static_cast<QDropEvent*>(event);
+        if (dropEvent->mimeData()->hasUrls() && handlePlaylistDropUrls(dropEvent->mimeData()->urls()))
+        {
+            dropEvent->acceptProposedAction();
+            return true;
+        }
+    }
+
+    return QWidget::eventFilter(watched, event);
+}
+
+bool PlaylistModulePage::handlePlaylistDropUrls(const QList<QUrl>& urls)
+{
+    if (m_currentPlaylistId <= 0)
+    {
+        return false;
+    }
+
+    QStringList paths;
+    for (const QUrl& url : urls)
+    {
+        if (url.isLocalFile())
+        {
+            paths.append(url.toLocalFile());
+        }
+    }
+
+    if (paths.isEmpty())
+    {
+        return false;
+    }
+
+    emit importFilesToPlaylist(paths, m_currentPlaylistId);
+    return true;
+}
+
+PlaylistSong PlaylistModulePage::songFromLocalPath(const QString& path) const
+{
+    Music music(QUrl::fromLocalFile(path));
+    PlaylistSong song;
+    song.musicId = music.getMusicId();
+    song.title = music.getMusicName();
+    song.artist = music.getMusicSinger();
+    song.album = music.getMusicAlbum();
+    song.sourceUrl = QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
+    return song;
+}
+
+PlaylistSong PlaylistModulePage::songFromMusic(const Music& music) const
+{
+    PlaylistSong song;
+    song.musicId = music.getMusicId();
+    song.title = music.getMusicName();
+    song.artist = music.getMusicSinger();
+    song.album = music.getMusicAlbum();
+    song.sourceUrl = music.getMusicUrl().toString(QUrl::FullyEncoded);
+    return song;
+}
+
+bool PlaylistModulePage::addMusicToPlaylist(const Music& music, int playlistId)
+{
+    if (playlistId <= 0)
+    {
+        return false;
+    }
+
+    const PlaylistSong song = songFromMusic(music);
+    const bool added = repository().addSongToPlaylist(playlistId, song);
+    if (added)
+    {
+        syncSongToServer(playlistId, song);
+        refreshPlaylistGrid();
+        if (m_currentPlaylistId == playlistId)
+        {
+            refreshSongList();
+        }
+        return true;
+    }
+
+    QMessageBox::information(this, QStringLiteral("歌单"), QStringLiteral("这首歌已经在该歌单中，或暂时无法加入。"));
+    return false;
+}
+
+void PlaylistModulePage::addImportedMusicToPlaylist(const QStringList& importedPaths, int playlistId)
+{
+    if (playlistId <= 0)
+    {
+        return;
+    }
+
+    for (const QString& path : importedPaths)
+    {
+        PlaylistSong song = songFromLocalPath(path);
+        if (repository().addSongToPlaylist(playlistId, song))
+        {
+            syncSongToServer(playlistId, song);
+        }
+    }
+
+    if (m_currentPlaylistId == playlistId)
+    {
+        refreshSongList();
+    }
+    refreshPlaylistGrid();
+}
+
+void PlaylistModulePage::syncPlaylistToServer(const PlaylistInfo& info)
+{
+    Q_UNUSED(info);
+    // Reserved: package playlist metadata and send it to the server later.
+}
+
+void PlaylistModulePage::syncSongToServer(int playlistId, const PlaylistSong& song)
+{
+    Q_UNUSED(playlistId);
+    Q_UNUSED(song);
+    // Reserved: package playlist-song changes and send them to the server later.
+}

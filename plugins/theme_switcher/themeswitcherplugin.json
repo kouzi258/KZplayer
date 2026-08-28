@@ -1,0 +1,11 @@
+{
+  "id": "qt_music.theme_switcher",
+  "name": "Theme Switcher",
+  "version": "0.1.0",
+  "description": "QtMusic theme switching demo plugin.",
+  "author": "QtMusic",
+  "capabilities": ["ui.theme-selector"],
+  "defaultEnabled": true,
+  "navigationPlacement": "hidden",
+  "requiresSession": false
+}

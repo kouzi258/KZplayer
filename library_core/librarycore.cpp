@@ -1,0 +1,2054 @@
+#include "librarycore.h"
+
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QHash>
+#include <QSet>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QUuid>
+#include <QVariant>
+
+#include <memory>
+
+namespace
+{
+constexpr int kSchemaVersion = 1;
+constexpr int kFingerprintChunkSize = 64 * 1024;
+constexpr int kHistoryLimit = 500;
+
+class ScopedDatabase final
+{
+public:
+    ScopedDatabase(const QString& path, bool readOnly)
+        : m_connectionName(QStringLiteral("QtMusicLibrary_%1")
+                               .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)))
+        , m_database(QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName))
+    {
+        if (readOnly)
+        {
+            m_database.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
+        }
+        else
+        {
+            m_database.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=3000"));
+        }
+        m_database.setDatabaseName(path);
+    }
+
+    ~ScopedDatabase()
+    {
+        if (m_database.isValid())
+        {
+            m_database.close();
+        }
+        m_database = QSqlDatabase();
+        QSqlDatabase::removeDatabase(m_connectionName);
+    }
+
+    QSqlDatabase& database()
+    {
+        return m_database;
+    }
+
+private:
+    QString m_connectionName;
+    QSqlDatabase m_database;
+};
+
+QString nowUtc()
+{
+    return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+}
+
+QString normalizedPath(const QString& path)
+{
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    return QDir::cleanPath(canonical.isEmpty() ? info.absoluteFilePath() : canonical);
+}
+
+QString comparisonPath(QString path)
+{
+    path = QDir::fromNativeSeparators(QDir::cleanPath(path));
+#ifdef Q_OS_WIN
+    return path.toLower();
+#else
+    return path;
+#endif
+}
+
+bool pathIsInside(const QString& filePath, const QString& rootPath)
+{
+    const QString file = comparisonPath(filePath);
+    QString root = comparisonPath(rootPath);
+    if (!root.endsWith(QLatin1Char('/')))
+    {
+        root.append(QLatin1Char('/'));
+    }
+    return file.startsWith(root);
+}
+
+QString deterministicId(const QString& prefix, const QByteArray& value)
+{
+    return prefix + QString::fromLatin1(
+        QCryptographicHash::hash(value, QCryptographicHash::Sha256).toHex());
+}
+
+QString rootKindText(LibraryRootKind kind)
+{
+    switch (kind)
+    {
+    case LibraryRootKind::Managed:
+        return QStringLiteral("managed");
+    case LibraryRootKind::Removable:
+        return QStringLiteral("removable");
+    case LibraryRootKind::Reference:
+    default:
+        return QStringLiteral("reference");
+    }
+}
+
+LibraryRootKind rootKindFromText(const QString& text)
+{
+    if (text == QStringLiteral("managed"))
+    {
+        return LibraryRootKind::Managed;
+    }
+    if (text == QStringLiteral("removable"))
+    {
+        return LibraryRootKind::Removable;
+    }
+    return LibraryRootKind::Reference;
+}
+
+bool execute(QSqlDatabase& database, const QString& sql, QString* errorMessage)
+{
+    QSqlQuery query(database);
+    if (query.exec(sql))
+    {
+        return true;
+    }
+    if (errorMessage)
+    {
+        *errorMessage = query.lastError().text();
+    }
+    return false;
+}
+
+std::unique_ptr<ScopedDatabase> openDatabase(
+    const QString& path,
+    bool readOnly,
+    QString* errorMessage)
+{
+    auto connection = std::make_unique<ScopedDatabase>(path, readOnly);
+    if (!connection->database().open())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = connection->database().lastError().text();
+        }
+        return {};
+    }
+    execute(connection->database(), QStringLiteral("PRAGMA foreign_keys = ON"), nullptr);
+    execute(connection->database(), QStringLiteral("PRAGMA busy_timeout = 3000"), nullptr);
+    return connection;
+}
+
+bool isSupportedAudioFile(const QString& path)
+{
+    static const QSet<QString> extensions = {
+        QStringLiteral("mp3"), QStringLiteral("flac"), QStringLiteral("wav"),
+        QStringLiteral("m4a"), QStringLiteral("ogg"), QStringLiteral("aac"),
+        QStringLiteral("wma"), QStringLiteral("mpga")
+    };
+    return extensions.contains(QFileInfo(path).suffix().toLower());
+}
+
+QString sampledFingerprint(const QString& path, QString* errorMessage)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        if (errorMessage)
+        {
+            *errorMessage = file.errorString();
+        }
+        return {};
+    }
+
+    const qint64 size = file.size();
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(QByteArrayLiteral("qtmusic-sampled-fingerprint-v1"));
+    hash.addData(QByteArray::number(size));
+
+    const QList<qint64> offsets = {
+        0,
+        qMax<qint64>(0, (size / 2) - (kFingerprintChunkSize / 2)),
+        qMax<qint64>(0, size - kFingerprintChunkSize)
+    };
+    QSet<qint64> visited;
+    for (const qint64 offset : offsets)
+    {
+        if (visited.contains(offset))
+        {
+            continue;
+        }
+        visited.insert(offset);
+        if (!file.seek(offset))
+        {
+            if (errorMessage)
+            {
+                *errorMessage = file.errorString();
+            }
+            return {};
+        }
+        hash.addData(QByteArray::number(offset));
+        hash.addData(file.read(kFingerprintChunkSize));
+        if (file.error() != QFileDevice::NoError)
+        {
+            if (errorMessage)
+            {
+                *errorMessage = file.errorString();
+            }
+            return {};
+        }
+    }
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+void metadataFromFileName(
+    const QString& path,
+    QString* title,
+    QString* artist,
+    QString* album)
+{
+    const QString baseName = QFileInfo(path).completeBaseName();
+    const int separator = baseName.indexOf(QLatin1Char('-'));
+    if (separator > 0 && separator < baseName.size() - 1)
+    {
+        *artist = baseName.left(separator).trimmed();
+        *title = baseName.mid(separator + 1).trimmed();
+    }
+    else
+    {
+        *title = baseName.trimmed();
+        *artist = QStringLiteral("未知歌手");
+    }
+    if (title->isEmpty())
+    {
+        *title = QStringLiteral("未知歌曲");
+    }
+    *album = QStringLiteral("未知专辑");
+}
+
+QString relativePathForRoot(const QString& filePath, const QString& rootPath)
+{
+    return QDir::fromNativeSeparators(QDir(rootPath).relativeFilePath(filePath));
+}
+
+bool createSchema(QSqlDatabase& database, QString* errorMessage)
+{
+    const QStringList statements = {
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS library_schema ("
+            "singleton_id INTEGER PRIMARY KEY CHECK(singleton_id = 1),"
+            "version INTEGER NOT NULL, updated_at TEXT NOT NULL)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS migration_journal ("
+            "migration_id TEXT PRIMARY KEY, completed_at TEXT NOT NULL, details TEXT)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS media_assets ("
+            "asset_id TEXT PRIMARY KEY, content_fingerprint TEXT NOT NULL UNIQUE,"
+            "full_content_hash TEXT, legacy_id TEXT, title TEXT NOT NULL,"
+            "artist TEXT, album TEXT, duration_ms INTEGER NOT NULL DEFAULT 0,"
+            "cover_url TEXT, lyric_url TEXT, quality TEXT, version_tag TEXT NOT NULL,"
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS library_roots ("
+            "root_id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,"
+            "recursive INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'available',"
+            "last_scanned_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS library_entries ("
+            "entry_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, root_id TEXT,"
+            "relative_path TEXT, source_url TEXT NOT NULL, source_kind TEXT NOT NULL,"
+            "state TEXT NOT NULL, file_size INTEGER NOT NULL DEFAULT 0,"
+            "modified_ms INTEGER NOT NULL DEFAULT 0, observed_fingerprint TEXT NOT NULL,"
+            "last_seen_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,"
+            "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id),"
+            "FOREIGN KEY(root_id) REFERENCES library_roots(root_id),"
+            "UNIQUE(root_id, relative_path))"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS favorites ("
+            "asset_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,"
+            "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id))"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS playback_history ("
+            "history_id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id TEXT NOT NULL,"
+            "entry_id TEXT, played_at TEXT NOT NULL, position_ms INTEGER NOT NULL DEFAULT 0,"
+            "snapshot_title TEXT NOT NULL, snapshot_artist TEXT, snapshot_album TEXT,"
+            "snapshot_source_url TEXT, snapshot_cover_url TEXT, snapshot_lyric_url TEXT,"
+            "duration_ms INTEGER NOT NULL DEFAULT 0,"
+            "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id),"
+            "FOREIGN KEY(entry_id) REFERENCES library_entries(entry_id))"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS ignored_entries ("
+            "root_id TEXT NOT NULL, relative_path TEXT NOT NULL,"
+            "observed_fingerprint TEXT NOT NULL, ignored_at TEXT NOT NULL,"
+            "PRIMARY KEY(root_id, relative_path),"
+            "FOREIGN KEY(root_id) REFERENCES library_roots(root_id))"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS playlists ("
+            "playlist_id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT,"
+            "cover_path TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS playlist_items ("
+            "item_id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL, entry_id TEXT,"
+            "asset_id TEXT NOT NULL, position INTEGER NOT NULL, snapshot_title TEXT NOT NULL,"
+            "snapshot_artist TEXT, snapshot_album TEXT, snapshot_source_url TEXT,"
+            "added_at TEXT NOT NULL, FOREIGN KEY(playlist_id) REFERENCES playlists(playlist_id)"
+            " ON DELETE CASCADE, FOREIGN KEY(entry_id) REFERENCES library_entries(entry_id),"
+            "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id),"
+            "UNIQUE(playlist_id, position))"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_entries_asset ON library_entries(asset_id)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_entries_root_state ON library_entries(root_id, state)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_history_played ON playback_history(played_at DESC)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_playlist_items_asset ON playlist_items(asset_id)")
+    };
+
+    for (const QString& statement : statements)
+    {
+        if (!execute(database, statement, errorMessage))
+        {
+            return false;
+        }
+    }
+
+    QSqlQuery versionQuery(database);
+    versionQuery.prepare(QStringLiteral(
+        "INSERT INTO library_schema(singleton_id, version, updated_at) VALUES(1, ?, ?) "
+        "ON CONFLICT(singleton_id) DO NOTHING"));
+    versionQuery.addBindValue(kSchemaVersion);
+    versionQuery.addBindValue(nowUtc());
+    if (!versionQuery.exec())
+    {
+        *errorMessage = versionQuery.lastError().text();
+        return false;
+    }
+
+    QSqlQuery readVersion(database);
+    if (!readVersion.exec(QStringLiteral(
+            "SELECT version FROM library_schema WHERE singleton_id = 1"))
+        || !readVersion.next())
+    {
+        *errorMessage = readVersion.lastError().text();
+        return false;
+    }
+    const int version = readVersion.value(0).toInt();
+    if (version != kSchemaVersion)
+    {
+        *errorMessage = version > kSchemaVersion
+            ? QStringLiteral("资料库 schema 版本高于当前客户端")
+            : QStringLiteral("资料库 schema 需要未提供的升级路径");
+        return false;
+    }
+    return true;
+}
+
+bool ensureRoot(
+    QSqlDatabase& database,
+    LibraryRootSpec spec,
+    QString* errorMessage)
+{
+    spec.path = normalizedPath(spec.path);
+    if (spec.rootId.trimmed().isEmpty())
+    {
+        spec.rootId = deterministicId(QStringLiteral("root_"),
+                                      comparisonPath(spec.path).toUtf8());
+    }
+    const QString now = nowUtc();
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "INSERT INTO library_roots(root_id, path, kind, recursive, state, created_at, updated_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(root_id) DO UPDATE SET path=excluded.path, kind=excluded.kind, "
+        "recursive=excluded.recursive, updated_at=excluded.updated_at"));
+    query.addBindValue(spec.rootId);
+    query.addBindValue(spec.path);
+    query.addBindValue(rootKindText(spec.kind));
+    query.addBindValue(spec.recursive ? 1 : 0);
+    query.addBindValue(QFileInfo::exists(spec.path) ? QStringLiteral("available")
+                                                    : QStringLiteral("offline"));
+    query.addBindValue(now);
+    query.addBindValue(now);
+    if (!query.exec())
+    {
+        *errorMessage = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+struct EntryInput
+{
+    QString rootId;
+    QString relativePath;
+    QString sourceUrl;
+    QString fingerprint;
+    QString legacyId;
+    QString title;
+    QString artist;
+    QString album;
+    QString coverUrl;
+    QString lyricUrl;
+    QString quality;
+    qint64 durationMs = 0;
+    qint64 fileSize = 0;
+    qint64 modifiedMs = 0;
+    bool available = false;
+};
+
+bool upsertAsset(QSqlDatabase& database, const EntryInput& input, QString* errorMessage)
+{
+    const QString assetId = deterministicId(QStringLiteral("asset_"), input.fingerprint.toUtf8());
+    const QString versionTag = QStringLiteral("%1:%2:%3")
+        .arg(input.fingerprint)
+        .arg(input.fileSize)
+        .arg(input.modifiedMs);
+    const QString now = nowUtc();
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "INSERT INTO media_assets(asset_id, content_fingerprint, legacy_id, title, artist, album, "
+        "duration_ms, cover_url, lyric_url, quality, version_tag, created_at, updated_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(asset_id) DO UPDATE SET "
+        "legacy_id=COALESCE(media_assets.legacy_id, excluded.legacy_id), "
+        "title=CASE WHEN media_assets.title='' THEN excluded.title ELSE media_assets.title END, "
+        "artist=CASE WHEN media_assets.artist='' THEN excluded.artist ELSE media_assets.artist END, "
+        "album=CASE WHEN media_assets.album='' THEN excluded.album ELSE media_assets.album END, "
+        "duration_ms=CASE WHEN media_assets.duration_ms=0 THEN excluded.duration_ms ELSE media_assets.duration_ms END, "
+        "version_tag=excluded.version_tag, updated_at=excluded.updated_at"));
+    query.addBindValue(assetId);
+    query.addBindValue(input.fingerprint);
+    query.addBindValue(input.legacyId.isEmpty() ? QVariant() : QVariant(input.legacyId));
+    query.addBindValue(input.title);
+    query.addBindValue(input.artist);
+    query.addBindValue(input.album);
+    query.addBindValue(input.durationMs);
+    query.addBindValue(input.coverUrl);
+    query.addBindValue(input.lyricUrl);
+    query.addBindValue(input.quality);
+    query.addBindValue(versionTag);
+    query.addBindValue(now);
+    query.addBindValue(now);
+    if (!query.exec())
+    {
+        *errorMessage = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool upsertEntry(
+    QSqlDatabase& database,
+    const EntryInput& input,
+    LibraryReconcileResult* stats,
+    QString* entryIdOut,
+    QString* errorMessage)
+{
+    if (!upsertAsset(database, input, errorMessage))
+    {
+        return false;
+    }
+    const QString assetId = deterministicId(QStringLiteral("asset_"), input.fingerprint.toUtf8());
+    const QString state = input.available ? QStringLiteral("available") : QStringLiteral("offline");
+    const QString now = nowUtc();
+
+    QSqlQuery existing(database);
+    existing.prepare(QStringLiteral(
+        "SELECT entry_id, asset_id FROM library_entries "
+        "WHERE root_id = ? AND relative_path = ?"));
+    existing.addBindValue(input.rootId);
+    existing.addBindValue(input.relativePath);
+    if (!existing.exec())
+    {
+        *errorMessage = existing.lastError().text();
+        return false;
+    }
+    if (existing.next())
+    {
+        const QString entryId = existing.value(0).toString();
+        const bool changed = existing.value(1).toString() != assetId;
+        QSqlQuery update(database);
+        update.prepare(QStringLiteral(
+            "UPDATE library_entries SET asset_id=?, source_url=?, state=?, file_size=?, "
+            "modified_ms=?, observed_fingerprint=?, last_seen_at=?, updated_at=? WHERE entry_id=?"));
+        update.addBindValue(assetId);
+        update.addBindValue(input.sourceUrl);
+        update.addBindValue(state);
+        update.addBindValue(input.fileSize);
+        update.addBindValue(input.modifiedMs);
+        update.addBindValue(input.fingerprint);
+        update.addBindValue(now);
+        update.addBindValue(now);
+        update.addBindValue(entryId);
+        if (!update.exec())
+        {
+            *errorMessage = update.lastError().text();
+            return false;
+        }
+        if (changed && stats)
+        {
+            ++stats->changed;
+        }
+        *entryIdOut = entryId;
+        return true;
+    }
+
+    QSqlQuery moved(database);
+    moved.prepare(QStringLiteral(
+        "SELECT entry_id FROM library_entries WHERE root_id=? AND asset_id=? "
+        "AND state IN ('offline', 'unseen') "
+        "ORDER BY updated_at DESC LIMIT 1"));
+    moved.addBindValue(input.rootId);
+    moved.addBindValue(assetId);
+    if (!moved.exec())
+    {
+        *errorMessage = moved.lastError().text();
+        return false;
+    }
+    if (moved.next())
+    {
+        const QString entryId = moved.value(0).toString();
+        QSqlQuery update(database);
+        update.prepare(QStringLiteral(
+            "UPDATE library_entries SET relative_path=?, source_url=?, state=?, file_size=?, "
+            "modified_ms=?, observed_fingerprint=?, last_seen_at=?, updated_at=? WHERE entry_id=?"));
+        update.addBindValue(input.relativePath);
+        update.addBindValue(input.sourceUrl);
+        update.addBindValue(state);
+        update.addBindValue(input.fileSize);
+        update.addBindValue(input.modifiedMs);
+        update.addBindValue(input.fingerprint);
+        update.addBindValue(now);
+        update.addBindValue(now);
+        update.addBindValue(entryId);
+        if (!update.exec())
+        {
+            *errorMessage = update.lastError().text();
+            return false;
+        }
+        if (stats)
+        {
+            ++stats->moved;
+        }
+        *entryIdOut = entryId;
+        return true;
+    }
+
+    const QString entryId = QStringLiteral("entry_")
+        + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QSqlQuery insert(database);
+    insert.prepare(QStringLiteral(
+        "INSERT INTO library_entries(entry_id, asset_id, root_id, relative_path, source_url, "
+        "source_kind, state, file_size, modified_ms, observed_fingerprint, last_seen_at, "
+        "created_at, updated_at) VALUES(?, ?, ?, ?, ?, 'local', ?, ?, ?, ?, ?, ?, ?)"));
+    insert.addBindValue(entryId);
+    insert.addBindValue(assetId);
+    insert.addBindValue(input.rootId);
+    insert.addBindValue(input.relativePath);
+    insert.addBindValue(input.sourceUrl);
+    insert.addBindValue(state);
+    insert.addBindValue(input.fileSize);
+    insert.addBindValue(input.modifiedMs);
+    insert.addBindValue(input.fingerprint);
+    insert.addBindValue(now);
+    insert.addBindValue(now);
+    insert.addBindValue(now);
+    if (!insert.exec())
+    {
+        *errorMessage = insert.lastError().text();
+        return false;
+    }
+    if (stats)
+    {
+        ++stats->inserted;
+    }
+    *entryIdOut = entryId;
+    return true;
+}
+
+bool migrationCompleted(QSqlDatabase& database, const QString& migrationId)
+{
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "SELECT 1 FROM migration_journal WHERE migration_id=?"));
+    query.addBindValue(migrationId);
+    return query.exec() && query.next();
+}
+
+bool tableExists(QSqlDatabase& database, const QString& tableName)
+{
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"));
+    query.addBindValue(tableName);
+    return query.exec() && query.next();
+}
+
+LibraryRootSpec rootForLegacyPath(
+    QSqlDatabase& database,
+    const QString& filePath,
+    const QList<LibraryRootSpec>& configuredRoots,
+    QString* errorMessage)
+{
+    for (LibraryRootSpec root : configuredRoots)
+    {
+        root.path = normalizedPath(root.path);
+        if (pathIsInside(filePath, root.path))
+        {
+            if (root.rootId.isEmpty())
+            {
+                root.rootId = deterministicId(
+                    QStringLiteral("root_"), comparisonPath(root.path).toUtf8());
+            }
+            return root;
+        }
+    }
+
+    LibraryRootSpec root;
+    root.path = QFileInfo(filePath).absolutePath();
+    root.kind = LibraryRootKind::Reference;
+    root.recursive = false;
+    root.rootId = deterministicId(
+        QStringLiteral("root_"), comparisonPath(root.path).toUtf8());
+    if (!ensureRoot(database, root, errorMessage))
+    {
+        return {};
+    }
+    return root;
+}
+
+bool insertFavorite(QSqlDatabase& database, const QString& assetId, QString* errorMessage)
+{
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "INSERT INTO favorites(asset_id, created_at) VALUES(?, ?) "
+        "ON CONFLICT(asset_id) DO NOTHING"));
+    query.addBindValue(assetId);
+    query.addBindValue(nowUtc());
+    if (!query.exec())
+    {
+        *errorMessage = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool insertHistory(
+    QSqlDatabase& database,
+    const QString& assetId,
+    const QString& entryId,
+    const EntryInput& input,
+    QString* errorMessage)
+{
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "INSERT INTO playback_history(asset_id, entry_id, played_at, snapshot_title, "
+        "snapshot_artist, snapshot_album, snapshot_source_url, snapshot_cover_url, "
+        "snapshot_lyric_url, duration_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+    query.addBindValue(assetId);
+    query.addBindValue(entryId.isEmpty() ? QVariant() : QVariant(entryId));
+    query.addBindValue(nowUtc());
+    query.addBindValue(input.title);
+    query.addBindValue(input.artist);
+    query.addBindValue(input.album);
+    query.addBindValue(input.sourceUrl);
+    query.addBindValue(input.coverUrl);
+    query.addBindValue(input.lyricUrl);
+    query.addBindValue(input.durationMs);
+    if (!query.exec())
+    {
+        *errorMessage = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool migrateLegacyMusicInfo(
+    QSqlDatabase& libraryDatabase,
+    const LibraryOpenOptions& options,
+    QString* errorMessage)
+{
+    const QString migrationId = QStringLiteral("legacy_music_info_v1");
+    if (migrationCompleted(libraryDatabase, migrationId))
+    {
+        return true;
+    }
+
+    QSet<QString> seenSources;
+    for (const QString& candidate : options.legacyDatabasePaths)
+    {
+        const QString sourcePath = normalizedPath(candidate);
+        const QString identity = comparisonPath(sourcePath);
+        if (seenSources.contains(identity) || !QFileInfo(sourcePath).isFile())
+        {
+            continue;
+        }
+        seenSources.insert(identity);
+
+        QString openError;
+        auto legacy = openDatabase(sourcePath, true, &openError);
+        if (!legacy)
+        {
+            *errorMessage = QStringLiteral("无法只读打开旧曲库 %1: %2")
+                .arg(sourcePath, openError);
+            return false;
+        }
+        if (!tableExists(legacy->database(), QStringLiteral("MusicInfo")))
+        {
+            continue;
+        }
+
+        QSqlQuery rows(legacy->database());
+        if (!rows.exec(QStringLiteral(
+                "SELECT musicId, musicName, musicSinger, albumName, musicUrl, duration, "
+                "isLike, isHistory FROM MusicInfo")))
+        {
+            *errorMessage = rows.lastError().text();
+            return false;
+        }
+
+        while (rows.next())
+        {
+            EntryInput input;
+            input.legacyId = rows.value(0).toString();
+            input.title = rows.value(1).toString();
+            input.artist = rows.value(2).toString();
+            input.album = rows.value(3).toString();
+            input.sourceUrl = rows.value(4).toString();
+            input.durationMs = rows.value(5).toLongLong();
+            const bool liked = rows.value(6).toBool();
+            const bool history = rows.value(7).toBool()
+                || input.legacyId.startsWith(QStringLiteral("history_"));
+
+            QUrl url(input.sourceUrl);
+            if (QDir::isAbsolutePath(input.sourceUrl)
+                || !url.isValid()
+                || url.scheme().isEmpty())
+            {
+                url = QUrl::fromLocalFile(input.sourceUrl);
+            }
+            if (!url.isLocalFile())
+            {
+                continue;
+            }
+            input.sourceUrl = url.toString(QUrl::FullyEncoded);
+            const QString localPath = url.toLocalFile();
+            const QFileInfo fileInfo(localPath);
+            input.available = fileInfo.isFile();
+            input.fileSize = input.available ? fileInfo.size() : 0;
+            input.modifiedMs = input.available
+                ? fileInfo.lastModified().toMSecsSinceEpoch() : 0;
+            if (input.available)
+            {
+                QString fingerprintError;
+                input.fingerprint = sampledFingerprint(localPath, &fingerprintError);
+                if (input.fingerprint.isEmpty())
+                {
+                    *errorMessage = QStringLiteral("无法计算旧曲库文件指纹 %1: %2")
+                        .arg(localPath, fingerprintError);
+                    return false;
+                }
+            }
+            else
+            {
+                input.fingerprint = deterministicId(
+                    QStringLiteral("legacy_"),
+                    (input.legacyId + QLatin1Char('|') + input.sourceUrl).toUtf8());
+            }
+
+            LibraryRootSpec root = rootForLegacyPath(
+                libraryDatabase,
+                localPath.isEmpty() ? sourcePath : localPath,
+                options.roots,
+                errorMessage);
+            if (root.rootId.isEmpty())
+            {
+                return false;
+            }
+            input.rootId = root.rootId;
+            input.relativePath = localPath.isEmpty()
+                ? QFileInfo(url.path()).fileName()
+                : relativePathForRoot(localPath, root.path);
+
+            QString entryId;
+            if (!upsertEntry(libraryDatabase, input, nullptr, &entryId, errorMessage))
+            {
+                return false;
+            }
+            const QString assetId = deterministicId(
+                QStringLiteral("asset_"), input.fingerprint.toUtf8());
+            if (liked && !insertFavorite(libraryDatabase, assetId, errorMessage))
+            {
+                return false;
+            }
+            if (history && !insertHistory(
+                    libraryDatabase, assetId, entryId, input, errorMessage))
+            {
+                return false;
+            }
+        }
+    }
+
+    QSqlQuery journal(libraryDatabase);
+    journal.prepare(QStringLiteral(
+        "INSERT INTO migration_journal(migration_id, completed_at, details) VALUES(?, ?, ?)"));
+    journal.addBindValue(migrationId);
+    journal.addBindValue(nowUtc());
+    journal.addBindValue(QStringLiteral("MusicInfo imported read-only"));
+    if (!journal.exec())
+    {
+        *errorMessage = journal.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool migrateLegacyPlaylists(
+    QSqlDatabase& libraryDatabase,
+    const LibraryOpenOptions& options,
+    QString* errorMessage)
+{
+    const QString migrationId = QStringLiteral("legacy_playlist_store_v1");
+    if (migrationCompleted(libraryDatabase, migrationId))
+    {
+        return true;
+    }
+
+    QSet<QString> seenSources;
+    for (const QString& candidate : options.legacyPlaylistDatabasePaths)
+    {
+        const QString sourcePath = normalizedPath(candidate);
+        const QString sourceIdentity = comparisonPath(sourcePath);
+        if (seenSources.contains(sourceIdentity) || !QFileInfo(sourcePath).isFile())
+        {
+            continue;
+        }
+        seenSources.insert(sourceIdentity);
+        QString openError;
+        auto legacy = openDatabase(sourcePath, true, &openError);
+        if (!legacy)
+        {
+            *errorMessage = QStringLiteral("无法只读打开旧歌单 %1: %2")
+                .arg(sourcePath, openError);
+            return false;
+        }
+        if (!tableExists(legacy->database(), QStringLiteral("playlists"))
+            || !tableExists(legacy->database(), QStringLiteral("playlist_songs")))
+        {
+            continue;
+        }
+
+        QHash<int, QString> playlistIds;
+        QSqlQuery playlists(legacy->database());
+        if (!playlists.exec(QStringLiteral(
+                "SELECT id,name,description,cover_path,created_at,updated_at FROM playlists")))
+        {
+            *errorMessage = playlists.lastError().text();
+            return false;
+        }
+        while (playlists.next())
+        {
+            const int legacyId = playlists.value(0).toInt();
+            QString playlistId = QString::number(legacyId);
+            QSqlQuery collision(libraryDatabase);
+            collision.prepare(QStringLiteral("SELECT 1 FROM playlists WHERE playlist_id=?"));
+            collision.addBindValue(playlistId);
+            if (collision.exec() && collision.next())
+            {
+                playlistId = QString::number(
+                    (QCryptographicHash::hash(
+                         (sourceIdentity + QLatin1Char('|') + playlistId).toUtf8(),
+                         QCryptographicHash::Sha256).left(4).toHex().toUInt(nullptr, 16)
+                     % 2000000000U) + 1U);
+            }
+            QSqlQuery insert(libraryDatabase);
+            insert.prepare(QStringLiteral(
+                "INSERT OR IGNORE INTO playlists(playlist_id,name,description,cover_path,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?)"));
+            insert.addBindValue(playlistId);
+            insert.addBindValue(playlists.value(1));
+            insert.addBindValue(playlists.value(2));
+            insert.addBindValue(playlists.value(3));
+            insert.addBindValue(playlists.value(4).toString().isEmpty() ? nowUtc() : playlists.value(4));
+            insert.addBindValue(playlists.value(5).toString().isEmpty() ? nowUtc() : playlists.value(5));
+            if (!insert.exec())
+            {
+                *errorMessage = insert.lastError().text();
+                return false;
+            }
+            playlistIds.insert(legacyId, playlistId);
+        }
+
+        QSqlQuery songs(legacy->database());
+        if (!songs.exec(QStringLiteral(
+                "SELECT playlist_id,music_id,title,artist,album,source_url,position,added_at "
+                "FROM playlist_songs ORDER BY playlist_id,position,id")))
+        {
+            *errorMessage = songs.lastError().text();
+            return false;
+        }
+        while (songs.next())
+        {
+            const QString playlistId = playlistIds.value(songs.value(0).toInt());
+            if (playlistId.isEmpty())
+            {
+                continue;
+            }
+            const QString legacyMusicId = songs.value(1).toString();
+            QUrl sourceUrl(songs.value(5).toString());
+            if (QDir::isAbsolutePath(songs.value(5).toString()) || sourceUrl.scheme().isEmpty())
+            {
+                sourceUrl = QUrl::fromLocalFile(songs.value(5).toString());
+            }
+            const QString encodedSource = sourceUrl.toString(QUrl::FullyEncoded);
+            QString assetId;
+            QString entryId;
+            QSqlQuery find(libraryDatabase);
+            find.prepare(QStringLiteral(
+                "SELECT a.asset_id,COALESCE(e.entry_id,'') FROM media_assets a "
+                "LEFT JOIN library_entries e ON e.asset_id=a.asset_id "
+                "WHERE a.legacy_id=? OR e.source_url=? LIMIT 1"));
+            find.addBindValue(legacyMusicId);
+            find.addBindValue(encodedSource);
+            if (find.exec() && find.next())
+            {
+                assetId = find.value(0).toString();
+                entryId = find.value(1).toString();
+            }
+            if (assetId.isEmpty())
+            {
+                const QString fingerprint = deterministicId(
+                    QStringLiteral("legacy_playlist_"),
+                    (legacyMusicId + QLatin1Char('|') + encodedSource).toUtf8());
+                assetId = deterministicId(QStringLiteral("asset_"), fingerprint.toUtf8());
+                entryId = deterministicId(QStringLiteral("entry_"),
+                                          (assetId + QLatin1Char('|') + encodedSource).toUtf8());
+                const QString timestamp = nowUtc();
+                QSqlQuery asset(libraryDatabase);
+                asset.prepare(QStringLiteral(
+                    "INSERT OR IGNORE INTO media_assets(asset_id,content_fingerprint,legacy_id,title,artist,album,"
+                    "version_tag,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)"));
+                asset.addBindValue(assetId);
+                asset.addBindValue(fingerprint);
+                asset.addBindValue(legacyMusicId);
+                asset.addBindValue(songs.value(2));
+                asset.addBindValue(songs.value(3));
+                asset.addBindValue(songs.value(4));
+                asset.addBindValue(fingerprint);
+                asset.addBindValue(timestamp);
+                asset.addBindValue(timestamp);
+                if (!asset.exec())
+                {
+                    *errorMessage = asset.lastError().text();
+                    return false;
+                }
+                QSqlQuery entry(libraryDatabase);
+                entry.prepare(QStringLiteral(
+                    "INSERT OR IGNORE INTO library_entries(entry_id,asset_id,source_url,source_kind,state,"
+                    "observed_fingerprint,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)"));
+                entry.addBindValue(entryId);
+                entry.addBindValue(assetId);
+                entry.addBindValue(encodedSource);
+                entry.addBindValue(sourceUrl.isLocalFile() ? QStringLiteral("local") : QStringLiteral("remote"));
+                entry.addBindValue(sourceUrl.isLocalFile() && !QFileInfo(sourceUrl.toLocalFile()).isFile()
+                                       ? QStringLiteral("offline") : QStringLiteral("available"));
+                entry.addBindValue(fingerprint);
+                entry.addBindValue(timestamp);
+                entry.addBindValue(timestamp);
+                if (!entry.exec())
+                {
+                    *errorMessage = entry.lastError().text();
+                    return false;
+                }
+            }
+
+            QSqlQuery positionQuery(libraryDatabase);
+            positionQuery.prepare(QStringLiteral(
+                "SELECT COALESCE(MAX(position),0)+1 FROM playlist_items WHERE playlist_id=?"));
+            positionQuery.addBindValue(playlistId);
+            int nextPosition = 1;
+            if (positionQuery.exec() && positionQuery.next())
+            {
+                nextPosition = qMax(1, positionQuery.value(0).toInt());
+            }
+            const int position = qMax(nextPosition, songs.value(6).toInt());
+            QSqlQuery item(libraryDatabase);
+            item.prepare(QStringLiteral(
+                "INSERT OR IGNORE INTO playlist_items(item_id,playlist_id,entry_id,asset_id,position,"
+                "snapshot_title,snapshot_artist,snapshot_album,snapshot_source_url,added_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)"));
+            item.addBindValue(deterministicId(
+                QStringLiteral("playlist_item_"),
+                (sourceIdentity + QLatin1Char('|') + playlistId + QLatin1Char('|')
+                 + legacyMusicId + QLatin1Char('|') + QString::number(position)).toUtf8()));
+            item.addBindValue(playlistId);
+            item.addBindValue(entryId.isEmpty() ? QVariant() : QVariant(entryId));
+            item.addBindValue(assetId);
+            item.addBindValue(position);
+            item.addBindValue(songs.value(2));
+            item.addBindValue(songs.value(3));
+            item.addBindValue(songs.value(4));
+            item.addBindValue(encodedSource);
+            item.addBindValue(songs.value(7).toString().isEmpty() ? nowUtc() : songs.value(7));
+            if (!item.exec())
+            {
+                *errorMessage = item.lastError().text();
+                return false;
+            }
+        }
+    }
+
+    QSqlQuery journal(libraryDatabase);
+    journal.prepare(QStringLiteral(
+        "INSERT INTO migration_journal(migration_id,completed_at,details) VALUES(?,?,?)"));
+    journal.addBindValue(migrationId);
+    journal.addBindValue(nowUtc());
+    journal.addBindValue(QStringLiteral("playlist_module.db imported read-only"));
+    if (!journal.exec())
+    {
+        *errorMessage = journal.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+LibraryTrack trackFromQuery(const QSqlQuery& query)
+{
+    LibraryTrack track;
+    track.assetId = query.value(0).toString();
+    track.entryId = query.value(1).toString();
+    track.legacyId = query.value(2).toString();
+    track.title = query.value(3).toString();
+    track.artist = query.value(4).toString();
+    track.album = query.value(5).toString();
+    track.durationMs = query.value(6).toLongLong();
+    track.coverUrl = query.value(7).toString();
+    track.lyricUrl = query.value(8).toString();
+    track.quality = query.value(9).toString();
+    track.sourceUrl = QUrl::fromEncoded(query.value(10).toString().toUtf8());
+    track.available = query.value(11).toString() == QStringLiteral("available");
+    track.favorite = query.value(12).toInt() != 0;
+    track.playedAt = QDateTime::fromString(query.value(13).toString(), Qt::ISODateWithMs);
+    return track;
+}
+}
+
+LibraryCore::LibraryCore() = default;
+
+LibraryOpenResult LibraryCore::open(const LibraryOpenOptions& options)
+{
+    LibraryOpenResult result;
+    m_ready = false;
+    m_readOnly = options.readOnly;
+    m_databasePath = normalizedPath(options.databasePath);
+
+    if (!m_readOnly && !QDir().mkpath(QFileInfo(m_databasePath).absolutePath()))
+    {
+        result.message = QStringLiteral("无法创建 LibraryCore 数据目录");
+        return result;
+    }
+
+    QString error;
+    auto connection = openDatabase(m_databasePath, m_readOnly, &error);
+    if (!connection)
+    {
+        result.message = QStringLiteral("无法打开 LibraryCore: %1").arg(error);
+        return result;
+    }
+    QSqlDatabase& database = connection->database();
+
+    if (m_readOnly)
+    {
+        if (!tableExists(database, QStringLiteral("library_schema")))
+        {
+            result.message = QStringLiteral("只读模式中不存在可用的 LibraryCore schema");
+            return result;
+        }
+        m_ready = true;
+        result.status = LibraryOpenStatus::Ready;
+        return result;
+    }
+
+    execute(database, QStringLiteral("PRAGMA journal_mode = WAL"), nullptr);
+    if (!database.transaction())
+    {
+        result.message = database.lastError().text();
+        return result;
+    }
+    if (!createSchema(database, &error))
+    {
+        database.rollback();
+        result.message = QStringLiteral("LibraryCore schema 初始化失败: %1").arg(error);
+        return result;
+    }
+    for (LibraryRootSpec root : options.roots)
+    {
+        if (!ensureRoot(database, root, &error))
+        {
+            database.rollback();
+            result.message = QStringLiteral("资料库根目录初始化失败: %1").arg(error);
+            return result;
+        }
+    }
+    if (!migrateLegacyMusicInfo(database, options, &error))
+    {
+        database.rollback();
+        result.message = QStringLiteral("旧曲库迁移失败: %1").arg(error);
+        return result;
+    }
+    if (!migrateLegacyPlaylists(database, options, &error))
+    {
+        database.rollback();
+        result.message = QStringLiteral("旧歌单迁移失败: %1").arg(error);
+        return result;
+    }
+    if (!database.commit())
+    {
+        result.message = QStringLiteral("LibraryCore 事务提交失败: %1")
+            .arg(database.lastError().text());
+        return result;
+    }
+
+    m_ready = true;
+    result.status = LibraryOpenStatus::Ready;
+    return result;
+}
+
+bool LibraryCore::isReady() const
+{
+    return m_ready;
+}
+
+QString LibraryCore::databasePath() const
+{
+    return m_databasePath;
+}
+
+QList<LibraryRoot> LibraryCore::roots(QString* errorMessage) const
+{
+    QList<LibraryRoot> result;
+    if (!m_ready)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 未就绪");
+        }
+        return result;
+    }
+
+    auto connection = openDatabase(m_databasePath, true, errorMessage);
+    if (!connection)
+    {
+        return result;
+    }
+    QSqlQuery query(connection->database());
+    if (!query.exec(QStringLiteral(
+            "SELECT root_id, path, kind, recursive, state, last_scanned_at "
+            "FROM library_roots ORDER BY created_at")))
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return result;
+    }
+    while (query.next())
+    {
+        LibraryRoot root;
+        root.rootId = query.value(0).toString();
+        root.path = query.value(1).toString();
+        root.kind = rootKindFromText(query.value(2).toString());
+        root.recursive = query.value(3).toBool();
+        root.available = query.value(4).toString() == QStringLiteral("available");
+        root.lastScannedAt = QDateTime::fromString(query.value(5).toString(), Qt::ISODateWithMs);
+        result.append(root);
+    }
+    return result;
+}
+
+QList<LibraryTrack> LibraryCore::tracks(
+    LibraryView view,
+    QString* errorMessage) const
+{
+    QList<LibraryTrack> result;
+    if (!m_ready)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 未就绪");
+        }
+        return result;
+    }
+
+    auto connection = openDatabase(m_databasePath, true, errorMessage);
+    if (!connection)
+    {
+        return result;
+    }
+
+    QString sql;
+    if (view == LibraryView::Recent)
+    {
+        sql = QStringLiteral(
+            "SELECT a.asset_id, COALESCE(e.entry_id,''), COALESCE(a.legacy_id,''), "
+            "h.snapshot_title, h.snapshot_artist, h.snapshot_album, h.duration_ms, "
+            "h.snapshot_cover_url, h.snapshot_lyric_url, a.quality, h.snapshot_source_url, "
+            "COALESCE(e.state,'offline'), EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), "
+            "h.played_at FROM playback_history h JOIN media_assets a ON a.asset_id=h.asset_id "
+            "LEFT JOIN library_entries e ON e.entry_id=h.entry_id AND e.asset_id=h.asset_id "
+            "ORDER BY h.played_at DESC, h.history_id DESC LIMIT 500");
+    }
+    else
+    {
+        sql = QStringLiteral(
+            "SELECT a.asset_id, e.entry_id, COALESCE(a.legacy_id,''), a.title, a.artist, a.album, "
+            "a.duration_ms, a.cover_url, a.lyric_url, a.quality, e.source_url, e.state, "
+            "EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), '' "
+            "FROM library_entries e JOIN media_assets a ON a.asset_id=e.asset_id ");
+        if (view == LibraryView::Local)
+        {
+            sql += QStringLiteral(
+                "WHERE e.source_kind='local' AND e.state='available' "
+                "ORDER BY a.title COLLATE NOCASE, a.artist COLLATE NOCASE");
+        }
+        else
+        {
+            sql += QStringLiteral(
+                "WHERE EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id) "
+                "ORDER BY e.state='available' DESC, a.title COLLATE NOCASE");
+        }
+    }
+
+    QSqlQuery query(connection->database());
+    if (!query.exec(sql))
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return result;
+    }
+
+    QSet<QString> emittedAssets;
+    while (query.next())
+    {
+        LibraryTrack track = trackFromQuery(query);
+        if (view != LibraryView::Local && emittedAssets.contains(track.assetId))
+        {
+            continue;
+        }
+        emittedAssets.insert(track.assetId);
+        result.append(track);
+    }
+    return result;
+}
+
+LibraryReconcileResult LibraryCore::reconcileRoot(
+    const QString& rootId,
+    const std::function<bool()>& cancelled) const
+{
+    LibraryReconcileResult result;
+    result.rootId = rootId;
+    if (!m_ready || m_readOnly)
+    {
+        result.errors.append(QStringLiteral("LibraryCore 不可写"));
+        return result;
+    }
+
+    QString error;
+    auto connection = openDatabase(m_databasePath, false, &error);
+    if (!connection)
+    {
+        result.errors.append(error);
+        return result;
+    }
+    QSqlDatabase& database = connection->database();
+    QSqlQuery rootQuery(database);
+    rootQuery.prepare(QStringLiteral(
+        "SELECT path, recursive FROM library_roots WHERE root_id=?"));
+    rootQuery.addBindValue(rootId);
+    if (!rootQuery.exec() || !rootQuery.next())
+    {
+        result.errors.append(rootQuery.lastError().text().isEmpty()
+                                 ? QStringLiteral("资料库根目录不存在")
+                                 : rootQuery.lastError().text());
+        return result;
+    }
+    const QString rootPath = rootQuery.value(0).toString();
+    const bool recursive = rootQuery.value(1).toBool();
+
+    const QFileInfo rootInfo(rootPath);
+    if (!rootInfo.isDir())
+    {
+        if (!database.transaction())
+        {
+            result.errors.append(database.lastError().text());
+            return result;
+        }
+        QSqlQuery updateEntries(database);
+        updateEntries.prepare(QStringLiteral(
+            "UPDATE library_entries SET state='offline', updated_at=? "
+            "WHERE root_id=? AND state!='offline'"));
+        updateEntries.addBindValue(nowUtc());
+        updateEntries.addBindValue(rootId);
+        if (!updateEntries.exec())
+        {
+            database.rollback();
+            result.errors.append(updateEntries.lastError().text());
+            return result;
+        }
+        result.offline = updateEntries.numRowsAffected();
+        QSqlQuery updateRoot(database);
+        updateRoot.prepare(QStringLiteral(
+            "UPDATE library_roots SET state='offline', updated_at=? WHERE root_id=?"));
+        updateRoot.addBindValue(nowUtc());
+        updateRoot.addBindValue(rootId);
+        if (!updateRoot.exec() || !database.commit())
+        {
+            database.rollback();
+            result.errors.append(updateRoot.lastError().text());
+        }
+        return result;
+    }
+    if (!rootInfo.isReadable())
+    {
+        result.errors.append(QStringLiteral("资料库根目录不可读: %1").arg(rootPath));
+        return result;
+    }
+
+    struct Discovered
+    {
+        QString path;
+        QString relativePath;
+        QString fingerprint;
+        QString title;
+        QString artist;
+        QString album;
+        qint64 size = 0;
+        qint64 modifiedMs = 0;
+    };
+    QList<Discovered> files;
+    QDirIterator iterator(
+        rootPath,
+        QDir::Files | QDir::NoDotAndDotDot,
+        recursive ? QDirIterator::Subdirectories : QDirIterator::NoIteratorFlags);
+    while (iterator.hasNext())
+    {
+        if (cancelled && cancelled())
+        {
+            result.cancelled = true;
+            return result;
+        }
+        const QString path = iterator.next();
+        if (!isSupportedAudioFile(path))
+        {
+            continue;
+        }
+        const QFileInfo info(path);
+        QString fingerprintError;
+        const QString fingerprint = sampledFingerprint(path, &fingerprintError);
+        if (fingerprint.isEmpty())
+        {
+            result.errors.append(QStringLiteral("%1: %2").arg(path, fingerprintError));
+            continue;
+        }
+        Discovered file;
+        file.path = normalizedPath(path);
+        file.relativePath = relativePathForRoot(file.path, rootPath);
+        file.fingerprint = fingerprint;
+        file.size = info.size();
+        file.modifiedMs = info.lastModified().toMSecsSinceEpoch();
+        metadataFromFileName(path, &file.title, &file.artist, &file.album);
+        files.append(file);
+    }
+    result.discovered = files.size();
+    if (!result.errors.isEmpty())
+    {
+        return result;
+    }
+
+    if (!database.transaction())
+    {
+        result.errors.append(database.lastError().text());
+        return result;
+    }
+    QSqlQuery markUnseen(database);
+    markUnseen.prepare(QStringLiteral(
+        "UPDATE library_entries SET state='unseen' "
+        "WHERE root_id=? AND state!='ignored'"));
+    markUnseen.addBindValue(rootId);
+    if (!markUnseen.exec())
+    {
+        database.rollback();
+        result.errors.append(markUnseen.lastError().text());
+        return result;
+    }
+
+    for (const Discovered& file : files)
+    {
+        if (cancelled && cancelled())
+        {
+            database.rollback();
+            result.cancelled = true;
+            return result;
+        }
+
+        QSqlQuery ignored(database);
+        ignored.prepare(QStringLiteral(
+            "SELECT observed_fingerprint FROM ignored_entries WHERE root_id=? AND relative_path=?"));
+        ignored.addBindValue(rootId);
+        ignored.addBindValue(file.relativePath);
+        if (!ignored.exec())
+        {
+            database.rollback();
+            result.errors.append(ignored.lastError().text());
+            return result;
+        }
+        if (ignored.next())
+        {
+            if (ignored.value(0).toString() == file.fingerprint)
+            {
+                ++result.ignored;
+                continue;
+            }
+            QSqlQuery clearIgnored(database);
+            clearIgnored.prepare(QStringLiteral(
+                "DELETE FROM ignored_entries WHERE root_id=? AND relative_path=?"));
+            clearIgnored.addBindValue(rootId);
+            clearIgnored.addBindValue(file.relativePath);
+            if (!clearIgnored.exec())
+            {
+                database.rollback();
+                result.errors.append(clearIgnored.lastError().text());
+                return result;
+            }
+        }
+
+        EntryInput input;
+        input.rootId = rootId;
+        input.relativePath = file.relativePath;
+        input.sourceUrl = QUrl::fromLocalFile(file.path).toString(QUrl::FullyEncoded);
+        input.fingerprint = file.fingerprint;
+        input.title = file.title;
+        input.artist = file.artist;
+        input.album = file.album;
+        input.fileSize = file.size;
+        input.modifiedMs = file.modifiedMs;
+        input.available = true;
+        QString entryId;
+        if (!upsertEntry(database, input, &result, &entryId, &error))
+        {
+            database.rollback();
+            result.errors.append(error);
+            return result;
+        }
+    }
+
+    QSqlQuery markOffline(database);
+    markOffline.prepare(QStringLiteral(
+        "UPDATE library_entries SET state='offline', updated_at=? "
+        "WHERE root_id=? AND state='unseen'"));
+    markOffline.addBindValue(nowUtc());
+    markOffline.addBindValue(rootId);
+    if (!markOffline.exec())
+    {
+        database.rollback();
+        result.errors.append(markOffline.lastError().text());
+        return result;
+    }
+    result.offline = markOffline.numRowsAffected();
+
+    QSqlQuery updateRoot(database);
+    updateRoot.prepare(QStringLiteral(
+        "UPDATE library_roots SET state='available', last_scanned_at=?, updated_at=? WHERE root_id=?"));
+    const QString scanTime = nowUtc();
+    updateRoot.addBindValue(scanTime);
+    updateRoot.addBindValue(scanTime);
+    updateRoot.addBindValue(rootId);
+    if (!updateRoot.exec() || !database.commit())
+    {
+        database.rollback();
+        result.errors.append(updateRoot.lastError().text().isEmpty()
+                                 ? database.lastError().text()
+                                 : updateRoot.lastError().text());
+    }
+    return result;
+}
+
+bool LibraryCore::setFavorite(
+    const QString& assetId,
+    bool liked,
+    QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly || assetId.trimmed().isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 不可写或资产标识为空");
+        }
+        return false;
+    }
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlQuery query(connection->database());
+    if (liked)
+    {
+        query.prepare(QStringLiteral(
+            "INSERT INTO favorites(asset_id, created_at) VALUES(?, ?) "
+            "ON CONFLICT(asset_id) DO NOTHING"));
+        query.addBindValue(assetId.trimmed());
+        query.addBindValue(nowUtc());
+    }
+    else
+    {
+        query.prepare(QStringLiteral("DELETE FROM favorites WHERE asset_id=?"));
+        query.addBindValue(assetId.trimmed());
+    }
+    if (!query.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool LibraryCore::recordPlayback(
+    const LibraryPlaybackRecord& record,
+    QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly || record.assetId.trimmed().isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 不可写或资产标识为空");
+        }
+        return false;
+    }
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlDatabase& database = connection->database();
+    if (!database.transaction())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = database.lastError().text();
+        }
+        return false;
+    }
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "INSERT INTO playback_history(asset_id, entry_id, played_at, position_ms, "
+        "snapshot_title, snapshot_artist, snapshot_album, snapshot_source_url, "
+        "snapshot_cover_url, snapshot_lyric_url, duration_ms) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+    query.addBindValue(record.assetId.trimmed());
+    query.addBindValue(record.entryId.isEmpty() ? QVariant() : QVariant(record.entryId));
+    query.addBindValue(nowUtc());
+    query.addBindValue(record.positionMs);
+    query.addBindValue(record.title);
+    query.addBindValue(record.artist);
+    query.addBindValue(record.album);
+    query.addBindValue(record.sourceUrl.toString(QUrl::FullyEncoded));
+    query.addBindValue(record.coverUrl);
+    query.addBindValue(record.lyricUrl);
+    query.addBindValue(record.durationMs);
+    if (!query.exec())
+    {
+        database.rollback();
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return false;
+    }
+    QSqlQuery trim(database);
+    trim.prepare(QStringLiteral(
+        "DELETE FROM playback_history WHERE history_id NOT IN "
+        "(SELECT history_id FROM playback_history "
+        "ORDER BY played_at DESC, history_id DESC LIMIT ?)"));
+    trim.addBindValue(kHistoryLimit);
+    if (!trim.exec() || !database.commit())
+    {
+        database.rollback();
+        if (errorMessage)
+        {
+            *errorMessage = trim.lastError().text().isEmpty()
+                ? database.lastError().text() : trim.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool LibraryCore::ignoreEntry(
+    const QString& entryId,
+    QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly || entryId.trimmed().isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 不可写或入口标识为空");
+        }
+        return false;
+    }
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlDatabase& database = connection->database();
+    if (!database.transaction())
+    {
+        return false;
+    }
+    QSqlQuery read(database);
+    read.prepare(QStringLiteral(
+        "SELECT root_id, relative_path, observed_fingerprint FROM library_entries WHERE entry_id=?"));
+    read.addBindValue(entryId.trimmed());
+    if (!read.exec() || !read.next())
+    {
+        database.rollback();
+        if (errorMessage)
+        {
+            *errorMessage = read.lastError().text().isEmpty()
+                ? QStringLiteral("入口不存在") : read.lastError().text();
+        }
+        return false;
+    }
+    QSqlQuery ignored(database);
+    ignored.prepare(QStringLiteral(
+        "INSERT INTO ignored_entries(root_id, relative_path, observed_fingerprint, ignored_at) "
+        "VALUES(?, ?, ?, ?) ON CONFLICT(root_id, relative_path) DO UPDATE SET "
+        "observed_fingerprint=excluded.observed_fingerprint, ignored_at=excluded.ignored_at"));
+    ignored.addBindValue(read.value(0));
+    ignored.addBindValue(read.value(1));
+    ignored.addBindValue(read.value(2));
+    ignored.addBindValue(nowUtc());
+    if (!ignored.exec())
+    {
+        database.rollback();
+        if (errorMessage)
+        {
+            *errorMessage = ignored.lastError().text();
+        }
+        return false;
+    }
+    QSqlQuery hide(database);
+    hide.prepare(QStringLiteral(
+        "UPDATE library_entries SET state='ignored', updated_at=? WHERE entry_id=?"));
+    hide.addBindValue(nowUtc());
+    hide.addBindValue(entryId.trimmed());
+    if (!hide.exec() || !database.commit())
+    {
+        database.rollback();
+        if (errorMessage)
+        {
+            *errorMessage = hide.lastError().text().isEmpty()
+                ? database.lastError().text() : hide.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+QList<LibraryPlaylist> LibraryCore::playlists(QString* errorMessage) const
+{
+    QList<LibraryPlaylist> result;
+    if (!m_ready)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 未就绪");
+        }
+        return result;
+    }
+    auto connection = openDatabase(m_databasePath, true, errorMessage);
+    if (!connection)
+    {
+        return result;
+    }
+    QSqlQuery query(connection->database());
+    if (!query.exec(QStringLiteral(
+            "SELECT playlist_id,name,description,cover_path,created_at,updated_at "
+            "FROM playlists ORDER BY updated_at DESC,playlist_id DESC")))
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return result;
+    }
+    while (query.next())
+    {
+        result.append(LibraryPlaylist{
+            query.value(0).toString(), query.value(1).toString(),
+            query.value(2).toString(), query.value(3).toString(),
+            query.value(4).toString(), query.value(5).toString()});
+    }
+    return result;
+}
+
+QList<LibraryPlaylistItem> LibraryCore::playlistItems(
+    const QString& playlistId,
+    QString* errorMessage) const
+{
+    QList<LibraryPlaylistItem> result;
+    if (!m_ready || playlistId.trimmed().isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 未就绪或歌单标识为空");
+        }
+        return result;
+    }
+    auto connection = openDatabase(m_databasePath, true, errorMessage);
+    if (!connection)
+    {
+        return result;
+    }
+    QSqlQuery query(connection->database());
+    query.prepare(QStringLiteral(
+        "SELECT item_id,playlist_id,COALESCE(entry_id,''),asset_id,snapshot_title,"
+        "snapshot_artist,snapshot_album,snapshot_source_url,position,added_at "
+        "FROM playlist_items WHERE playlist_id=? ORDER BY position,item_id"));
+    query.addBindValue(playlistId.trimmed());
+    if (!query.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return result;
+    }
+    while (query.next())
+    {
+        result.append(LibraryPlaylistItem{
+            query.value(0).toString(), query.value(1).toString(),
+            query.value(2).toString(), query.value(3).toString(),
+            query.value(4).toString(), query.value(5).toString(),
+            query.value(6).toString(), query.value(7).toString(),
+            query.value(8).toInt(), query.value(9).toString()});
+    }
+    return result;
+}
+
+bool LibraryCore::createPlaylist(const QString& name,
+                                 const QString& description,
+                                 const QString& coverPath,
+                                 QString* playlistId,
+                                 QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly || name.trimmed().isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("LibraryCore 不可写或歌单名称为空");
+        }
+        return false;
+    }
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlQuery next(connection->database());
+    if (!next.exec(QStringLiteral(
+            "SELECT COALESCE(MAX(CAST(playlist_id AS INTEGER)),0)+1 FROM playlists"))
+        || !next.next())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = next.lastError().text();
+        }
+        return false;
+    }
+    const QString id = QString::number(next.value(0).toLongLong());
+    const QString timestamp = nowUtc();
+    QSqlQuery insert(connection->database());
+    insert.prepare(QStringLiteral(
+        "INSERT INTO playlists(playlist_id,name,description,cover_path,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?)"));
+    insert.addBindValue(id);
+    insert.addBindValue(name.trimmed());
+    insert.addBindValue(description.trimmed());
+    insert.addBindValue(coverPath.trimmed());
+    insert.addBindValue(timestamp);
+    insert.addBindValue(timestamp);
+    if (!insert.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = insert.lastError().text();
+        }
+        return false;
+    }
+    if (playlistId)
+    {
+        *playlistId = id;
+    }
+    return true;
+}
+
+namespace
+{
+bool updatePlaylistField(const QString& databasePath,
+                         const QString& playlistId,
+                         const QString& field,
+                         const QString& value,
+                         QString* errorMessage)
+{
+    auto connection = openDatabase(databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlQuery query(connection->database());
+    query.prepare(QStringLiteral("UPDATE playlists SET %1=?,updated_at=? WHERE playlist_id=?")
+                      .arg(field));
+    query.addBindValue(value.trimmed());
+    query.addBindValue(nowUtc());
+    query.addBindValue(playlistId.trimmed());
+    if (!query.exec() || query.numRowsAffected() <= 0)
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text().isEmpty()
+                ? QStringLiteral("歌单不存在") : query.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+}
+
+bool LibraryCore::renamePlaylist(const QString& playlistId,
+                                 const QString& name,
+                                 QString* errorMessage) const
+{
+    return m_ready && !m_readOnly && !name.trimmed().isEmpty()
+        && updatePlaylistField(m_databasePath, playlistId, QStringLiteral("name"), name, errorMessage);
+}
+
+bool LibraryCore::updatePlaylistDescription(const QString& playlistId,
+                                            const QString& description,
+                                            QString* errorMessage) const
+{
+    return m_ready && !m_readOnly
+        && updatePlaylistField(m_databasePath, playlistId, QStringLiteral("description"), description, errorMessage);
+}
+
+bool LibraryCore::updatePlaylistCover(const QString& playlistId,
+                                      const QString& coverPath,
+                                      QString* errorMessage) const
+{
+    return m_ready && !m_readOnly
+        && updatePlaylistField(m_databasePath, playlistId, QStringLiteral("cover_path"), coverPath, errorMessage);
+}
+
+bool LibraryCore::deletePlaylist(const QString& playlistId, QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly)
+    {
+        return false;
+    }
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlQuery query(connection->database());
+    query.prepare(QStringLiteral("DELETE FROM playlists WHERE playlist_id=?"));
+    query.addBindValue(playlistId.trimmed());
+    if (!query.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return false;
+    }
+    return query.numRowsAffected() > 0;
+}
+
+bool LibraryCore::addPlaylistItem(const QString& playlistId,
+                                  const LibraryPlaylistItem& item,
+                                  QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly || playlistId.trimmed().isEmpty())
+    {
+        return false;
+    }
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlDatabase& database = connection->database();
+    QString assetId = item.assetId.trimmed();
+    QString entryId = item.entryId.trimmed();
+    QSqlQuery resolve(database);
+    resolve.prepare(QStringLiteral(
+        "SELECT a.asset_id,e.entry_id FROM media_assets a JOIN library_entries e ON e.asset_id=a.asset_id "
+        "WHERE a.asset_id=? OR a.legacy_id=? OR e.source_url=? LIMIT 1"));
+    resolve.addBindValue(assetId);
+    resolve.addBindValue(assetId);
+    resolve.addBindValue(QUrl(item.sourceUrl).toString(QUrl::FullyEncoded));
+    if (resolve.exec() && resolve.next())
+    {
+        assetId = resolve.value(0).toString();
+        entryId = resolve.value(1).toString();
+    }
+    if (assetId.isEmpty())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = QStringLiteral("歌单歌曲尚未进入 LibraryCore");
+        }
+        return false;
+    }
+    QSqlQuery duplicate(database);
+    duplicate.prepare(QStringLiteral(
+        "SELECT 1 FROM playlist_items WHERE playlist_id=? AND asset_id=? LIMIT 1"));
+    duplicate.addBindValue(playlistId.trimmed());
+    duplicate.addBindValue(assetId);
+    if (duplicate.exec() && duplicate.next())
+    {
+        return true;
+    }
+    QSqlQuery next(database);
+    next.prepare(QStringLiteral(
+        "SELECT COALESCE(MAX(position),0)+1 FROM playlist_items WHERE playlist_id=?"));
+    next.addBindValue(playlistId.trimmed());
+    if (!next.exec() || !next.next())
+    {
+        return false;
+    }
+    const int position = next.value(0).toInt();
+    QSqlQuery insert(database);
+    insert.prepare(QStringLiteral(
+        "INSERT INTO playlist_items(item_id,playlist_id,entry_id,asset_id,position,snapshot_title,"
+        "snapshot_artist,snapshot_album,snapshot_source_url,added_at) VALUES(?,?,?,?,?,?,?,?,?,?)"));
+    insert.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    insert.addBindValue(playlistId.trimmed());
+    insert.addBindValue(entryId.isEmpty() ? QVariant() : QVariant(entryId));
+    insert.addBindValue(assetId);
+    insert.addBindValue(position);
+    insert.addBindValue(item.title);
+    insert.addBindValue(item.artist);
+    insert.addBindValue(item.album);
+    insert.addBindValue(item.sourceUrl);
+    insert.addBindValue(nowUtc());
+    if (!insert.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = insert.lastError().text();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool LibraryCore::removePlaylistItem(const QString& playlistId,
+                                     const QString& assetOrLegacyId,
+                                     QString* errorMessage) const
+{
+    if (!m_ready || m_readOnly)
+    {
+        return false;
+    }
+    auto connection = openDatabase(m_databasePath, false, errorMessage);
+    if (!connection)
+    {
+        return false;
+    }
+    QSqlQuery query(connection->database());
+    query.prepare(QStringLiteral(
+        "DELETE FROM playlist_items WHERE playlist_id=? AND asset_id IN "
+        "(SELECT asset_id FROM media_assets WHERE asset_id=? OR legacy_id=?)"));
+    query.addBindValue(playlistId.trimmed());
+    query.addBindValue(assetOrLegacyId.trimmed());
+    query.addBindValue(assetOrLegacyId.trimmed());
+    if (!query.exec())
+    {
+        if (errorMessage)
+        {
+            *errorMessage = query.lastError().text();
+        }
+        return false;
+    }
+    return query.numRowsAffected() > 0;
+}
+
+QList<LibraryRootSpec> LibraryCore::defaultRoots(
+    const QString& applicationDirectory)
+{
+    const QString appDir = normalizedPath(applicationDirectory);
+    QList<LibraryRootSpec> roots;
+    QSet<QString> seen;
+
+    const QString managedPath = normalizedPath(
+        QDir(appDir).filePath(QStringLiteral("musics")));
+    QDir().mkpath(managedPath);
+    LibraryRootSpec managed;
+    managed.path = managedPath;
+    managed.kind = LibraryRootKind::Managed;
+    managed.rootId = deterministicId(
+        QStringLiteral("root_"), comparisonPath(managedPath).toUtf8());
+    roots.append(managed);
+    seen.insert(comparisonPath(managedPath));
+
+    const QStringList candidates = {
+        QDir(appDir).filePath(QStringLiteral("MUSIC")),
+        QDir(appDir).filePath(QStringLiteral("../MUSIC")),
+        QDir(appDir).filePath(QStringLiteral("../musics"))
+    };
+    for (const QString& candidate : candidates)
+    {
+        if (!QFileInfo(candidate).isDir())
+        {
+            continue;
+        }
+        const QString path = normalizedPath(candidate);
+        const QString identity = comparisonPath(path);
+        if (seen.contains(identity))
+        {
+            continue;
+        }
+        seen.insert(identity);
+        LibraryRootSpec root;
+        root.path = path;
+        root.kind = LibraryRootKind::Reference;
+        root.rootId = deterministicId(QStringLiteral("root_"), identity.toUtf8());
+        roots.append(root);
+    }
+    return roots;
+}

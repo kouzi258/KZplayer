@@ -1,0 +1,60 @@
+#ifndef COMMONPAGE_H
+#define COMMONPAGE_H
+
+#include "themeawarewidget.h"
+#include "musiclist.h"
+
+class QLabel;
+class QListWidget;
+class QPushButton;
+class ThemedIconButton;
+
+enum PageType
+{
+    LIKE_PAGE,      // 我喜欢页面
+    LOCAL_PAGE,     // 本地下载页面
+    HISTORY_PAGE,   // 最近播放页面
+    ONLINE_PAGE     // 在线音乐馆页面
+};
+
+class CommonPage : public ThemeAwareWidget
+{
+    Q_OBJECT
+
+public:
+    explicit CommonPage(QWidget *parent = nullptr);
+    ~CommonPage();
+
+    void setMusicListType(PageType pageType);
+    void setCommonPageUI(const QString& text, const QString& imagePath);
+    void addMusicToMusicPage(MusicList& musicList);
+    void reFresh(MusicList& musicList);
+
+    // 将歌曲添加到播放列表中
+    void setMusicImage(QPixmap pixmap);
+
+    QString getMusicIdByIndex(int index);
+
+signals:
+    void updataLikeMusic(bool isLike, const QString& musicId);
+    void playAll(PageType);
+    void playMusicByIndex(CommonPage*, int);
+    void downloadRequested(const QUrl& url, const QString& musicId);
+    void addToPlaylistRequested(const QString& musicId);
+    void localAudioExtracted(const QString& filePath);
+
+private slots:
+    void on_extractAudioBtn_clicked();
+
+private:
+    QLabel* m_titleLabel;
+    QLabel* m_coverLabel;
+    ThemedIconButton* m_playAllButton;
+    QPushButton* m_extractAudioButton;
+    QListWidget* m_musicListWidget;
+
+    PageType pageType;   // 保存该页面的类别说明
+    QVector<QString> musicOfPage;  // 保存pageType对应页面的歌曲ID
+};
+
+#endif // COMMONPAGE_H

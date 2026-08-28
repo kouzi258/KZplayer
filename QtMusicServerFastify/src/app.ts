@@ -1,0 +1,70 @@
+import cors from '@fastify/cors';
+import multipart from '@fastify/multipart';
+import websocket from '@fastify/websocket';
+import Fastify from 'fastify';
+import { join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { DefaultMediaCatalog } from './catalog/mediaCatalog.js';
+import { MediaCatalogScanner } from './catalog/mediaCatalogScanner.js';
+import { SqliteMediaCatalogRepository } from './catalog/sqlite/sqliteMediaCatalogRepository.js';
+import { loadConfig } from './core/config.js';
+import { ok } from './core/envelope.js';
+import { contextPlugin } from './plugins/contextPlugin.js';
+import { JsonFileStore } from './storage/jsonStore.js';
+import { MySqlStore } from './storage/mysql/mysqlStore.js';
+import { mediaRoutes } from './modules/media/mediaRoutes.js';
+import { uploadRoutes } from './modules/upload/uploadRoutes.js';
+import { inboxRoutes } from './modules/inbox/inboxRoutes.js';
+import { themeRoutes } from './modules/themes/themeRoutes.js';
+import { tagRoutes } from './modules/tags/tagRoutes.js';
+import { playlistRoutes } from './modules/playlists/playlistRoutes.js';
+import { favoriteRoutes } from './modules/favorites/favoriteRoutes.js';
+import { wsRoutes } from './modules/ws/wsRoutes.js';
+import { catalogRoutes } from './modules/catalog/catalogRoutes.js';
+
+export async function buildApp() {
+  const config = loadConfig();
+  await mkdir(config.dataDir, { recursive: true });
+  await mkdir(config.musicDir, { recursive: true });
+  await mkdir(config.uploadDir, { recursive: true });
+  await mkdir(config.coverDir, { recursive: true });
+  await mkdir(config.lyricDir, { recursive: true });
+
+  const app = Fastify({ logger: true });
+  const store = config.storageDriver === 'mysql'
+    ? new MySqlStore(config.mysql)
+    : new JsonFileStore(join(config.dataDir, 'qtmusic-store.json'));
+  if (store instanceof MySqlStore) {
+    await store.initialize();
+  }
+  const catalog = new DefaultMediaCatalog(
+    new SqliteMediaCatalogRepository(config.catalogDatabasePath),
+    new MediaCatalogScanner(config.musicDir),
+    config.catalogRescanSeconds * 1000
+  );
+  const initialCatalog = await catalog.initialize();
+  if (!initialCatalog) {
+    app.log.warn({ status: catalog.status() }, 'initial media catalog scan failed; serving last snapshot');
+  }
+
+  await app.register(contextPlugin({ config, catalog, store }));
+  app.addHook('onClose', async () => {
+    await catalog.close();
+  });
+  await app.register(cors, { origin: true });
+  await app.register(multipart, { limits: { fileSize: 200 * 1024 * 1024 } });
+  await app.register(websocket);
+
+  app.get('/health', async () => ok({ status: 'alive' }));
+  await app.register(catalogRoutes);
+  await app.register(mediaRoutes);
+  await app.register(uploadRoutes);
+  await app.register(inboxRoutes);
+  await app.register(themeRoutes);
+  await app.register(tagRoutes);
+  await app.register(playlistRoutes);
+  await app.register(favoriteRoutes);
+  await app.register(wsRoutes);
+
+  return { app, config };
+}

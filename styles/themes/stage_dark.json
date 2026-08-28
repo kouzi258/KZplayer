@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 2,
+  "id": "stage_dark",
+  "displayName": "Stage Dark",
+  "colors": {
+    "window": "#0D131A",
+    "panel": "#18222D",
+    "elevated": "#243240",
+    "accent": "#6F8CFF",
+    "accentSecondary": "#35CFA2",
+    "textPrimary": "#F3F6FA",
+    "textSecondary": "#A7B2C0",
+    "border": "#465C72",
+    "frameBorder": "#8AA7C4",
+    "divider": "#40566C",
+    "scrollTrack": "#121A23",
+    "scrollHandle": "#506981",
+    "lyricText": "#FFFFFF",
+    "secondary": "#F0B35A",
+    "playerRecordBase": "#080D14",
+    "playerRecordHighlight": "#2B3B4B",
+    "playerRecordSpindle": "#F2F6FA",
+    "buttonHover": "rgba(111, 140, 255, 44)",
+    "listHover": "rgba(111, 140, 255, 28)",
+    "listSelected": "rgba(111, 140, 255, 50)",
+    "danger": "#FF8E8E",
+    "dangerText": "#FFB2B2",
+    "dangerBackground": "rgba(210, 64, 64, 28)",
+    "dangerHover": "rgba(210, 64, 64, 46)"
+  },
+  "metrics": {
+    "radiusSm": 4,
+    "radiusMd": 8,
+    "radiusLg": 14,
+    "spacingSm": 8,
+    "spacingMd": 12,
+    "spacingLg": 18,
+    "controlHeightMd": 34
+  },
+  "fonts": {
+    "display": "Microsoft YaHei UI",
+    "body": "Microsoft YaHei",
+    "utility": "Consolas"
+  }
+}

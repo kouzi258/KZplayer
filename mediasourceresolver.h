@@ -1,0 +1,87 @@
+#ifndef MEDIASOURCERESOLVER_H
+#define MEDIASOURCERESOLVER_H
+
+#include "httpmediaprobe.h"
+#include "playablemedia.h"
+#include "playbackqueue.h"
+
+#include <QHash>
+#include <QMetaType>
+#include <QObject>
+#include <QString>
+
+enum class MediaResolveErrorCode
+{
+    InvalidSource,
+    FileNotFound,
+    UnsupportedSource,
+    NetworkFailure,
+    NetworkUnavailable,
+    HttpClientFailure,
+    AuthenticationRequired,
+    ServerFailure,
+    Cancelled
+};
+
+struct MediaResolveError
+{
+    MediaResolveErrorCode code = MediaResolveErrorCode::InvalidSource;
+    QString message;
+    bool recoverable = true;
+};
+
+Q_DECLARE_METATYPE(MediaResolveError)
+
+class IMediaSourceResolver : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit IMediaSourceResolver(QObject* parent = nullptr)
+        : QObject(parent)
+    {
+    }
+
+    ~IMediaSourceResolver() override = default;
+
+    virtual void resolve(quint64 sessionId,
+                         const PlaybackQueueItem& item) = 0;
+    virtual void cancelBefore(quint64 sessionId) = 0;
+
+signals:
+    void mediaResolved(quint64 sessionId,
+                       const PlayableMedia& media);
+    void resolveFailed(quint64 sessionId,
+                       const MediaResolveError& error);
+};
+
+class DefaultMediaSourceResolver final : public IMediaSourceResolver
+{
+    Q_OBJECT
+
+public:
+    explicit DefaultMediaSourceResolver(
+        QObject* parent = nullptr);
+    DefaultMediaSourceResolver(
+        IHttpMediaProbe* httpProbe,
+        QObject* parent = nullptr);
+    ~DefaultMediaSourceResolver() override;
+
+    void resolve(quint64 sessionId,
+                 const PlaybackQueueItem& item) override;
+    void cancelBefore(quint64 sessionId) override;
+
+private slots:
+    void onHttpProbeSucceeded(
+        quint64 sessionId,
+        const HttpMediaDescription& description);
+    void onHttpProbeFailed(
+        quint64 sessionId,
+        const HttpProbeError& error);
+
+private:
+    IHttpMediaProbe* m_httpProbe;
+    QHash<quint64, PlaybackQueueItem> m_httpItems;
+};
+
+#endif // MEDIASOURCERESOLVER_H

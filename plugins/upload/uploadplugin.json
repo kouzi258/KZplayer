@@ -1,0 +1,10 @@
+{
+  "id": "qt_music.upload",
+  "name": "上传音乐",
+  "version": "0.1.0",
+  "description": "QtMusic music upload plugin.",
+  "author": "QtMusic",
+  "defaultEnabled": false,
+  "navigationPlacement": "hidden",
+  "requiresSession": true
+}

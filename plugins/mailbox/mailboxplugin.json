@@ -1,0 +1,10 @@
+{
+  "id": "qt_music.mailbox",
+  "name": "站内信",
+  "version": "0.1.0",
+  "description": "QtMusic mailbox plugin.",
+  "author": "QtMusic",
+  "defaultEnabled": false,
+  "navigationPlacement": "hidden",
+  "requiresSession": true
+}

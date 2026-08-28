@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 2,
+  "id": "studio_light",
+  "displayName": "Studio Light",
+  "colors": {
+    "window": "#E6EDF5",
+    "panel": "#FBFCFE",
+    "elevated": "#D9E4EF",
+    "accent": "#4C6FE7",
+    "accentSecondary": "#159A78",
+    "textPrimary": "#1E2732",
+    "textSecondary": "#617080",
+    "border": "#A7B9CB",
+    "frameBorder": "#476C91",
+    "divider": "#9FB2C5",
+    "scrollTrack": "#DCE5EE",
+    "scrollHandle": "#8FA5BA",
+    "lyricText": "#FFFFFF",
+    "secondary": "#C7792E",
+    "playerRecordBase": "#111820",
+    "playerRecordHighlight": "#40566D",
+    "playerRecordSpindle": "#F6F8FB",
+    "buttonHover": "rgba(76, 111, 231, 38)",
+    "listHover": "rgba(76, 111, 231, 24)",
+    "listSelected": "rgba(76, 111, 231, 46)",
+    "danger": "#C63D3D",
+    "dangerText": "#A92F2F",
+    "dangerBackground": "rgba(198, 61, 61, 22)",
+    "dangerHover": "rgba(198, 61, 61, 34)"
+  },
+  "metrics": {
+    "radiusSm": 4,
+    "radiusMd": 8,
+    "radiusLg": 14,
+    "spacingSm": 8,
+    "spacingMd": 12,
+    "spacingLg": 18,
+    "controlHeightMd": 34
+  },
+  "fonts": {
+    "display": "Microsoft YaHei UI",
+    "body": "Microsoft YaHei",
+    "utility": "Consolas"
+  }
+}

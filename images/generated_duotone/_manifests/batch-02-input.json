@@ -1,0 +1,8 @@
+{
+  "prompt": "Create a production UI icon atlas for a desktop music player. Transparent background. Exactly five isolated adaptive-duotone icons arranged on a strict 3-column by 2-row grid, one centered icon per equal 512x512 cell; leave the bottom-right cell completely empty. Position and meaning: top-left repeat-current-track with a small numeral-one concept expressed without text; top-center repeat-queue; top-right volume-on speaker; bottom-left muted speaker; bottom-center collapse lyric view using a downward chevron. Visual system: polished modern brand duotone, simple 24-unit icon construction, rounded corners and rounded stroke endings, consistent optical weight, readable at 20 pixels. Use only two flat segmentation colors: near-black #111111 for the main structural layer and mint #00C896 for one small semantic focal detail per icon. No other colors. No text, letters, labels, written numbers, gradients, shadows, glow, border frames, circles behind every icon, 3D, texture, or mockup. Keep every icon separate and fully inside its cell. Canvas 1536x1024 with alpha transparency.",
+  "quality": "medium",
+  "width": 1536,
+  "height": 1024,
+  "output_format": "png",
+  "n": 1
+}

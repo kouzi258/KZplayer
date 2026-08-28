@@ -1,0 +1,71 @@
+#ifndef THEMESWITCHERPLUGIN_H
+#define THEMESWITCHERPLUGIN_H
+
+#include "interface/IBasePlugin.h"
+#include "interface/IPluginWidget.h"
+#include "interface/IPluginWidgetPresentation.h"
+
+#include <QHash>
+#include <QObject>
+#include <QPointer>
+
+class QLabel;
+class QPushButton;
+class QVBoxLayout;
+class QWidget;
+
+class ThemeSwitcherPlugin : public QObject,
+                            public IBasePlugin,
+                            public IPluginWidget,
+                            public IPluginWidgetPresentation
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID IBASEPLUGIN_IID FILE "themeswitcherplugin.json")
+    Q_INTERFACES(IBasePlugin
+                 IPluginWidget
+                 IPluginWidgetPresentation)
+
+public:
+    explicit ThemeSwitcherPlugin(QObject* parent = nullptr);
+    ~ThemeSwitcherPlugin() override;
+
+    QString name() const override;
+    QString version() const override;
+    QString description() const override;
+    QString author() const override;
+    void setCore(IBasePlugin* core) override;
+    IBasePlugin* core() const override;
+    QStringList dependencies() const override;
+    IBaseEventBus* eventManager() const override;
+    IDatabaseManager* databaseManager() const override;
+    ILogManager* logManager() const override;
+    IHttpClientManager* httpClientManager() const override;
+    IConfigManager* configManager() const override;
+    IThemeManager* themeManager() const override;
+    bool initialize() override;
+    bool startPlugin() override;
+    bool stopPlugin() override;
+    void cleanup() override;
+
+    QWidget* widget() const override;
+    QString widgetTitle() const override;
+    QIcon widgetIcon() const override;
+    QString widgetIconStem() const override;
+
+private:
+    void buildPage();
+    void rebuildThemeChoices();
+    void applyTheme(const QString& themeId);
+    void refreshState();
+    void setChoiceState(const QString& themeId);
+    QString displayNameForTheme(const QString& themeId) const;
+
+private:
+    IBasePlugin* m_core;
+    QPointer<QWidget> m_page;
+    QPointer<QLabel> m_currentLabel;
+    QVBoxLayout* m_choicesLayout = nullptr;
+    QHash<QString, QPointer<QPushButton>> m_themeButtons;
+};
+
+#endif // THEMESWITCHERPLUGIN_H

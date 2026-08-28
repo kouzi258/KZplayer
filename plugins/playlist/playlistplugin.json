@@ -1,0 +1,11 @@
+{
+  "id": "qt_music.playlist",
+  "name": "歌单",
+  "version": "0.1.0",
+  "description": "QtMusic playlist module packaged as a dynamic plugin.",
+  "author": "QtMusic",
+  "capabilities": ["music.playlist"],
+  "defaultEnabled": true,
+  "navigationPlacement": "my_music",
+  "requiresSession": false
+}

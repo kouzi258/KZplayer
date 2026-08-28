@@ -1,0 +1,117 @@
+# This file is used to ignore files which are generated
+# ----------------------------------------------------------------------------
+
+*~
+*.autosave
+*.a
+*.core
+*.moc
+*.o
+*.obj
+*.orig
+*.rej
+*.so
+*.so.*
+*_pch.h.cpp
+*_resource.rc
+*.qm
+.#*
+*.*#
+core
+!core/
+tags
+.DS_Store
+.directory
+*.debug
+Makefile*
+*.prl
+*.app
+moc_*.cpp
+ui_*.h
+qrc_*.cpp
+Thumbs.db
+*.res
+*.rc
+/.qmake.cache
+/.qmake.stash
+
+# qtcreator generated files
+*.pro.user*
+*.qbs.user*
+CMakeLists.txt.user*
+*.user
+
+# xemacs temporary files
+*.flc
+
+# Vim temporary files
+.*.swp
+
+# Visual Studio generated files
+*.ib_pdb_index
+*.idb
+*.ilk
+*.pdb
+*.sln
+*.suo
+*.vcproj
+*vcproj.*.*.user
+*.ncb
+*.sdf
+*.opensdf
+*.vcxproj
+*vcxproj.*
+
+# MinGW generated files
+*.Debug
+*.Release
+
+# Python byte code
+*.pyc
+
+# Runtime/local data
+*.log
+*.db
+*.db-*
+startup_trace.txt
+config.ini
+/musics/
+/Music/
+/Cache/
+/QtMusicServerFastify/data/
+/QtMusicServerFastify/.smoke-data/
+
+# Local secrets
+/.env
+/.env.*
+!/.env.example
+/QtMusicServerFastify/.env
+/QtMusicServerFastify/.env.*
+!/QtMusicServerFastify/.env.example
+
+# Binaries
+# --------
+*.dll
+*.exe
+
+# Directories with generated files
+.moc/
+.obj/
+.pch/
+.rcc/
+.uic/
+/build*/
+**/build*/
+**/build-*/
+**/CMakeFiles/
+**/.cmake/
+**/.qt/
+**/.qtc/
+**/node_modules/
+**/dist/
+.pnpm-store/
+.superpowers/
+.belt/
+
+# Local Git history backup created before reinitializing the repository
+.git-history-backup-*/

@@ -1,0 +1,60 @@
+#ifndef LISTITEMBOX_H
+#define LISTITEMBOX_H
+
+#include <QUrl>
+#include <QWidget>
+
+class QEnterEvent;
+class QLabel;
+class ThemedIconButton;
+
+class ListItemBox : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit ListItemBox(QWidget* parent = nullptr);
+    ~ListItemBox() override;
+
+    void setMusicName(const QString& musicName);
+    void setMusicSinger(const QString& musicSinger);
+    void setMusicAlbum(const QString& musicAlbum);
+    void setLikeMusic(bool isLike);
+
+    void setShowLikeBtn(bool show);
+    void setShowDownloadBtn(bool show);
+    void setShowAddPlaylistBtn(bool show);
+    void setShowExtractAudioBtn(bool show);
+    void setShowLogoLabel(bool show);
+    void setSourceTag(bool isOnline);
+    void setDownloadUrl(const QUrl& url);
+    QSize sizeHint() const override;
+
+signals:
+    void setIsLike(bool isLike);
+    void downloadRequested(const QUrl& url);
+    void addToPlaylistRequested();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+
+private:
+    void onLikeButtonClicked();
+    void updateLikeIcon();
+
+private:
+    QLabel* m_nameLabel;
+    QLabel* m_singerLabel;
+    QLabel* m_albumLabel;
+    QLabel* m_sourceLabel;
+    ThemedIconButton* m_likeButton;
+    ThemedIconButton* m_downloadButton;
+    ThemedIconButton* m_addPlaylistButton;
+    bool m_isLike = false;
+    bool m_hovered = false;
+    QUrl m_downloadUrl;
+};
+
+#endif // LISTITEMBOX_H

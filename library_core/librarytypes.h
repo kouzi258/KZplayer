@@ -1,0 +1,143 @@
+#ifndef LIBRARYTYPES_H
+#define LIBRARYTYPES_H
+
+#include <QDateTime>
+#include <QList>
+#include <QString>
+#include <QStringList>
+#include <QUrl>
+
+enum class LibraryRootKind
+{
+    Managed,
+    Reference,
+    Removable
+};
+
+enum class LibraryView
+{
+    Local,
+    Favorites,
+    Recent
+};
+
+enum class LibraryOpenStatus
+{
+    Ready,
+    Failed
+};
+
+struct LibraryRootSpec
+{
+    QString rootId;
+    QString path;
+    LibraryRootKind kind = LibraryRootKind::Reference;
+    bool recursive = true;
+};
+
+struct LibraryRoot
+{
+    QString rootId;
+    QString path;
+    LibraryRootKind kind = LibraryRootKind::Reference;
+    bool recursive = true;
+    bool available = false;
+    QDateTime lastScannedAt;
+};
+
+struct LibraryTrack
+{
+    QString assetId;
+    QString entryId;
+    QString legacyId;
+    QString title;
+    QString artist;
+    QString album;
+    QUrl sourceUrl;
+    QString coverUrl;
+    QString lyricUrl;
+    QString quality;
+    qint64 durationMs = 0;
+    bool favorite = false;
+    bool available = false;
+    QDateTime playedAt;
+};
+
+struct LibraryPlaybackRecord
+{
+    QString assetId;
+    QString entryId;
+    QString title;
+    QString artist;
+    QString album;
+    QUrl sourceUrl;
+    QString coverUrl;
+    QString lyricUrl;
+    qint64 durationMs = 0;
+    qint64 positionMs = 0;
+};
+
+struct LibraryPlaylist
+{
+    QString playlistId;
+    QString name;
+    QString description;
+    QString coverPath;
+    QString createdAt;
+    QString updatedAt;
+};
+
+struct LibraryPlaylistItem
+{
+    QString itemId;
+    QString playlistId;
+    QString entryId;
+    QString assetId;
+    QString title;
+    QString artist;
+    QString album;
+    QString sourceUrl;
+    int position = 0;
+    QString addedAt;
+};
+
+struct LibraryOpenOptions
+{
+    QString databasePath;
+    QList<LibraryRootSpec> roots;
+    QStringList legacyDatabasePaths;
+    QStringList legacyPlaylistDatabasePaths;
+    bool readOnly = false;
+};
+
+struct LibraryOpenResult
+{
+    LibraryOpenStatus status = LibraryOpenStatus::Failed;
+    QString message;
+    QStringList diagnostics;
+
+    bool isReady() const
+    {
+        return status == LibraryOpenStatus::Ready;
+    }
+};
+
+struct LibraryReconcileResult
+{
+    QString rootId;
+    int discovered = 0;
+    int inserted = 0;
+    int moved = 0;
+    int changed = 0;
+    int offline = 0;
+    int ignored = 0;
+    bool cancelled = false;
+    QStringList errors;
+
+    bool succeeded() const
+    {
+        return !cancelled && errors.isEmpty();
+    }
+};
+
+#endif // LIBRARYTYPES_H

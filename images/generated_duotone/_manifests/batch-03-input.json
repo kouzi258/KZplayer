@@ -1,0 +1,8 @@
+{
+  "prompt": "Create a production navigation icon atlas for a desktop music player. Transparent background. Exactly six isolated adaptive-duotone icons arranged on a strict 3-column by 2-row grid, one centered icon per equal 512x512 cell, no cell borders and generous empty padding. Position and meaning: top-left personalized recommendations represented by a music note with a small sparkle; top-center radio receiver with antenna; top-right general music library represented by a musical note; bottom-left favorites represented by a heart; bottom-center local music folder with a small note; bottom-right playback history represented by a clock with a subtle music detail. Visual system: polished modern brand duotone, simple 24-unit icon construction, rounded corners and rounded stroke endings, consistent optical weight, readable at 20 pixels. Use only two flat segmentation colors: near-black #111111 for the main structural layer and mint #00C896 for one small semantic focal detail per icon. No other colors. No text, letters, labels, numbers, gradients, shadows, glow, border frames, circles behind every icon, 3D, texture, or mockup. Keep every icon separate and fully inside its cell. Canvas 1536x1024 with alpha transparency.",
+  "quality": "medium",
+  "width": 1536,
+  "height": 1024,
+  "output_format": "png",
+  "n": 1
+}

@@ -1,0 +1,48 @@
+import { id } from '../../core/ids.js';
+import { nowIso } from '../../core/time.js';
+import type { Store } from '../../storage/store.js';
+import type { InboxMessage } from '../../storage/types.js';
+
+export class InboxService {
+  constructor(private readonly store: Store) {}
+
+  async createPrivate(userId: string, subject: string, body: string, category: string): Promise<void> {
+    await this.store.update((data) => {
+      data.inbox.push({
+        messageId: id('msg_'),
+        sender: 'system',
+        subject,
+        body,
+        category,
+        recipientScope: 'private',
+        recipientUserId: userId,
+        payload: {},
+        expireAt: '',
+        createdAt: nowIso()
+      });
+    });
+  }
+
+  async pull(userId: string, limit: number): Promise<InboxMessage[]> {
+    return (await this.store.inbox())
+      .filter((item) => item.recipientScope === 'broadcast' || item.recipientUserId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
+  }
+
+  payload(message: InboxMessage): Record<string, unknown> {
+    return {
+      messageId: message.messageId,
+      sender: message.sender,
+      subject: message.subject,
+      body: message.body,
+      category: message.category,
+      recipientScope: message.recipientScope,
+      recipientUserId: message.recipientUserId,
+      payload: message.payload,
+      expire_at: message.expireAt,
+      isRead: false,
+      receivedAt: message.createdAt
+    };
+  }
+}

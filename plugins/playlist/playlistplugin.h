@@ -1,0 +1,60 @@
+#ifndef PLAYLISTPLUGIN_H
+#define PLAYLISTPLUGIN_H
+
+#include "interface/IBasePlugin.h"
+#include "interface/IPluginWidget.h"
+#include "interface/IPluginWidgetPresentation.h"
+
+#include <QObject>
+#include <QPointer>
+#include <QStringList>
+#include <QVariantMap>
+
+class PlaylistModulePage;
+
+class PlaylistPlugin : public QObject,
+                       public IBasePlugin,
+                       public IPluginWidget,
+                       public IPluginWidgetPresentation
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID IBASEPLUGIN_IID FILE "playlistplugin.json")
+    Q_INTERFACES(IBasePlugin IPluginWidget IPluginWidgetPresentation)
+
+public:
+    explicit PlaylistPlugin(QObject* parent = nullptr);
+    ~PlaylistPlugin() override;
+
+    QString name() const override;
+    QString version() const override;
+    QString description() const override;
+    QString author() const override;
+    void setCore(IBasePlugin* core) override;
+    IBasePlugin* core() const override;
+    QStringList dependencies() const override;
+    IBaseEventBus* eventManager() const override;
+    IDatabaseManager* databaseManager() const override;
+    ILogManager* logManager() const override;
+    IHttpClientManager* httpClientManager() const override;
+    IConfigManager* configManager() const override;
+    IThemeManager* themeManager() const override;
+    bool initialize() override;
+    bool startPlugin() override;
+    bool stopPlugin() override;
+    void cleanup() override;
+
+    QWidget* widget() const override;
+    QString widgetTitle() const override;
+    QIcon widgetIcon() const override;
+    QString widgetIconStem() const override;
+
+public slots:
+    void onSelectMusicRequested(const QString& eventType, const QVariantMap& data);
+    void onImportedFiles(const QString& eventType, const QVariantMap& data);
+
+private:
+    IBasePlugin* m_core;
+    QPointer<PlaylistModulePage> m_page;
+};
+
+#endif // PLAYLISTPLUGIN_H
