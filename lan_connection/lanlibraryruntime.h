@@ -7,6 +7,8 @@
 #include <QObject>
 #include <QSet>
 
+#include <functional>
+
 class ILanConnectionService;
 class LanCatalogClient;
 class LibraryCore;
@@ -21,6 +23,8 @@ public:
     explicit LanLibraryRuntime(
         ILanConnectionService* connectionService,
         LibraryCore* libraryCore,
+        const QString& preferredQualityProfile = QStringLiteral("original"),
+        std::function<bool(const QString&)> preferenceWriter = {},
         QObject* parent = nullptr);
 
     LanLibrarySnapshot lanLibrarySnapshot() const override;
@@ -33,6 +37,7 @@ public:
               bool acceptObservedFingerprint) override;
     void forget(const QString& serverId) override;
     void synchronize(const QString& serverId) override;
+    void setPreferredQualityProfile(const QString& profile) override;
     QMetaObject::Connection observeLanLibrary(
         QObject* context,
         std::function<void(const LanLibrarySnapshot&)> observer) override;
@@ -54,6 +59,8 @@ private:
     QString m_activeServerId;
     QSet<QString> m_syncingServers;
     QHash<QString, QString> m_statusMessages;
+    QString m_preferredQualityProfile;
+    std::function<bool(const QString&)> m_preferenceWriter;
 };
 
 #endif // LANLIBRARYRUNTIME_H

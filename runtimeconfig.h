@@ -26,6 +26,8 @@ bool isLoopbackHost(const QString& host);
 bool lanFeaturesEnabled();
 QString lanManualAddress();
 int lanProtocolVersion();
+QString lanPreferredQualityProfile();
+bool setLanPreferredQualityProfile(const QString& profile);
 }
 
 #endif // RUNTIMECONFIG_H

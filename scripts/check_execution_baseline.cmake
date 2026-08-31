@@ -130,7 +130,7 @@ foreach(source IN LISTS server_typescript)
 endforeach()
 
 if(NOT server_ddl_files STREQUAL
-       "QtMusicServerFastify/src/catalog/sqlite/sqliteMediaCatalogRepository.ts;QtMusicServerFastify/src/security/sqlite/sqliteDeviceRepository.ts;QtMusicServerFastify/src/storage/mysql/schema.ts")
+       "QtMusicServerFastify/src/catalog/sqlite/sqliteMediaCatalogRepository.ts;QtMusicServerFastify/src/modules/representations/sqliteRepresentationRepository.ts;QtMusicServerFastify/src/security/sqlite/sqliteDeviceRepository.ts;QtMusicServerFastify/src/storage/mysql/schema.ts")
     message(FATAL_ERROR
             "Server SQL DDL escaped its frozen schema file: ${server_ddl_files}")
 endif()
@@ -220,6 +220,8 @@ if(lan_plugin_contents MATCHES "QNetworkAccessManager"
    OR lan_plugin_contents MATCHES "QNetworkReply"
    OR lan_plugin_contents MATCHES "PlaybackCoordinator"
    OR lan_plugin_contents MATCHES "MediaCacheGateway"
+   OR lan_plugin_contents MATCHES "TranscodeAdapter"
+   OR lan_plugin_contents MATCHES "[Ff][Ff][Mm][Pp][Ee][Gg]"
    OR lan_plugin_contents MATCHES "CREATE[ \t\r\n]+TABLE"
    OR lan_plugin_contents MATCHES "ALTER[ \t\r\n]+TABLE"
    OR lan_plugin_contents MATCHES "bearerToken"
@@ -247,6 +249,12 @@ foreach(relative_path IN LISTS lan_acceptance_files)
     endif()
 endforeach()
 
+if(NOT EXISTS "${project_root}/QtMusicServerFastify/scripts/smokeTranscoding.ts"
+   OR NOT EXISTS "${project_root}/tests/lan_connection/tst_lanrepresentationresolution.cpp")
+    message(FATAL_ERROR
+            "Media representation smoke or client resolution contract is missing")
+endif()
+
 if(NOT cmake_contents MATCHES "QtMusicLanConnectionIntegrationTest")
     message(FATAL_ERROR
             "LAN independent-process acceptance test is no longer registered with CTest")
@@ -259,6 +267,14 @@ if(lan_smoke_error OR NOT lan_smoke_command STREQUAL
                          "tsx scripts/smokeLanConnection.ts")
     message(FATAL_ERROR
             "Server package no longer exposes the expected smoke:lan acceptance command")
+endif()
+
+string(JSON transcode_smoke_command ERROR_VARIABLE transcode_smoke_error
+       GET "${server_package_json}" scripts "smoke:transcoding")
+if(transcode_smoke_error OR NOT transcode_smoke_command STREQUAL
+                              "tsx scripts/smokeTranscoding.ts")
+    message(FATAL_ERROR
+            "Server package no longer exposes the expected smoke:transcoding command")
 endif()
 
 message(STATUS "QtMusic execution baseline check passed")

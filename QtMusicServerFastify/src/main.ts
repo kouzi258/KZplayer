@@ -2,8 +2,8 @@ import { buildApp } from './app.js';
 import { buildAdminApp } from './admin/adminApp.js';
 import { MdnsPublisher } from './discovery/mdnsPublisher.js';
 
-const { app, config, identity, devices, pairing } = await buildApp();
-const { app: adminApp } = buildAdminApp({ identity, devices, pairing });
+const { app, config, identity, devices, pairing, representations } = await buildApp();
+const { app: adminApp } = buildAdminApp({ identity, devices, pairing, representations });
 const mdns = new MdnsPublisher({
   identity,
   port: config.port,

@@ -65,6 +65,8 @@ bool HostMediaActionsAdapter::playQueue(
         item.coverUrl = track.coverUrl;
         item.lyricUrl = track.lyricUrl;
         item.quality = track.quality;
+        item.requestedQualityProfile =
+            track.requestedQualityProfile;
         item.requestContextId = track.requestContextId;
         item.durationMs = track.durationMs;
         queue.append(item);

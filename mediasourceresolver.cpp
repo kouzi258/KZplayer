@@ -1,6 +1,8 @@
 #include "mediasourceresolver.h"
 
 #include "interface/ILanConnectionService.h"
+#include "lan_connection/ilanrepresentationclient.h"
+#include "lan_connection/lanrepresentationclient.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -195,18 +197,34 @@ DefaultMediaSourceResolver::DefaultMediaSourceResolver(
     QObject* parent)
     : DefaultMediaSourceResolver(
           new QtHttpMediaProbe(),
+          new LanRepresentationClient(),
           parent)
 {
     m_httpProbe->setParent(this);
+    m_representationClient->setParent(this);
 }
 
 DefaultMediaSourceResolver::DefaultMediaSourceResolver(
     IHttpMediaProbe* httpProbe,
     QObject* parent)
+    : DefaultMediaSourceResolver(
+          httpProbe,
+          new LanRepresentationClient(),
+          parent)
+{
+    m_representationClient->setParent(this);
+}
+
+DefaultMediaSourceResolver::DefaultMediaSourceResolver(
+    IHttpMediaProbe* httpProbe,
+    ILanRepresentationClient* representationClient,
+    QObject* parent)
     : IMediaSourceResolver(parent)
     , m_httpProbe(httpProbe)
+    , m_representationClient(representationClient)
 {
     Q_ASSERT(m_httpProbe);
+    Q_ASSERT(m_representationClient);
     qRegisterMetaType<HttpMediaDescription>();
     qRegisterMetaType<HttpProbeError>();
 
@@ -220,6 +238,14 @@ DefaultMediaSourceResolver::DefaultMediaSourceResolver(
             this,
             &DefaultMediaSourceResolver::
                 onHttpProbeFailed);
+    connect(m_representationClient,
+            &ILanRepresentationClient::selected,
+            this,
+            &DefaultMediaSourceResolver::onRepresentationSelected);
+    connect(m_representationClient,
+            &ILanRepresentationClient::failed,
+            this,
+            &DefaultMediaSourceResolver::onRepresentationFailed);
 }
 
 DefaultMediaSourceResolver::~DefaultMediaSourceResolver() =
@@ -324,8 +350,22 @@ void DefaultMediaSourceResolver::resolve(
         }
     }
 
-    m_httpItems.insert(sessionId, item);
     m_requestContexts.insert(sessionId, requestContext);
+    const QString requested =
+        item.requestedQualityProfile.trimmed().toLower();
+    if (requestContext.isValid()
+        && (requested == QStringLiteral("high")
+            || requested == QStringLiteral("data-saver")))
+    {
+        m_representationItems.insert(sessionId, item);
+        m_representationClient->prepare(
+            sessionId,
+            item,
+            requestContext);
+        return;
+    }
+
+    m_httpItems.insert(sessionId, item);
     m_httpProbe->probe(
         sessionId,
         HttpProbeRequest{item.url, requestContext});
@@ -335,6 +375,7 @@ void DefaultMediaSourceResolver::cancelBefore(
     quint64 sessionId)
 {
     m_httpProbe->cancelBefore(sessionId);
+    m_representationClient->cancelBefore(sessionId);
     QMutableHashIterator<
         quint64,
         PlaybackQueueItem> iterator(m_httpItems);
@@ -347,6 +388,78 @@ void DefaultMediaSourceResolver::cancelBefore(
             iterator.remove();
         }
     }
+    QMutableHashIterator<quint64, PlaybackQueueItem>
+        representationIterator(m_representationItems);
+    while (representationIterator.hasNext())
+    {
+        representationIterator.next();
+        if (representationIterator.key() < sessionId)
+        {
+            m_requestContexts.remove(representationIterator.key());
+            representationIterator.remove();
+        }
+    }
+}
+
+void DefaultMediaSourceResolver::onRepresentationSelected(
+    quint64 sessionId,
+    const QUrl& url,
+    const QString& actualProfile,
+    const QString& message)
+{
+    auto iterator = m_representationItems.find(sessionId);
+    if (iterator == m_representationItems.end())
+    {
+        return;
+    }
+    PlaybackQueueItem item = iterator.value();
+    m_representationItems.erase(iterator);
+    const QString requested = item.requestedQualityProfile;
+    item.url = url;
+    item.quality = actualProfile;
+    m_httpItems.insert(sessionId, item);
+    if (!requested.isEmpty()
+        && requested.compare(actualProfile, Qt::CaseInsensitive) != 0)
+    {
+        emit qualityFallback(
+            sessionId,
+            requested,
+            actualProfile,
+            message.isEmpty()
+                ? tr("所选音质尚未就绪，正在播放原始文件")
+                : message);
+    }
+    m_httpProbe->probe(
+        sessionId,
+        HttpProbeRequest{
+            item.url,
+            m_requestContexts.value(sessionId)});
+}
+
+void DefaultMediaSourceResolver::onRepresentationFailed(
+    quint64 sessionId,
+    const QString& message)
+{
+    auto iterator = m_representationItems.find(sessionId);
+    if (iterator == m_representationItems.end())
+    {
+        return;
+    }
+    const PlaybackQueueItem item = iterator.value();
+    m_representationItems.erase(iterator);
+    m_httpItems.insert(sessionId, item);
+    emit qualityFallback(
+        sessionId,
+        item.requestedQualityProfile,
+        item.quality,
+        message.isEmpty()
+            ? tr("音质协商失败，正在播放原始文件")
+            : message);
+    m_httpProbe->probe(
+        sessionId,
+        HttpProbeRequest{
+            item.url,
+            m_requestContexts.value(sessionId)});
 }
 
 void DefaultMediaSourceResolver::onHttpProbeSucceeded(

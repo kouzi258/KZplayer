@@ -16,6 +16,7 @@ QtMusic 是一个基于 Qt 6 Widgets 和 LibVLC 的本地优先音乐播放器�
 | 在线音乐页面 | 预览可用 | `qt_music.online_music` 插件，默认禁用，需要兼容的在线 API |
 | HTTP 分片缓存、离线回退、下一首预取 | 可用 | 由宿主统一持有，插件不会创建第二套缓存 |
 | 局域网目录、配对、证书固定、Range 流媒体 | 自动验收通过 | `qt_music.lan_library` 默认启用；宿主持有连接、曲库、播放和缓存 |
+| 局域网 AAC 音质表征 | 可用 | 服务端按需生成 256/96 kbps M4A；未就绪时明确回退原文件 |
 | 上传、站内信 | 延期 | DLL 仍可构建，但默认禁用且不进入主导航 |
 | 公网生产部署 | 实验性 | 可部署测试服务，不建议直接对公众开放 |
 
@@ -248,6 +249,7 @@ QTMUSIC_ADMIN_PORT=9002
 Enabled=true
 ProtocolVersion=1
 ManualAddress=https://192.168.1.20:9001
+PreferredQualityProfile=original
 ```
 
 启动客户端后，“在线音乐”区域会出现“局域网音乐”。选择服务器并连接；首次连接时，
@@ -258,6 +260,40 @@ ManualAddress=https://192.168.1.20:9001
 Windows 设备凭据使用 DPAPI 加密后保存在用户数据目录；插件本身不接触设备令牌、
 宿主数据库、VLC 或媒体缓存。忘记服务器会删除本机信任凭据并把对应远端投影标记为
 离线，不会误删本地歌曲。
+
+### 按需 AAC 转码与缓存
+
+转码默认关闭。服务器安装 `ffmpeg` 和 `ffprobe` 后，可在 `.env` 中启用：
+
+```dotenv
+QTMUSIC_TRANSCODING_ENABLED=true
+QTMUSIC_FFMPEG_PATH=C:\tools\ffmpeg\bin\ffmpeg.exe
+QTMUSIC_FFPROBE_PATH=C:\tools\ffmpeg\bin\ffprobe.exe
+QTMUSIC_REPRESENTATIONS_DIR=data\representations
+QTMUSIC_REPRESENTATIONS_DB=data\representations.db
+QTMUSIC_REPRESENTATIONS_MAX_BYTES=21474836480
+QTMUSIC_REPRESENTATIONS_MIN_FREE_BYTES=2147483648
+QTMUSIC_TRANSCODING_WORKERS=1
+QTMUSIC_TRANSCODING_MAX_ATTEMPTS=2
+QTMUSIC_REPRESENTATIONS_CLEANUP_SECONDS=1800
+```
+
+客户端局域网页可选“原始音质”“高音质 AAC（256 kbps）”或“省流量 AAC
+（96 kbps）”。AAC 尚未生成、生成失败或工具不可用时，服务器只返回原始媒体的
+独立回退描述；客户端继续播放原文件，并保留其 MP3/FLAC 等真实缓存身份。下载接口
+始终下载原文件。转码成品通过临时文件验证后原子发布，支持 HEAD 与单段 Range。
+
+转码缓存默认上限 20 GiB、最低空闲空间 2 GiB，按最近访问时间清理；正在生成和在
+管理页固定的成品不会被清除。本机管理页 `http://127.0.0.1:9002/` 可查看并固定成品。
+真实工具验收命令：
+
+```powershell
+cd QtMusicServerFastify
+pnpm smoke:transcoding
+```
+
+如果工具不在 PATH，烟测会明确跳过；常规测试仍使用假适配器验证队列、回退和
+Range 契约。
 
 在服务器本机管理页可以撤销已配对设备。撤销后该设备必须在客户端忘记服务器并重新
 配对，不能复用旧令牌。服务器证书确实发生轮换时，也必须先核对新证书来源，再执行

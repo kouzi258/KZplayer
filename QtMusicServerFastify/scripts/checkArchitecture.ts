@@ -38,6 +38,7 @@ for (const file of await sourceFiles(sourceRoot)) {
 }
 const allowedDdlSuffixes = [
   '/catalog/sqlite/sqliteMediaCatalogRepository.ts',
+  '/modules/representations/sqliteRepresentationRepository.ts',
   '/security/sqlite/sqliteDeviceRepository.ts',
   '/storage/mysql/schema.ts'
 ];

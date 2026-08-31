@@ -26,8 +26,14 @@ import { SqliteDeviceRepository } from './security/sqlite/sqliteDeviceRepository
 import { PairingService } from './security/pairingService.js';
 import { deviceAuthPlugin } from './security/deviceAuthPlugin.js';
 import { connectionRoutes } from './modules/connection/connectionRoutes.js';
+import { CatalogMediaFileLocator } from './modules/media/catalogMediaFileLocator.js';
+import { SqliteRepresentationRepository } from './modules/representations/sqliteRepresentationRepository.js';
+import { ExternalFfmpegAdapter } from './modules/representations/externalFfmpegAdapter.js';
+import { MediaRepresentation } from './modules/representations/mediaRepresentation.js';
+import { representationRoutes } from './modules/representations/representationRoutes.js';
+import type { TranscodeAdapter } from './modules/representations/transcodeAdapter.js';
 
-export async function buildApp() {
+export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter } = {}) {
   const config = loadConfig();
   await mkdir(config.dataDir, { recursive: true });
   await mkdir(config.musicDir, { recursive: true });
@@ -62,6 +68,16 @@ export async function buildApp() {
   if (!initialCatalog) {
     app.log.warn({ status: catalog.status() }, 'initial media catalog scan failed; serving last snapshot');
   }
+  const representations = new MediaRepresentation(
+    new CatalogMediaFileLocator(catalog, config),
+    new SqliteRepresentationRepository(config.representations.databasePath),
+    overrides.transcodeAdapter ?? new ExternalFfmpegAdapter(
+      config.representations.ffmpegPath,
+      config.representations.ffprobePath
+    ),
+    config
+  );
+  await representations.initialize();
 
   await app.register(contextPlugin({
     config,
@@ -69,9 +85,11 @@ export async function buildApp() {
     store,
     identity,
     devices,
-    pairing
+    pairing,
+    representations
   }));
   app.addHook('onClose', async () => {
+    await representations.close();
     await catalog.close();
     await devices.close();
   });
@@ -86,6 +104,7 @@ export async function buildApp() {
   await app.register(connectionRoutes);
   await app.register(catalogRoutes);
   await app.register(mediaRoutes);
+  await app.register(representationRoutes);
   await app.register(uploadRoutes);
   await app.register(inboxRoutes);
   await app.register(themeRoutes);
@@ -94,5 +113,5 @@ export async function buildApp() {
   await app.register(favoriteRoutes);
   await app.register(wsRoutes);
 
-  return { app, config, identity, devices, pairing };
+  return { app, config, identity, devices, pairing, representations };
 }

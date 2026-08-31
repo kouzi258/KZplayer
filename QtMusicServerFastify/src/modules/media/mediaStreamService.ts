@@ -1,10 +1,10 @@
 import { createReadStream, type ReadStream } from 'node:fs';
-import { realpath, stat } from 'node:fs/promises';
-import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
+import { stat } from 'node:fs/promises';
 import type { MediaCatalog } from '../../catalog/mediaCatalog.js';
 import { catalogVersionTag } from '../../catalog/catalogIdentity.js';
 import type { AppConfig } from '../../core/config.js';
 import type { NormalizedByteRange } from './byteRangeParser.js';
+import { CatalogMediaFileLocator, MediaChangedError } from './catalogMediaFileLocator.js';
 
 export interface MediaFileDescriptor {
   fileName: string;
@@ -21,55 +21,33 @@ interface MediaFileState {
   modifiedMs: number;
 }
 
-export class MediaChangedError extends Error {
-  constructor() {
-    super('media changed since the catalog revision');
-    this.name = 'MediaChangedError';
-  }
-}
+export { MediaChangedError } from './catalogMediaFileLocator.js';
 
 export class MediaStreamService {
   private readonly fileStates = new WeakMap<MediaFileDescriptor, MediaFileState>();
+  private readonly locator: CatalogMediaFileLocator;
 
-  constructor(private readonly catalog: MediaCatalog, private readonly config: AppConfig) {}
+  constructor(catalog: MediaCatalog, config: AppConfig) {
+    this.locator = new CatalogMediaFileLocator(catalog, config);
+  }
 
   async describe(musicId: string): Promise<MediaFileDescriptor | null> {
-    const music = await this.catalog.findById(musicId);
+    const music = await this.locator.locate(musicId);
     if (!music) return null;
-
     try {
-      const root = await realpath(resolve(this.config.musicDir));
-      const requestedPath = resolve(root, music.relativePath);
-      const relativePath = relative(root, requestedPath);
-      const escapesRoot = relativePath === '..'
-        || relativePath.startsWith(`..${sep}`)
-        || isAbsolute(relativePath);
-      if (!relativePath || escapesRoot) return null;
-      const absolutePath = await realpath(requestedPath);
-      const canonicalRelativePath = relative(root, absolutePath);
-      if (canonicalRelativePath === '..'
-          || canonicalRelativePath.startsWith(`..${sep}`)
-          || isAbsolute(canonicalRelativePath)) {
-        return null;
-      }
-
-      const info = await stat(absolutePath);
-      const modifiedMs = Math.trunc(info.mtimeMs);
-      if (!info.isFile()
-          || info.size !== music.fileSize
-          || modifiedMs !== music.modifiedMs
-          || catalogVersionTag(music.relativePath, info.size, modifiedMs) !== music.versionTag) {
-        throw new MediaChangedError();
-      }
       const descriptor: MediaFileDescriptor = {
-        fileName: basename(music.relativePath),
-        fileSize: info.size,
+        fileName: music.fileName,
+        fileSize: music.fileSize,
         contentType: music.contentType,
-        lastModified: info.mtime,
+        lastModified: music.lastModified,
         etag: `"${music.versionTag}"`,
         versionTag: music.versionTag
       };
-      this.fileStates.set(descriptor, { absolutePath, relativePath: music.relativePath, modifiedMs });
+      this.fileStates.set(descriptor, {
+        absolutePath: music.absolutePath,
+        relativePath: music.relativePath,
+        modifiedMs: music.modifiedMs
+      });
       return descriptor;
     } catch (error) {
       if (error instanceof MediaChangedError) throw error;

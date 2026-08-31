@@ -75,8 +75,10 @@
         </widget>
        </item>
        <item>
-        <layout class="QHBoxLayout" name="trackActions">
+       <layout class="QHBoxLayout" name="trackActions">
          <item><widget class="QLineEdit" name="searchEdit"><property name="placeholderText"><string>搜索歌曲、歌手或专辑</string></property><property name="clearButtonEnabled"><bool>true</bool></property></widget></item>
+         <item><widget class="QLabel" name="qualityLabel"><property name="text"><string>播放音质</string></property></widget></item>
+         <item><widget class="QComboBox" name="qualityCombo"><item><property name="text"><string>原始音质</string></property></item><item><property name="text"><string>高音质 AAC</string></property></item><item><property name="text"><string>省流量 AAC</string></property></item></widget></item>
          <item><widget class="QPushButton" name="syncButton"><property name="text"><string>同步目录</string></property></widget></item>
          <item><widget class="QPushButton" name="playAllButton"><property name="text"><string>播放全部</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item>
         </layout>

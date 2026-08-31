@@ -74,6 +74,21 @@ MediaCacheConfig& mutableMediaCacheConfig()
         MediaCacheConfig::defaults();
     return config;
 }
+
+QString& loadedConfigPath()
+{
+    static QString path;
+    return path;
+}
+
+QString normalizedLanQuality(const QString& value)
+{
+    const QString normalized = value.trimmed().toLower();
+    return normalized == QStringLiteral("high")
+            || normalized == QStringLiteral("data-saver")
+        ? normalized
+        : QStringLiteral("original");
+}
 }
 
 namespace QtMusicRuntime
@@ -98,6 +113,7 @@ void loadRuntimeConfig()
         }
 
         QSettings settings(path, QSettings::IniFormat);
+        loadedConfigPath() = path;
         setEnvFromConfig(settings, QStringLiteral("QtMusic_WS_URL"), QStringLiteral("Network/WebSocketUrl"), QStringLiteral("WebSocketUrl"));
         setEnvFromConfig(settings, QStringLiteral("QtMusic_MEDIA_BASE_URL"), QStringLiteral("Network/MediaBaseUrl"), QStringLiteral("MediaBaseUrl"));
         setEnvFromConfig(settings, QStringLiteral("UPLOAD_SERVER_URL"), QStringLiteral("Network/UploadUrl"), QStringLiteral("UploadUrl"));
@@ -106,6 +122,7 @@ void loadRuntimeConfig()
         setEnvFromConfig(settings, QStringLiteral("QtMusic_LAN_ENABLED"), QStringLiteral("Lan/Enabled"), QStringLiteral("LanEnabled"));
         setEnvFromConfig(settings, QStringLiteral("QtMusic_LAN_MANUAL_ADDRESS"), QStringLiteral("Lan/ManualAddress"), QStringLiteral("LanManualAddress"));
         setEnvFromConfig(settings, QStringLiteral("QtMusic_LAN_PROTOCOL_VERSION"), QStringLiteral("Lan/ProtocolVersion"), QStringLiteral("LanProtocolVersion"));
+        setEnvFromConfig(settings, QStringLiteral("QtMusic_LAN_PREFERRED_QUALITY"), QStringLiteral("Lan/PreferredQualityProfile"), QStringLiteral("LanPreferredQualityProfile"));
         mutableMediaCacheConfig() =
             MediaCacheConfig::fromSettings(settings);
         return;
@@ -215,5 +232,29 @@ int lanProtocolVersion()
     const int value = qEnvironmentVariableIntValue(
         "QtMusic_LAN_PROTOCOL_VERSION", &ok);
     return ok ? qMax(1, value) : 1;
+}
+
+QString lanPreferredQualityProfile()
+{
+    return normalizedLanQuality(
+        qEnvironmentVariable("QtMusic_LAN_PREFERRED_QUALITY"));
+}
+
+bool setLanPreferredQualityProfile(const QString& profile)
+{
+    const QString normalized = normalizedLanQuality(profile);
+    qputenv("QtMusic_LAN_PREFERRED_QUALITY", normalized.toUtf8());
+    QString path = loadedConfigPath();
+    if (path.isEmpty())
+    {
+        path = QDir(QCoreApplication::applicationDirPath())
+                   .filePath(QStringLiteral("config.ini"));
+        loadedConfigPath() = path;
+    }
+    QSettings settings(path, QSettings::IniFormat);
+    settings.setValue(QStringLiteral("Lan/PreferredQualityProfile"),
+                      normalized);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 }

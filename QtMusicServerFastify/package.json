@@ -13,7 +13,8 @@
     "test": "tsx --test tests/*.test.ts",
     "test:catalog": "tsx --test tests/mediaCatalogRepository.test.ts tests/mediaCatalogScanner.test.ts",
     "test:range": "tsx --test tests/byteRangeParser.test.ts",
-    "smoke:lan": "tsx scripts/smokeLanConnection.ts"
+    "smoke:lan": "tsx scripts/smokeLanConnection.ts",
+    "smoke:transcoding": "tsx scripts/smokeTranscoding.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.0.1",

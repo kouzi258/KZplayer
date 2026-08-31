@@ -54,6 +54,7 @@ struct LanLibrarySnapshot
     bool syncing = false;
     QString activeServerId;
     QString statusMessage;
+    QString preferredQualityProfile = QStringLiteral("original");
     QList<LanLibraryServer> servers;
     QList<LanLibraryTrack> tracks;
 };
@@ -73,6 +74,7 @@ public:
                       bool acceptObservedFingerprint) = 0;
     virtual void forget(const QString& serverId) = 0;
     virtual void synchronize(const QString& serverId) = 0;
+    virtual void setPreferredQualityProfile(const QString& profile) = 0;
     virtual QMetaObject::Connection observeLanLibrary(
         QObject* context,
         std::function<void(const LanLibrarySnapshot&)> observer) = 0;

@@ -11,6 +11,7 @@
 #include <QString>
 
 class ILanConnectionService;
+class ILanRepresentationClient;
 
 enum class MediaResolveErrorCode
 {
@@ -67,6 +68,10 @@ public:
     DefaultMediaSourceResolver(
         IHttpMediaProbe* httpProbe,
         QObject* parent = nullptr);
+    DefaultMediaSourceResolver(
+        IHttpMediaProbe* httpProbe,
+        ILanRepresentationClient* representationClient,
+        QObject* parent = nullptr);
     ~DefaultMediaSourceResolver() override;
 
     void setLanConnectionService(
@@ -76,6 +81,12 @@ public:
                  const PlaybackQueueItem& item) override;
     void cancelBefore(quint64 sessionId) override;
 
+signals:
+    void qualityFallback(quint64 sessionId,
+                         const QString& requestedProfile,
+                         const QString& actualProfile,
+                         const QString& message);
+
 private slots:
     void onHttpProbeSucceeded(
         quint64 sessionId,
@@ -83,11 +94,21 @@ private slots:
     void onHttpProbeFailed(
         quint64 sessionId,
         const HttpProbeError& error);
+    void onRepresentationSelected(
+        quint64 sessionId,
+        const QUrl& url,
+        const QString& actualProfile,
+        const QString& message);
+    void onRepresentationFailed(
+        quint64 sessionId,
+        const QString& message);
 
 private:
     IHttpMediaProbe* m_httpProbe;
+    ILanRepresentationClient* m_representationClient;
     ILanConnectionService* m_lanConnections = nullptr;
     QHash<quint64, PlaybackQueueItem> m_httpItems;
+    QHash<quint64, PlaybackQueueItem> m_representationItems;
     QHash<quint64, LanRequestContext> m_requestContexts;
 };
 

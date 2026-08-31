@@ -16,6 +16,7 @@ struct HostMediaTrack
     QString coverUrl;
     QString lyricUrl;
     QString quality;
+    QString requestedQualityProfile;
     qint64 durationMs = 0;
     qint64 fileSize = -1;
     QString contentType;

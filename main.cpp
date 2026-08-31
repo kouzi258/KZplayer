@@ -297,7 +297,11 @@ int main(int argc, char *argv[])
 
     LanLibraryRuntime lanLibraryRuntime(
         activeLanConnection,
-        activeLibraryCore);
+        activeLibraryCore,
+        QtMusicRuntime::lanPreferredQualityProfile(),
+        [](const QString& profile) {
+        return QtMusicRuntime::setLanPreferredQualityProfile(profile);
+    });
     const QString manualLanAddress =
         QtMusicRuntime::lanManualAddress();
     if (!manualLanAddress.isEmpty())

@@ -7,6 +7,7 @@
 #include <QListWidgetItem>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
+#include <QSignalBlocker>
 #include <QTableWidgetItem>
 #include <QToolButton>
 
@@ -21,6 +22,9 @@ LanLibraryPage::LanLibraryPage(
 {
     ui->setupUi(this);
     setObjectName(QStringLiteral("lanLibraryPage"));
+    ui->qualityCombo->setItemData(0, QStringLiteral("original"));
+    ui->qualityCombo->setItemData(1, QStringLiteral("high"));
+    ui->qualityCombo->setItemData(2, QStringLiteral("data-saver"));
 
     ui->pairingCodeEdit->setValidator(
         new QRegularExpressionValidator(
@@ -101,6 +105,16 @@ LanLibraryPage::LanLibraryPage(
         m_model.setSearchText(text);
         rebuildTracks();
     });
+    connect(ui->qualityCombo,
+            qOverload<int>(&QComboBox::currentIndexChanged),
+            this,
+            [this](int index) {
+        if (m_service && index >= 0)
+        {
+            m_service->setPreferredQualityProfile(
+                ui->qualityCombo->itemData(index).toString());
+        }
+    });
     connect(ui->playAllButton, &QPushButton::clicked,
             this, [this]() {
         const QList<HostMediaTrack> tracks = visibleMedia();
@@ -151,6 +165,13 @@ void LanLibraryPage::render(
     rebuildServers();
     renderActiveServer();
     rebuildTracks();
+    const int qualityIndex = ui->qualityCombo->findData(
+        snapshot.preferredQualityProfile);
+    if (qualityIndex >= 0 && qualityIndex != ui->qualityCombo->currentIndex())
+    {
+        const QSignalBlocker blocker(ui->qualityCombo);
+        ui->qualityCombo->setCurrentIndex(qualityIndex);
+    }
 
     const bool enabled = snapshot.enabled;
     ui->manualAddressEdit->setEnabled(enabled);

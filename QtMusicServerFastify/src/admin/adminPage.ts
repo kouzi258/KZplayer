@@ -33,6 +33,7 @@ export function adminPage(input: {
   <button id="issue">生成 5 分钟配对码</button>
   <strong id="code">------</strong>
   <h2>已登记设备</h2><ul id="devices"></ul>
+  <h2>转码缓存</h2><p id="transcode-status"></p><ul id="representations"></ul>
 </main>
 <script>
 const csrf=${JSON.stringify(input.csrfToken)};
@@ -51,6 +52,16 @@ async function refresh(){
     const button=document.createElement('button'); button.textContent='撤销';
     button.onclick=async()=>{await call('/api/devices/'+encodeURIComponent(device.deviceId)+'/revoke',{method:'POST'});await refresh();};
     item.appendChild(button); list.appendChild(item);
+  }
+  const representations=await call('/api/representations');
+  document.getElementById('transcode-status').textContent=representations.payload.enabled?'FFmpeg 可用':'转码未启用或工具不可用';
+  const artifacts=document.getElementById('representations'); artifacts.textContent='';
+  for(const artifact of representations.payload.artifacts){
+    const item=document.createElement('li');
+    item.textContent=artifact.profile+' · '+artifact.mediaId+' · '+Math.round(artifact.fileSize/1024)+' KiB ';
+    const button=document.createElement('button'); button.textContent=artifact.pinned?'取消固定':'固定';
+    button.onclick=async()=>{await call('/api/representations/'+encodeURIComponent(artifact.artifactKey)+'/pin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pinned:!artifact.pinned})});await refresh();};
+    item.appendChild(button); artifacts.appendChild(item);
   }
 }
 document.getElementById('issue').onclick=async()=>{

@@ -174,6 +174,9 @@ add_library(QtMusicMediaResolutionCore STATIC
     mediasourceresolver.h
     playablemedia.h
     playbackqueue.h
+    lan_connection/ilanrepresentationclient.h
+    lan_connection/lanrepresentationclient.cpp
+    lan_connection/lanrepresentationclient.h
 )
 
 target_link_libraries(QtMusicMediaResolutionCore
@@ -518,6 +521,17 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_qtmusic_lan_test(
         QtMusicLanCatalogTest
         tests/lan_connection/tst_lancatalogclient.cpp)
+
+    qt_add_executable(
+        QtMusicLanRepresentationResolutionTest
+        tests/lan_connection/tst_lanrepresentationresolution.cpp)
+    target_link_libraries(QtMusicLanRepresentationResolutionTest
+        PRIVATE Qt::Core Qt::Network Qt::Test
+                QtMusicLanConnectionCore QtMusicMediaResolutionCore)
+    target_include_directories(QtMusicLanRepresentationResolutionTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicLanRepresentationResolutionTest
+        COMMAND QtMusicLanRepresentationResolutionTest)
 
     qt_add_executable(
         QtMusicLanLibraryModelTest

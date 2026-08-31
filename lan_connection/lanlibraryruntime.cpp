@@ -22,7 +22,17 @@ QString fingerprintText(const QByteArray& digest)
     return groups.join(QLatin1Char(':'));
 }
 
-HostMediaTrack hostTrack(const LibraryTrack& track)
+QString normalizedQuality(const QString& value)
+{
+    const QString normalized = value.trimmed().toLower();
+    return normalized == QStringLiteral("high")
+            || normalized == QStringLiteral("data-saver")
+        ? normalized
+        : QStringLiteral("original");
+}
+
+HostMediaTrack hostTrack(const LibraryTrack& track,
+                         const QString& requestedQuality)
 {
     HostMediaTrack media;
     media.mediaId = track.assetId;
@@ -34,6 +44,7 @@ HostMediaTrack hostTrack(const LibraryTrack& track)
     media.coverUrl = track.coverUrl;
     media.lyricUrl = track.lyricUrl;
     media.quality = track.quality;
+    media.requestedQualityProfile = requestedQuality;
     media.durationMs = track.durationMs;
     media.fileSize = track.fileSize;
     media.contentType = track.contentType;
@@ -49,6 +60,8 @@ HostMediaTrack hostTrack(const LibraryTrack& track)
 LanLibraryRuntime::LanLibraryRuntime(
     ILanConnectionService* connectionService,
     LibraryCore* libraryCore,
+    const QString& preferredQualityProfile,
+    std::function<bool(const QString&)> preferenceWriter,
     QObject* parent)
     : QObject(parent)
     , m_connections(connectionService)
@@ -56,6 +69,9 @@ LanLibraryRuntime::LanLibraryRuntime(
     , m_catalog(connectionService
                     ? new LanCatalogClient(connectionService, 1, this)
                     : nullptr)
+    , m_preferredQualityProfile(
+          normalizedQuality(preferredQualityProfile))
+    , m_preferenceWriter(std::move(preferenceWriter))
 {
     qRegisterMetaType<LanLibrarySnapshot>();
     if (m_connections)
@@ -109,6 +125,7 @@ LanLibrarySnapshot LanLibraryRuntime::lanLibrarySnapshot() const
         && m_library->isReady();
     snapshot.activeServerId = m_activeServerId;
     snapshot.syncing = m_syncingServers.contains(m_activeServerId);
+    snapshot.preferredQualityProfile = m_preferredQualityProfile;
 
     QList<LibraryTrack> projected;
     QString libraryError;
@@ -123,7 +140,7 @@ LanLibrarySnapshot LanLibraryRuntime::lanLibrarySnapshot() const
     for (const LibraryTrack& track : projected)
     {
         LanLibraryTrack item;
-        item.media = hostTrack(track);
+        item.media = hostTrack(track, m_preferredQualityProfile);
         item.available = track.available;
         item.favorite = track.favorite;
         snapshot.tracks.append(item);
@@ -290,6 +307,25 @@ void LanLibraryRuntime::synchronize(const QString& serverId)
     {
         m_catalog->fetchChanges(serverId, revision);
     }
+}
+
+void LanLibraryRuntime::setPreferredQualityProfile(
+    const QString& profile)
+{
+    const QString normalized = normalizedQuality(profile);
+    if (normalized == m_preferredQualityProfile)
+    {
+        return;
+    }
+    if (m_preferenceWriter && !m_preferenceWriter(normalized))
+    {
+        setStatus(m_activeServerId,
+                  tr("无法保存局域网播放音质设置"));
+        publishSnapshot();
+        return;
+    }
+    m_preferredQualityProfile = normalized;
+    publishSnapshot();
 }
 
 QMetaObject::Connection LanLibraryRuntime::observeLanLibrary(

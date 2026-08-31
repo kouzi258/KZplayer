@@ -5,11 +5,13 @@ import type { DeviceRepository } from '../security/deviceRepository.js';
 import type { PairingService } from '../security/pairingService.js';
 import type { ServerIdentity } from '../security/securityTypes.js';
 import { adminPage } from './adminPage.js';
+import type { MediaRepresentation } from '../modules/representations/mediaRepresentation.js';
 
 export interface AdminContext {
   identity: ServerIdentity;
   devices: DeviceRepository;
   pairing: PairingService;
+  representations?: MediaRepresentation;
 }
 
 function isLoopback(address: string | undefined): boolean {
@@ -55,6 +57,30 @@ export function buildAdminApp(context: AdminContext) {
       return reply.code(404).send({ code: 404, message: 'device not found', payload: {} });
     }
     return ok({ deviceId, revoked: true });
+  });
+
+  app.get('/api/representations', async () => ok({
+    enabled: context.representations?.toolsReady() ?? false,
+    artifacts: (context.representations?.listArtifacts() ?? []).map((item) => ({
+      artifactKey: item.artifactKey,
+      mediaId: item.mediaId,
+      profile: item.profile,
+      fileSize: item.fileSize,
+      lastAccessedAt: item.lastAccessedAt,
+      pinned: item.pinned
+    }))
+  }));
+
+  app.post('/api/representations/:artifactKey/pin', async (request, reply) => {
+    if (!context.representations) {
+      return reply.code(503).send({ code: 503, message: 'representations unavailable', payload: {} });
+    }
+    const { artifactKey } = request.params as { artifactKey: string };
+    const body = (request.body ?? {}) as { pinned?: boolean };
+    if (!context.representations.setPinned(artifactKey, body.pinned !== false)) {
+      return reply.code(404).send({ code: 404, message: 'artifact not found', payload: {} });
+    }
+    return ok({ artifactKey, pinned: body.pinned !== false });
   });
 
   return { app, csrfToken };

@@ -31,6 +31,18 @@ export interface AppConfig {
   publicBaseUrl: string;
   serverIdentity: ServerIdentityConfig;
   mysql: MySqlConfig;
+  representations: {
+    enabled: boolean;
+    databasePath: string;
+    cacheDir: string;
+    ffmpegPath: string;
+    ffprobePath: string;
+    maxBytes: number;
+    minFreeBytes: number;
+    workers: number;
+    maxAttempts: number;
+    cleanupIntervalSeconds: number;
+  };
 }
 
 function env(name: string, fallback: string): string {
@@ -92,6 +104,19 @@ export function loadConfig(): AppConfig {
       database: env('QTMUSIC_MYSQL_DATABASE', 'qtmusic'),
       connectionLimit: numberEnv('QTMUSIC_MYSQL_CONNECTION_LIMIT', 10),
       repairDanglingLinks: boolEnv('QTMUSIC_MYSQL_REPAIR_DANGLING_LINKS', true)
+    },
+    representations: {
+      enabled: boolEnv('QTMUSIC_TRANSCODING_ENABLED', false),
+      databasePath: resolve(env('QTMUSIC_REPRESENTATIONS_DB', resolve(dataDir, 'representations.db'))),
+      cacheDir: resolve(env('QTMUSIC_REPRESENTATIONS_DIR', resolve(dataDir, 'representations'))),
+      ffmpegPath: env('QTMUSIC_FFMPEG_PATH', 'ffmpeg'),
+      ffprobePath: env('QTMUSIC_FFPROBE_PATH', 'ffprobe'),
+      maxBytes: Math.max(0, numberEnv('QTMUSIC_REPRESENTATIONS_MAX_BYTES', 20 * 1024 ** 3)),
+      minFreeBytes: Math.max(0, numberEnv('QTMUSIC_REPRESENTATIONS_MIN_FREE_BYTES', 2 * 1024 ** 3)),
+      workers: Math.max(1, numberEnv('QTMUSIC_TRANSCODING_WORKERS', 1)),
+      maxAttempts: Math.max(1, numberEnv('QTMUSIC_TRANSCODING_MAX_ATTEMPTS', 2)),
+      cleanupIntervalSeconds: Math.max(30, numberEnv(
+        'QTMUSIC_REPRESENTATIONS_CLEANUP_SECONDS', 30 * 60))
     }
   };
 }
