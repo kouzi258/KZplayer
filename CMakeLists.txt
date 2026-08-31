@@ -388,6 +388,10 @@ set(SOURCES
     plugincorepaths.h
     plugineventbus.cpp
     plugineventbus.h
+    capabilitybindingplanner.cpp
+    capabilitybindingplanner.h
+    dependencygraphalgorithms.cpp
+    dependencygraphalgorithms.h
     plugincontrolpage.cpp
     plugincontrolpage.h
     plugindependencyresolver.cpp
@@ -400,6 +404,8 @@ set(SOURCES
     pluginmanager.h
     plugincapability.cpp
     plugincapability.h
+    plugincapabilityregistry.cpp
+    plugincapabilityregistry.h
     pluginmetadata.h
     pluginmetadatareader.cpp
     pluginmetadatareader.h
@@ -672,6 +678,22 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         QtMusicDuplicateRequiredMetadataFixture
         QtMusicDuplicateOptionalMetadataFixture
         QtMusicDuplicateProvideMetadataFixture)
+
+    add_qtmusic_plugin_runtime_test(
+        QtMusicPluginDependencyResolverTest
+        tests/plugin_runtime/tst_plugindependencyresolver.cpp
+        plugincapability.cpp
+        plugincapability.h
+        plugincapabilityregistry.cpp
+        plugincapabilityregistry.h
+        capabilitybindingplanner.cpp
+        capabilitybindingplanner.h
+        dependencygraphalgorithms.cpp
+        dependencygraphalgorithms.h
+        plugindependencyresolver.cpp
+        plugindependencyresolver.h
+        pluginmetadata.h
+    )
 
     function(add_qtmusic_lan_test target source)
         qt_add_executable(${target} ${source})
