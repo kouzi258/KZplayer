@@ -5,6 +5,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 
 class BtForm;
@@ -30,6 +31,19 @@ public:
     bool unmount(const QString& pluginId);
     QWidget* show(const QString& pluginId);
 
+    bool prepareForQuiesce(const QString& pluginId,
+                           quint64 generation);
+    bool commitGeneration(const QString& pluginId,
+                          quint64 generation,
+                          IPluginWidget* pluginWidget,
+                          PluginNavigationPlacement placement);
+    bool restoreGeneration(const QString& pluginId,
+                           quint64 generation);
+    void showFailedFallback(const QString& pluginId,
+                            const QString& diagnostic);
+    bool hasLiveGenerationObjects(const QString& pluginId,
+                                  quint64 generation) const;
+
     bool contains(const QString& pluginId) const;
 
 signals:
@@ -39,9 +53,12 @@ signals:
 private:
     struct Entry
     {
-        QWidget* page = nullptr;
-        BtForm* button = nullptr;
+        QPointer<QWidget> page;
+        QPointer<QWidget> fallbackPage;
+        QPointer<QWidget> button;
         int pageId = -1;
+        quint64 committedGeneration = 0;
+        bool quiescing = false;
     };
 
     struct NavigationTarget
@@ -51,6 +68,12 @@ private:
     };
 
     void removeEntryButton(const Entry& entry);
+    QWidget* ensureFallback(const QString& pluginId, Entry& entry);
+    void updateNavigationButton(const QString& pluginId,
+                                Entry& entry,
+                                IPluginWidget* pluginWidget);
+    void destroyPluginPage(Entry& entry);
+    bool isOnOwnerThread() const;
     QString pluginIdForPageId(int pageId) const;
 
 private:

@@ -707,6 +707,23 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         interface/IPluginLifecycleParticipant.h
     )
 
+    qt_add_executable(
+        QtMusicPluginWidgetHostTest
+        tests/plugin_runtime/tst_pluginwidgethost.cpp
+        pluginwidgethost.cpp
+        pluginwidgethost.h
+        btform.cpp
+        btform.h
+    )
+    target_link_libraries(QtMusicPluginWidgetHostTest
+        PRIVATE Qt::Core Qt::Test Qt::Widgets QtMusicStyleRuntime)
+    target_include_directories(QtMusicPluginWidgetHostTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicPluginWidgetHostTest
+             COMMAND QtMusicPluginWidgetHostTest)
+    set_tests_properties(QtMusicPluginWidgetHostTest PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     function(add_qtmusic_lan_test target source)
         qt_add_executable(${target} ${source})
         target_link_libraries(${target}
