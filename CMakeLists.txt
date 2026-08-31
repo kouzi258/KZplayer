@@ -409,6 +409,8 @@ set(SOURCES
     pluginmetadata.h
     pluginmetadatareader.cpp
     pluginmetadatareader.h
+    pluginlifecyclesupervisor.cpp
+    pluginlifecyclesupervisor.h
     pluginpersistentstate.cpp
     pluginpersistentstate.h
     pluginwidgethost.cpp
@@ -464,6 +466,7 @@ set(SOURCES
     interface/IPlaylistLibrary.h
     interface/PlaylistLibraryTypes.h
     interface/IPluginWidgetPresentation.h
+    interface/IPluginLifecycleParticipant.h
 )
 
 # Only include WebSocket client if Qt6WebSockets is available
@@ -693,6 +696,15 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         plugindependencyresolver.cpp
         plugindependencyresolver.h
         pluginmetadata.h
+    )
+
+    add_qtmusic_plugin_runtime_test(
+        QtMusicPluginLifecycleSupervisorTest
+        tests/plugin_runtime/tst_pluginlifecyclesupervisor.cpp
+        tests/plugin_runtime/fakepluginlifecycle.h
+        pluginlifecyclesupervisor.cpp
+        pluginlifecyclesupervisor.h
+        interface/IPluginLifecycleParticipant.h
     )
 
     function(add_qtmusic_lan_test target source)
