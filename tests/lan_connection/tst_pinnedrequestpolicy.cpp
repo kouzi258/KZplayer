@@ -1,6 +1,7 @@
 #include "lan_connection/pinnedrequestpolicy.h"
 
 #include <QNetworkRequest>
+#include <QSslSocket>
 #include <QTest>
 
 class PinnedRequestPolicyTest final : public QObject
@@ -26,6 +27,8 @@ void PinnedRequestPolicyTest::appliesBearerHeaderForValidContext()
     QCOMPARE(
         request.rawHeader(QByteArrayLiteral("Authorization")),
         QByteArrayLiteral("Bearer test-token"));
+    QCOMPARE(request.sslConfiguration().peerVerifyMode(),
+             QSslSocket::VerifyNone);
 }
 
 void PinnedRequestPolicyTest::ignoresIncompleteContext()

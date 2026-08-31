@@ -3,7 +3,10 @@
 
 #include "lan_connection/lanconnectiontypes.h"
 
+#include <functional>
 #include <QtPlugin>
+
+class QObject;
 
 class ILanConnectionService
 {
@@ -20,6 +23,11 @@ public:
                       bool acceptObservedFingerprint) = 0;
     virtual void forget(const QString& serverId) = 0;
     virtual LanRequestContext requestContext(const QString& serverId) const = 0;
+    virtual QByteArray observedFingerprint(const QString& serverId) const = 0;
+    virtual QString statusMessage(const QString& serverId) const = 0;
+    virtual void observe(
+        QObject* context,
+        std::function<void()> observer) = 0;
 };
 
 #define ILANCONNECTIONSERVICE_IID \

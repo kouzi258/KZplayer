@@ -12,7 +12,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "test:catalog": "tsx --test tests/mediaCatalogRepository.test.ts tests/mediaCatalogScanner.test.ts",
-    "test:range": "tsx --test tests/byteRangeParser.test.ts"
+    "test:range": "tsx --test tests/byteRangeParser.test.ts",
+    "smoke:lan": "tsx scripts/smokeLanConnection.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.0.1",

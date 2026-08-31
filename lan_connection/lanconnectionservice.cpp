@@ -11,7 +11,9 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QSslConfiguration>
 #include <QSslError>
+#include <QSslSocket>
 #include <QSysInfo>
 #include <QUuid>
 
@@ -183,8 +185,12 @@ void LanConnectionService::connectToServer(
         return;
     }
     const QUrl base = candidate.addresses.first();
-    QNetworkReply* reply = m_network->get(
-        QNetworkRequest(endpoint(base, QStringLiteral("/connection/info"))));
+    QNetworkRequest request(
+        endpoint(base, QStringLiteral("/connection/info")));
+    QSslConfiguration ssl = request.sslConfiguration();
+    ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
+    request.setSslConfiguration(ssl);
+    QNetworkReply* reply = m_network->get(request);
     PendingRequest pending;
     pending.operation = Operation::Information;
     pending.candidateId = serverId;
@@ -203,8 +209,7 @@ void LanConnectionService::connectToServer(
 
 void LanConnectionService::guardTls(QNetworkReply* reply)
 {
-    connect(reply, &QNetworkReply::sslErrors,
-            this, [this, reply](const QList<QSslError>&) {
+    const auto verify = [this, reply](bool ignoreErrors) {
         auto found = m_pending.find(reply);
         if (found == m_pending.end())
         {
@@ -215,19 +220,33 @@ void LanConnectionService::guardTls(QNetworkReply* reply)
         if (found->expectedFingerprint.isEmpty())
         {
             found->observedFingerprint = digest;
-            reply->ignoreSslErrors();
+            if (ignoreErrors)
+            {
+                reply->ignoreSslErrors();
+            }
             return;
         }
         if (sameDigest(found->expectedFingerprint, digest))
         {
             found->observedFingerprint = digest;
-            reply->ignoreSslErrors();
+            if (ignoreErrors)
+            {
+                reply->ignoreSslErrors();
+            }
             return;
         }
         setState(found->candidateId,
                  LanConnectionState::CertificateMismatch,
                  tr("服务器证书与已固定指纹不一致"));
         reply->abort();
+    };
+    connect(reply, &QNetworkReply::sslErrors,
+            this, [verify](const QList<QSslError>&) {
+        verify(true);
+    });
+    connect(reply, &QNetworkReply::encrypted,
+            this, [verify]() {
+        verify(false);
     });
 }
 
@@ -341,6 +360,9 @@ void LanConnectionService::pair(
     QNetworkRequest request(endpoint(
         candidate.addresses.first(),
         QStringLiteral("/connection/pair")));
+    QSslConfiguration ssl = request.sslConfiguration();
+    ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
+    request.setSslConfiguration(ssl);
     request.setHeader(QNetworkRequest::ContentTypeHeader,
                       QStringLiteral("application/json"));
     QNetworkReply* reply = m_network->post(
@@ -385,12 +407,47 @@ LanRequestContext LanConnectionService::requestContext(
             credential.certificateSha256};
 }
 
+QByteArray LanConnectionService::observedFingerprint(
+    const QString& serverId) const
+{
+    return m_observedFingerprints.value(serverId);
+}
+
+QString LanConnectionService::statusMessage(
+    const QString& serverId) const
+{
+    return m_statusMessages.value(serverId);
+}
+
+void LanConnectionService::observe(
+    QObject* context,
+    std::function<void()> observer)
+{
+    if (!context || !observer)
+    {
+        return;
+    }
+    connect(this, &LanConnectionService::candidatesChanged,
+            context, observer);
+    connect(this, &LanConnectionService::connectionStateChanged,
+            context,
+            [observer](const QString&, LanConnectionState, const QString&) {
+        observer();
+    });
+    connect(this, &LanConnectionService::observedFingerprintChanged,
+            context,
+            [observer](const QString&, const QByteArray&) {
+        observer();
+    });
+}
+
 void LanConnectionService::setState(
     const QString& serverId,
     LanConnectionState value,
     const QString& message)
 {
     m_states.insert(serverId, value);
+    m_statusMessages.insert(serverId, message);
     emit connectionStateChanged(serverId, value, message);
 }
 
@@ -420,4 +477,21 @@ LanRequestContext DisabledLanConnectionService::requestContext(
     const QString&) const
 {
     return {};
+}
+
+QByteArray DisabledLanConnectionService::observedFingerprint(
+    const QString&) const
+{
+    return {};
+}
+
+QString DisabledLanConnectionService::statusMessage(
+    const QString&) const
+{
+    return QStringLiteral("局域网功能已禁用");
+}
+
+void DisabledLanConnectionService::observe(
+    QObject*, std::function<void()>)
+{
 }

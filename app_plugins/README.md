@@ -40,6 +40,7 @@ Hot reload is enabled by default. The host loads plugins from a shadow copy in `
 The first migrated built-in feature plugin is:
 
 - `qt_music.playlist`: the playlist module. It is built by the `QtMusicPlaylistPlugin` CMake target and copied into the app `app_plugins` directory after build.
+- `qt_music.lan_library`: the trusted LAN catalog page. It consumes the host-owned `network.lan-connection` capability and delegates playback, downloads, and favorites back to the host.
 
 Feature plugins that provide UI should implement both `IBasePlugin` and `IPluginWidget`. The host creates an entry in the extension area when the plugin starts, and removes it before the plugin stops or unloads.
 

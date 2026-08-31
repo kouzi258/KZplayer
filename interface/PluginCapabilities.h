@@ -15,6 +15,8 @@ inline const QString AudioOutput =
     QStringLiteral("media.audio-output");
 inline const QString PlaylistLibrary =
     QStringLiteral("library.playlists");
+inline const QString LanLibrary =
+    QStringLiteral("network.lan-connection");
 
 }
 

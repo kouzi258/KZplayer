@@ -59,5 +59,5 @@ void UserTaskCoreTest::dispatchesByPriority()
     QCOMPARE(store.nextQueued().taskId, QStringLiteral("high"));
 }
 
-QTEST_MAIN(UserTaskCoreTest)
+QTEST_GUILESS_MAIN(UserTaskCoreTest)
 #include "tst_usertaskcore.moc"

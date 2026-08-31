@@ -1,5 +1,9 @@
 #include "qtmusic.h"
 #include "library_core/librarycore.h"
+#include "lan_connection/lanconnectionservice.h"
+#include "lan_connection/lancredentialstore.h"
+#include "lan_connection/lanlibraryruntime.h"
+#include "interface/ILanConnectionService.h"
 #include "runtimeconfig.h"
 #include "themehelper.h"
 #include "user_data/userdatabootstrap.h"
@@ -16,6 +20,8 @@
 #include <QFile>
 #include <QTextStream>
 #include <QDateTime>
+
+#include <memory>
 #if __has_include("m_mylog.h")
 //#include "m_mylog.h"
 #define QtMusic_HAS_MYLOG 0
@@ -264,7 +270,44 @@ int main(int argc, char *argv[])
         }
     }
 
-    QtMusic w(activeLibraryCore);
+    std::unique_ptr<LanConnectionService> lanConnection;
+    std::unique_ptr<DisabledLanConnectionService> disabledLanConnection;
+    ILanConnectionService* activeLanConnection = nullptr;
+    if (QtMusicRuntime::lanFeaturesEnabled() && activeLibraryCore)
+    {
+        std::unique_ptr<ILanCredentialStore> credentialStore;
+#ifdef Q_OS_WIN
+        credentialStore = std::make_unique<DpapiLanCredentialStore>(
+            QDir(userDataResult.paths.root)
+                .filePath(QStringLiteral("credentials/lan")));
+#else
+        credentialStore = std::make_unique<EphemeralLanCredentialStore>();
+#endif
+        lanConnection = std::make_unique<LanConnectionService>(
+            std::move(credentialStore),
+            QtMusicRuntime::lanProtocolVersion());
+        activeLanConnection = lanConnection.get();
+    }
+    else
+    {
+        disabledLanConnection =
+            std::make_unique<DisabledLanConnectionService>();
+        activeLanConnection = disabledLanConnection.get();
+    }
+
+    LanLibraryRuntime lanLibraryRuntime(
+        activeLanConnection,
+        activeLibraryCore);
+    const QString manualLanAddress =
+        QtMusicRuntime::lanManualAddress();
+    if (!manualLanAddress.isEmpty())
+    {
+        lanLibraryRuntime.addManualAddress(manualLanAddress);
+    }
+
+    QtMusic w(activeLibraryCore,
+              activeLanConnection,
+              &lanLibraryRuntime);
     w.show();
 
 #if QtMusic_HAS_MYLOG

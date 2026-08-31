@@ -85,6 +85,11 @@ QString jsonText(const QJsonObject& value)
     return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
 }
 
+QString nonNullText(const QString& value)
+{
+    return value.isNull() ? QStringLiteral("") : value;
+}
+
 QJsonObject jsonObject(const QVariant& value)
 {
     return QJsonDocument::fromJson(value.toByteArray()).object();
@@ -188,7 +193,7 @@ bool UserTaskStore::insert(const UserTaskSnapshot& task, QString* errorMessage)
     query.addBindValue(jsonText(task.payload));
     query.addBindValue(jsonText(task.checkpoint));
     query.addBindValue(jsonText(task.result));
-    query.addBindValue(task.error);
+    query.addBindValue(nonNullText(task.error));
     query.addBindValue(task.createdAt);
     query.addBindValue(task.updatedAt);
     if (query.exec())
@@ -218,7 +223,7 @@ bool UserTaskStore::update(const UserTaskSnapshot& task, QString* errorMessage)
     query.addBindValue(jsonText(task.payload));
     query.addBindValue(jsonText(task.checkpoint));
     query.addBindValue(jsonText(task.result));
-    query.addBindValue(task.error);
+    query.addBindValue(nonNullText(task.error));
     query.addBindValue(task.updatedAt.isEmpty() ? nowUtc() : task.updatedAt);
     query.addBindValue(task.taskId);
     if (query.exec())

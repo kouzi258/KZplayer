@@ -15,6 +15,9 @@ public:
     void pair(const QString&, const QString&, bool) override {}
     void forget(const QString&) override {}
     LanRequestContext requestContext(const QString&) const override { return context; }
+    QByteArray observedFingerprint(const QString&) const override { return {}; }
+    QString statusMessage(const QString&) const override { return {}; }
+    void observe(QObject*, std::function<void()>) override {}
 
     QList<LanServerCandidate> values;
     LanConnectionState currentState = LanConnectionState::Offline;

@@ -1,0 +1,64 @@
+#ifndef LANLIBRARYPLUGIN_H
+#define LANLIBRARYPLUGIN_H
+
+#include "interface/IBasePlugin.h"
+#include "interface/IPluginWidget.h"
+#include "interface/IPluginWidgetPresentation.h"
+
+#include <QObject>
+#include <QPointer>
+
+class ILanLibraryService;
+class LanLibraryPage;
+
+class LanLibraryPlugin final
+    : public QObject,
+      public IBasePlugin,
+      public IPluginWidget,
+      public IPluginWidgetPresentation
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(
+        IID IBASEPLUGIN_IID
+        FILE "lanlibraryplugin.json")
+    Q_INTERFACES(
+        IBasePlugin
+        IPluginWidget
+        IPluginWidgetPresentation)
+
+public:
+    explicit LanLibraryPlugin(QObject* parent = nullptr);
+    ~LanLibraryPlugin() override;
+
+    QString name() const override;
+    QString version() const override;
+    QString description() const override;
+    QString author() const override;
+    void setCore(IBasePlugin* core) override;
+    IBasePlugin* core() const override;
+    QStringList dependencies() const override;
+    IBaseEventBus* eventManager() const override;
+    IDatabaseManager* databaseManager() const override;
+    ILogManager* logManager() const override;
+    IHttpClientManager* httpClientManager() const override;
+    IConfigManager* configManager() const override;
+    IThemeManager* themeManager() const override;
+    IUserSessionService* userSessionService() const override;
+    IHostMediaActions* hostMediaActions() const override;
+    bool initialize() override;
+    bool startPlugin() override;
+    bool stopPlugin() override;
+    void cleanup() override;
+
+    QWidget* widget() const override;
+    QString widgetTitle() const override;
+    QIcon widgetIcon() const override;
+    QString widgetIconStem() const override;
+
+private:
+    IBasePlugin* m_core = nullptr;
+    ILanLibraryService* m_service = nullptr;
+    QPointer<LanLibraryPage> m_page;
+};
+
+#endif // LANLIBRARYPLUGIN_H

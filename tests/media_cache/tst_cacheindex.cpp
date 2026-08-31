@@ -119,6 +119,6 @@ void CacheIndexTest::rejectsExternalManifestPath()
     QVERIFY(!index.upsert(invalid));
 }
 
-QTEST_APPLESS_MAIN(CacheIndexTest)
+QTEST_GUILESS_MAIN(CacheIndexTest)
 
 #include "tst_cacheindex.moc"

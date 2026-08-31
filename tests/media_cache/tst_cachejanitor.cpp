@@ -86,6 +86,6 @@ void CacheJanitorTest::
     QVERIFY(found);
 }
 
-QTEST_APPLESS_MAIN(CacheJanitorTest)
+QTEST_GUILESS_MAIN(CacheJanitorTest)
 
 #include "tst_cachejanitor.moc"

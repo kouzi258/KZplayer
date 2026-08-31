@@ -42,6 +42,8 @@ QString playbackTimeText(qint64 milliseconds)
 void QtMusic::initPlayer()
 {
     playbackCoordinator = new PlaybackCoordinator(this);
+    playbackCoordinator->setLanConnectionService(
+        lanConnectionService);
     if (auto* vlcBackend = qobject_cast<VlcPlaybackBackend*>(
             playbackCoordinator->playbackBackend()))
     {

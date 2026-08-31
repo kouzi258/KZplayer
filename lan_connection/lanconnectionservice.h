@@ -40,6 +40,13 @@ public:
     void forget(const QString& serverId) override;
     LanRequestContext requestContext(
         const QString& serverId) const override;
+    QByteArray observedFingerprint(
+        const QString& serverId) const override;
+    QString statusMessage(
+        const QString& serverId) const override;
+    void observe(
+        QObject* context,
+        std::function<void()> observer) override;
 
 signals:
     void candidatesChanged();
@@ -86,6 +93,7 @@ private:
     QHash<QString, LanServerCandidate> m_candidates;
     QHash<QString, LanServerCredential> m_credentials;
     QHash<QString, LanConnectionState> m_states;
+    QHash<QString, QString> m_statusMessages;
     QHash<QString, QByteArray> m_observedFingerprints;
     QHash<QNetworkReply*, PendingRequest> m_pending;
 };
@@ -109,6 +117,10 @@ public:
               bool acceptObservedFingerprint) override;
     void forget(const QString& serverId) override;
     LanRequestContext requestContext(const QString& serverId) const override;
+    QByteArray observedFingerprint(const QString& serverId) const override;
+    QString statusMessage(const QString& serverId) const override;
+    void observe(QObject* context,
+                 std::function<void()> observer) override;
 };
 
 #endif // LANCONNECTIONSERVICE_H

@@ -1,17 +1,99 @@
-# QtMusic Demo
+# QtMusic / Kzplayer
 
-## Hybrid HTTP Media Cache
+QtMusic 是一个基于 Qt 6 Widgets 和 LibVLC 的本地优先音乐播放器。宿主负责播放、
+资料库、下载与缓存；歌单、主题、在线音乐等可拆卸功能通过动态插件接入。
 
-Eligible HTTP audio is streamed through a private loopback gateway backed by a
-64 MiB memory LRU and a persistent 2 GiB chunk store by default. The cache uses
-512 KiB chunks, verifies stored chunks, supports completed-entry offline
-fallback, prefetches the next track, and evicts expired or least-recently-used
-entries without exposing origin URLs or credentials in its manifest, index, or
-diagnostics.
+当前项目仍处于第一版开发阶段。建议先以本地播放器使用，再按需要启用插件或部署
+局域网服务。公共互联网音乐平台、云同步和远程管理尚未达到生产可用状态。
 
-The feature is configured in `config.ini`:
+## 当前支持状态
+
+| 能力 | 状态 | 说明 |
+| --- | --- | --- |
+| 本地导入、目录扫描、播放、收藏、历史 | 可用 | 使用新的 `LibraryCore` 和宿主播放链路 |
+| 歌单 | 可用 | `qt_music.playlist` 插件，默认启用 |
+| 主题切换 | 可用 | `qt_music.theme_switcher` 插件，默认启用 |
+| 在线音乐页面 | 预览可用 | `qt_music.online_music` 插件，默认禁用，需要兼容的在线 API |
+| HTTP 分片缓存、离线回退、下一首预取 | 可用 | 由宿主统一持有，插件不会创建第二套缓存 |
+| 局域网目录、配对、证书固定、Range 流媒体 | 自动验收通过 | `qt_music.lan_library` 默认启用；宿主持有连接、曲库、播放和缓存 |
+| 上传、站内信 | 延期 | DLL 仍可构建，但默认禁用且不进入主导航 |
+| 公网生产部署 | 实验性 | 可部署测试服务，不建议直接对公众开放 |
+
+架构范围和实施顺序以 [执行基线](docs/execution-baseline.md) 为准。
+
+## 目录概览
+
+```text
+QtMusic/
+|- CMakeLists.txt                 Qt 客户端和内置插件构建入口
+|- config.example.ini            客户端运行配置模板
+|- app_plugins/                  应用插件投放目录说明
+|- interface/                    插件和宿主能力接口
+|- plugins/                      内置插件源码
+|- playback*, media_cache/       播放协调与统一媒体缓存
+|- library_core/                 本地资料库
+|- lan_connection/               局域网发现、配对和鉴权 Core
+|- QtMusicServerFastify/         Fastify + TypeScript 服务端
+`- docs/                         设计、接口和阶段文档
+```
+
+## 构建客户端
+
+### 依赖
+
+- Windows 10/11，当前主要开发平台
+- Qt 6.5 或更高版本，MSVC 2022 64 位套件
+- CMake 3.19 或更高版本
+- Visual Studio 2022 C++ 工具链
+- 项目自带的 `VLC/` 开发与运行文件
+- 可选：Qt WebSockets、Qt Multimedia、Qt Test
+
+最省事的方式是用 Qt Creator 打开根目录的 `CMakeLists.txt`，选择 MSVC 2022 64 位
+Kit，然后构建 `Release`。命令行示例：
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+  -DCMAKE_PREFIX_PATH="C:\Qt\6.9.3\msvc2022_64"
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+将 `CMAKE_PREFIX_PATH` 改成自己的 Qt 安装目录。构建会同时生成客户端和五个内置
+插件，并把插件复制到可执行文件附近的 `app_plugins` 目录。VLC DLL 和 VLC 的
+`plugins` 目录也由 CMake 复制；不要把 QtMusic 插件放进 VLC 的 `plugins` 目录。
+
+## 本地使用
+
+1. 启动 `QtMusic.exe`。
+2. 点击左下角“导入”，选择单个文件或目录。
+3. 单文件导入默认复制到受管音乐目录；目录导入由资料库任务在后台核对。
+4. 双击歌曲或点击“播放全部”开始播放。
+5. 点击底部封面或“词”进入宿主级沉浸播放页；有同名或关联的 LRC 时会同步歌词。
+6. 删除资料库项目时，可选择只删除索引或同时删除实际文件。
+
+本地播放不依赖服务器、网络插件或媒体缓存。网络不可用时，已完整缓存的在线媒体
+仍可离线回退播放。
+
+## 客户端配置
+
+复制模板：
+
+```powershell
+Copy-Item config.example.ini config.ini
+```
+
+`config.ini` 已被 Git 忽略。客户端按以下顺序查找它：
+
+1. 当前工作目录；
+2. `QtMusic.exe` 所在目录；
+3. 可执行文件目录的上一级。
+
+默认配置关闭网络功能：
 
 ```ini
+[Features]
+NetworkEnabled=false
+
 [MediaCache]
 Enabled=true
 DiskLimitMiB=2048
@@ -24,154 +106,365 @@ CleanupIntervalMinutes=30
 RootPath=
 ```
 
-Set `Enabled=false` to return HTTP playback to the direct URL path. Existing
-cache files are retained, so this is a behavior-preserving rollback.
+`RootPath` 留空时使用操作系统缓存目录。关闭缓存只会让 HTTP 播放回到直连路径，
+不会删除已有缓存。
 
-QtMusic 是一个基于 Qt Widgets 的音乐客户端 Demo，当前包含本地音乐、在线音乐馆、搜索、推荐、收藏、下载、上传、站内信和歌单等模块。
+## 部署 Fastify 服务端
 
-## 搜索功能
+服务端位于 `QtMusicServerFastify/`。它提供 HTTPS、设备配对、媒体目录、搜索、
+HTTP Range、上传、收藏、标签、歌单、站内信和 WebSocket 路由。
 
-顶部搜索框现在只搜索服务器音乐，不混入本地音乐。用户在搜索框输入关键词并按回车后，客户端会切换到隐藏的搜索结果页，页面风格复用音乐馆列表。
+媒体目录和设备安全库使用 SQLite；用户、收藏、歌单、标签等业务数据默认使用
+MySQL。服务端启动时会创建需要的表。
 
-### 客户端请求
+### 安装与构建
 
-```http
-GET /search?keyword={keyword}&q={keyword}&limit=30&offset=0
-Accept: application/json
-Authorization: Bearer <token>   # 可选，登录后携带
+需要 Node.js 20 或更高版本，以及 `pnpm`：
+
+```powershell
+cd QtMusicServerFastify
+corepack enable
+pnpm install
+pnpm typecheck
+pnpm test
+pnpm build
 ```
 
-`keyword` 和 `q` 会同时传递，服务器实现时任选其一即可。
+本地快速试运行可以不用 MySQL：
 
-### 推荐响应格式
-
-```json
-{
-  "code": 0,
-  "message": "ok",
-  "payload": {
-    "list": [
-      {
-        "music_id": "song_001",
-        "title": "歌曲名",
-        "artist": "歌手",
-        "album": "专辑",
-        "duration": 240000,
-        "stream_url": "/media/song_001.mp3",
-        "download_url": "/download/song_001",
-        "cover_url": "/covers/song_001.jpg",
-        "lyric_url": "/lyrics/song_001.lrc",
-        "quality": "320k"
-      }
-    ]
-  }
-}
+```powershell
+$env:QTMUSIC_STORAGE_DRIVER="json"
+$env:QTMUSIC_SERVER_HOST="127.0.0.1"
+$env:QTMUSIC_PUBLIC_BASE_URL="https://127.0.0.1:9001"
+pnpm start
 ```
 
-客户端兼容 `payload.list`、`payload.items`、`payload.results`，也兼容顶层 `list/items/results`。字段名优先沿用音乐馆接口。
+首次启动会在 `data/tls/` 自动生成自签名证书，并创建稳定的服务器 ID。不要在更新
+程序时删除 `data/server-id`、`data/tls/` 或 `data/devices.db`，否则客户端会把它视为
+新服务器或报告证书指纹变化。
 
-搜索结果支持：
+### MySQL 初始化
 
-- 双击播放
-- 播放全部
-- 收藏
-- 下载
-- 添加到歌单
-
-## 推荐页
-
-推荐页暂时保留原有图片卡片布局，但推荐卡片不再只是装饰。用户点击推荐图片后，客户端会把卡片文字作为关键词调用搜索功能，并进入搜索结果页。
-
-当前内置常见词条包括：
-
-- 华语流行
-- 新歌
-- 治愈
-- 古风
-- 摇滚
-- 民谣
-- 电子
-- 轻音乐
-- 影视原声
-- 粤语
-- 欧美
-- 日语
-- 夜晚
-- 学习
-- 运动
-- 怀旧
-- 周杰伦
-- 林俊杰
-- 陈奕迅
-- Taylor Swift
-- 纯音乐
-- 钢琴
-- 说唱
-- 独立音乐
-
-这些词条目前由客户端内置。后续如果服务器提供主题接口，可以把推荐页改为从服务器加载主题卡片。
-
-## 推荐主题 API 建议
-
-推荐页未来可以请求主题列表：
-
-```http
-GET /themes
-```
-
-```json
-{
-  "code": 0,
-  "payload": {
-    "themes": [
-      {
-        "theme_key": "chinese_pop",
-        "title": "华语流行",
-        "keyword": "华语流行",
-        "cover_url": "/covers/themes/chinese_pop.jpg",
-        "sort_order": 10
-      }
-    ]
-  }
-}
-```
-
-点击主题时，当前客户端可以继续使用 `/search`：
-
-```http
-GET /search?keyword=华语流行
-```
-
-等服务器主题数据成熟后，也可以新增精准主题结果接口：
-
-```http
-GET /themes/{theme_key}/music?limit=30&offset=0
-```
-
-## 服务器表结构建议
-
-不建议把主题字段直接塞进歌曲表或客户端 `Music` 类。主题和歌曲是多对多关系，推荐服务器侧使用关联表。
+生产或长期运行建议使用 MySQL 8。数据库可以位于同机，也可以位于私有网络中的
+独立数据库主机。不要把 3306 端口直接开放到公网。
 
 ```sql
-CREATE TABLE theme (
-  theme_key TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
-  keyword TEXT,
-  cover_url TEXT,
-  description TEXT,
-  sort_order INTEGER DEFAULT 0,
-  enabled INTEGER DEFAULT 1,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE music_theme (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  music_id TEXT NOT NULL,
-  theme_key TEXT NOT NULL,
-  weight INTEGER DEFAULT 0,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(music_id, theme_key)
-);
+CREATE DATABASE qtmusic CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'qtmusic'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-long-password';
+GRANT ALL PRIVILEGES ON qtmusic.* TO 'qtmusic'@'127.0.0.1';
+FLUSH PRIVILEGES;
 ```
 
-这样可以让一首歌属于多个主题，也能在推荐页按主题权重排序。
+数据库不在本机时，把 `127.0.0.1` 改成服务端的私网地址，并同时限制防火墙来源。
+配置账号需要具有创建、修改项目表的权限。
+
+复制环境变量模板：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+关键变量：
+
+```dotenv
+QTMUSIC_SERVER_HOST=0.0.0.0
+QTMUSIC_SERVER_PORT=9001
+QTMUSIC_PUBLIC_BASE_URL=https://192.168.1.20:9001
+QTMUSIC_SERVER_NAME=Home Music Library
+QTMUSIC_DATA_DIR=data
+QTMUSIC_ADMIN_PORT=9002
+QTMUSIC_MDNS_ENABLED=true
+
+QTMUSIC_STORAGE_DRIVER=mysql
+QTMUSIC_MYSQL_HOST=127.0.0.1
+QTMUSIC_MYSQL_PORT=3306
+QTMUSIC_MYSQL_USER=qtmusic
+QTMUSIC_MYSQL_PASSWORD=replace-with-a-long-password
+QTMUSIC_MYSQL_DATABASE=qtmusic
+```
+
+服务端不会自动读取 `.env`。构建后使用 Node 的环境文件参数启动：
+
+```powershell
+node --env-file=.env dist/main.js
+```
+
+将音频放入 `data/music/`。扫描器会递归发现 `.aac`、`.flac`、`.m4a`、`.mp3`、
+`.mpga`、`.ogg`、`.wav` 和 `.wma`。默认每 30 秒核对一次；`歌手 - 歌名.mp3`
+会提取出歌手和歌名，父目录名作为专辑名。
+
+### 服务检查与配对
+
+公开的健康和连接信息接口不需要设备令牌：
+
+```powershell
+curl.exe -k https://127.0.0.1:9001/health
+curl.exe -k https://127.0.0.1:9001/connection/info
+```
+
+管理页只监听服务端本机回环地址：
+
+```text
+http://127.0.0.1:9002/
+```
+
+在管理页生成六位配对码。配对码有效期五分钟且只能使用一次。客户端完成配对后，
+服务端会签发设备令牌；除健康、连接信息和配对接口外，其余接口都要求：
+
+```http
+Authorization: Bearer <device-token>
+```
+
+需要脱离客户端诊断配对接口时，也可以用 API 调试工具调用
+`POST /connection/pair`，请求体为：
+
+```json
+{
+  "code": "123456",
+  "deviceId": "my-desktop",
+  "displayName": "My Desktop",
+  "protocolVersion": 1
+}
+```
+
+### 局域网部署
+
+局域网服务器推荐配置：
+
+```dotenv
+QTMUSIC_SERVER_HOST=0.0.0.0
+QTMUSIC_PUBLIC_BASE_URL=https://192.168.1.20:9001
+QTMUSIC_MDNS_ENABLED=true
+QTMUSIC_ADMIN_PORT=9002
+```
+
+只开放 `9001/TCP` 给可信局域网。`9002/TCP` 不需要开放，因为管理页始终只监听
+`127.0.0.1`。mDNS 用于自动发现；发现不可用时，客户端 Core 支持手动地址。
+
+客户端 `config.ini` 中启用 LAN；mDNS 不可用时可填写固定地址：
+
+```ini
+[Lan]
+Enabled=true
+ProtocolVersion=1
+ManualAddress=https://192.168.1.20:9001
+```
+
+启动客户端后，“在线音乐”区域会出现“局域网音乐”。选择服务器并连接；首次连接时，
+在服务端本机管理页生成六位配对码，核对客户端显示的 SHA-256 指纹后输入配对码并
+确认指纹。配对成功后客户端会同步目录，歌曲仍交给宿主唯一的 Playback Coordinator、
+分片缓存、下载任务和收藏投影处理。
+
+Windows 设备凭据使用 DPAPI 加密后保存在用户数据目录；插件本身不接触设备令牌、
+宿主数据库、VLC 或媒体缓存。忘记服务器会删除本机信任凭据并把对应远端投影标记为
+离线，不会误删本地歌曲。
+
+在服务器本机管理页可以撤销已配对设备。撤销后该设备必须在客户端忘记服务器并重新
+配对，不能复用旧令牌。服务器证书确实发生轮换时，也必须先核对新证书来源，再执行
+“忘记服务器 -> 重新配对”；客户端不会静默接受变化后的证书指纹。
+
+部署后可运行独立进程验收脚本，检查 HTTPS 配对、证书指纹、目录、HEAD 和 Range：
+
+```powershell
+cd QtMusicServerFastify
+pnpm build
+pnpm smoke:lan
+```
+
+该脚本使用临时数据目录和随机本机端口，不会修改正式服务器数据。
+
+### 远端服务器部署
+
+远端部署目前适合个人测试、VPN 或受控私网，不建议直接面向公网用户。推荐做法：
+
+1. 使用固定域名或固定 VPN 地址。
+2. 设置 `QTMUSIC_MDNS_ENABLED=false`。
+3. 只开放 HTTPS 服务端口，保持管理端口和 MySQL 不对外。
+4. 使用真实 TLS 证书，并把证书和私钥路径写入环境变量。
+5. 持久化整个数据目录和 MySQL，并定期备份。
+
+```dotenv
+QTMUSIC_SERVER_HOST=0.0.0.0
+QTMUSIC_SERVER_PORT=9001
+QTMUSIC_PUBLIC_BASE_URL=https://music.example.com:9001
+QTMUSIC_MDNS_ENABLED=false
+QTMUSIC_TLS_CERT_PATH=/etc/qtmusic/tls/fullchain.pem
+QTMUSIC_TLS_KEY_PATH=/etc/qtmusic/tls/privkey.pem
+QTMUSIC_DATA_DIR=/var/lib/qtmusic
+```
+
+Linux 上可以交给 systemd：
+
+```ini
+[Unit]
+Description=QtMusic Server
+After=network-online.target mysql.service
+
+[Service]
+Type=simple
+User=qtmusic
+WorkingDirectory=/opt/qtmusic/server
+EnvironmentFile=/etc/qtmusic/server.env
+ExecStart=/usr/bin/node /opt/qtmusic/server/dist/main.js
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+如果前面放反向代理，必须保证客户端看到的证书与服务端公布并固定的证书一致。
+当前更适合直接提供 TLS，或使用四层 TCP/TLS 透传；不要直接在普通 HTTP 反代层终止
+TLS，否则证书指纹固定会失配。
+
+需要持久化和备份的内容：
+
+- `QTMUSIC_DATA_DIR/music/`、`uploads/`、`covers/`、`lyrics/`；
+- `catalog.db`、`devices.db`、`server-id` 和 `tls/`；
+- MySQL 的 `qtmusic` 数据库。
+
+## 使用在线播放插件
+
+在线音乐插件是可拆卸的目录与 UI Adapter。实际播放、Range 请求、缓存、下载落盘和
+收藏投影仍由宿主执行，插件不会持有独立播放器或缓存。
+
+对兼容的在线 API，编辑客户端 `config.ini`：
+
+```ini
+[Features]
+NetworkEnabled=true
+
+[Network]
+MediaBaseUrl=https://music.example.com/media
+WebSocketUrl=wss://music.example.com/ws
+UploadUrl=https://music.example.com/upload
+MailboxBaseUrl=https://music.example.com
+```
+
+然后启动客户端，点击右上角齿轮进入插件管理，启用
+`qt_music.online_music`。启用后“音乐馆”会出现在“在线音乐”区域，支持目录、搜索、
+播放、下载、收藏和添加到歌单。
+
+在线 API 至少需要提供：
+
+- `GET <MediaBaseUrl>/list`
+- `GET <MediaBaseUrl>/search?keyword=...&limit=...&offset=...`
+- 返回项目中的 `stream_url`、`download_url`、`cover_url`、`lyric_url`
+- 流媒体最好支持 `HEAD`、`Range`、`ETag` 和 `Last-Modified`
+
+详细响应结构见 [网络 API 说明](docs/network-api-spec.md)。
+
+重要限制：当前在线插件把 `Authorization` 用作用户会话令牌，而新的 Fastify LAN
+服务把同一请求头用作设备令牌。两套身份尚未拆成独立请求头，因此不能只修改
+`MediaBaseUrl` 就把在线插件完整接到受保护的 Fastify 服务。正式接入应走后续 LAN
+资料库插件，或先完成设备凭据与用户凭据的双令牌协议。
+
+## 使用插件
+
+### 管理现有插件
+
+点击标题栏右上角的齿轮打开插件管理。可执行以下操作：
+
+- 扫描并手动加载插件；
+- 启动、停止和重载；
+- 启用或禁用，并在下次启动时保留选择；
+- 查看插件 ID、版本、依赖、状态和文件路径。
+
+主题入口是齿轮右侧的衣服图标。主题切换本身由
+`qt_music.theme_switcher` 插件提供，但不占用侧栏位置。
+
+内置插件：
+
+| 插件 ID | 默认状态 | 位置 |
+| --- | --- | --- |
+| `qt_music.playlist` | 启用 | 我的音乐 |
+| `qt_music.theme_switcher` | 启用 | 标题栏入口 |
+| `qt_music.lan_library` | 启用 | 在线音乐 |
+| `qt_music.online_music` | 禁用 | 在线音乐 |
+| `qt_music.upload` | 禁用 | 隐藏，需登录 |
+| `qt_music.mailbox` | 禁用 | 隐藏，需登录 |
+
+插件启用状态写入可执行文件目录的 `plugin_state.ini`，插件私有配置写入
+`plugin_config.ini`。热重载使用 `.plugin_cache` 的影子副本。排查插件行为时可以删除
+这些运行文件重置状态，但不要把它们提交到版本库。
+
+### 安装第三方插件
+
+1. 确认插件使用与当前客户端相同的 Qt、编译器、架构和插件接口版本。
+2. 将 Windows `.dll`、Linux `.so` 或 macOS `.dylib` 放进 `app_plugins/`。
+3. 在插件管理页刷新或手动加载，也可以重启客户端让它自动发现。
+4. 插件替换后使用“重载”；运行时会先卸载页面，再从影子副本重新装载。
+
+宿主会扫描当前工作目录、应用目录和应用目录上一级中的 `app_plugins`。第三方插件
+是与宿主同权限运行的本机代码，没有进程沙箱，只安装可信来源的 DLL。
+
+### 开发插件
+
+插件至少实现 [`IBasePlugin`](interface/IBasePlugin.h)，有页面时再实现
+[`IPluginWidget`](interface/IPluginWidget.h) 和
+[`IPluginWidgetPresentation`](interface/IPluginWidgetPresentation.h)：
+
+```cpp
+class ExamplePlugin final : public QObject,
+                            public IBasePlugin,
+                            public IPluginWidget
+{
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID IBASEPLUGIN_IID FILE "exampleplugin.json")
+    Q_INTERFACES(IBasePlugin IPluginWidget)
+    // 实现生命周期、宿主能力访问和 widget() 等接口。
+};
+```
+
+元数据示例：
+
+```json
+{
+  "id": "example.plugin",
+  "name": "Example Plugin",
+  "version": "0.1.0",
+  "dependencies": [],
+  "capabilities": ["example.capability"],
+  "defaultEnabled": false,
+  "navigationPlacement": "my_music",
+  "requiresSession": false
+}
+```
+
+插件必须通过宿主接口提交播放、下载、收藏、主题和资料库操作。不要直接创建 VLC
+播放器、媒体缓存、下载分片器或宿主数据库连接。完整示例可参考 `plugins/playlist/`、
+`plugins/online_music/` 和 [插件目录说明](app_plugins/README.md)。
+
+插件 ABI 在 1.0 前仍可能调整，升级客户端时应同时重新构建插件。
+
+## 常见问题
+
+### 配置了服务器但在线页面仍为空
+
+确认 `NetworkEnabled=true`，URL 使用正确的 `http/https/ws/wss` 协议，且在线插件已
+启用。若目标是新的 Fastify LAN 服务，还要注意上文的设备令牌与用户令牌限制；
+当前不能把它当成普通公共在线 API 直接使用。
+
+### 服务端启动后客户端报告证书变化
+
+不要重新生成 `server-id` 和 `data/tls/`。证书确实更换时，应在客户端删除旧配对并
+重新确认新指纹，而不是忽略校验。
+
+### 插件 DLL 已复制但没有出现
+
+检查 Qt 版本、MSVC 运行库、x64/x86 架构、插件 IID 和依赖是否一致。QtMusic 业务
+插件必须位于 `app_plugins`，不能放进 VLC 的 `plugins`。
+
+### 如何完全离线运行
+
+保持 `NetworkEnabled=false`，不启用在线、上传和站内信插件即可。本地资料库、歌单、
+主题、本地播放、歌词和播放历史不需要服务器。
+
+## 更多文档
+
+- [执行基线](docs/execution-baseline.md)
+- [产品工作计划](docs/product-work-plan.md)
+- [网络 API 说明](docs/network-api-spec.md)
+- [Fastify 服务端说明](QtMusicServerFastify/README.md)
+- [插件目录说明](app_plugins/README.md)
+- [打包说明](packaging/README.md)

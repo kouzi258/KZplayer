@@ -1,0 +1,392 @@
+#include "lanlibraryruntime.h"
+
+#include "interface/ILanConnectionService.h"
+#include "lancatalogclient.h"
+#include "library_core/librarycore.h"
+
+#include <QUrl>
+
+#include <algorithm>
+
+namespace
+{
+QString fingerprintText(const QByteArray& digest)
+{
+    const QByteArray hex = digest.toHex().toUpper();
+    QStringList groups;
+    groups.reserve(hex.size() / 2);
+    for (qsizetype index = 0; index + 1 < hex.size(); index += 2)
+    {
+        groups.append(QString::fromLatin1(hex.mid(index, 2)));
+    }
+    return groups.join(QLatin1Char(':'));
+}
+
+HostMediaTrack hostTrack(const LibraryTrack& track)
+{
+    HostMediaTrack media;
+    media.mediaId = track.assetId;
+    media.title = track.title;
+    media.artist = track.artist;
+    media.album = track.album;
+    media.streamUrl = track.sourceUrl;
+    media.downloadUrl = track.downloadUrl;
+    media.coverUrl = track.coverUrl;
+    media.lyricUrl = track.lyricUrl;
+    media.quality = track.quality;
+    media.durationMs = track.durationMs;
+    media.fileSize = track.fileSize;
+    media.contentType = track.contentType;
+    media.acceptsRanges = track.acceptsRanges;
+    media.etag = track.etag;
+    media.lastModified = track.lastModified;
+    media.versionTag = track.versionTag;
+    media.requestContextId = track.requestContextId;
+    return media;
+}
+}
+
+LanLibraryRuntime::LanLibraryRuntime(
+    ILanConnectionService* connectionService,
+    LibraryCore* libraryCore,
+    QObject* parent)
+    : QObject(parent)
+    , m_connections(connectionService)
+    , m_library(libraryCore)
+    , m_catalog(connectionService
+                    ? new LanCatalogClient(connectionService, 1, this)
+                    : nullptr)
+{
+    qRegisterMetaType<LanLibrarySnapshot>();
+    if (m_connections)
+    {
+        m_connections->observe(this, [this]() {
+            onConnectionChanged();
+        });
+    }
+    if (m_catalog)
+    {
+        connect(m_catalog, &LanCatalogClient::snapshotReady,
+                this, [this](const RemoteCatalogSnapshot& snapshot) {
+            QString error;
+            const bool applied = m_library
+                && m_library->applyRemoteSnapshot(snapshot, &error);
+            m_syncingServers.remove(snapshot.serverId);
+            setStatus(snapshot.serverId,
+                      applied
+                          ? tr("已同步 %1 首歌曲").arg(snapshot.entries.size())
+                          : error);
+            publishSnapshot();
+        });
+        connect(m_catalog, &LanCatalogClient::revisionReady,
+                this, [this](const RemoteCatalogRevision& revision) {
+            QString error;
+            const bool applied = m_library
+                && m_library->applyRemoteRevision(revision, &error);
+            m_syncingServers.remove(revision.serverId);
+            setStatus(revision.serverId,
+                      applied
+                          ? tr("目录已更新到 revision %1")
+                                .arg(revision.targetRevision)
+                          : error);
+            publishSnapshot();
+        });
+        connect(m_catalog, &LanCatalogClient::failed,
+                this, [this](const QString& serverId,
+                             const QString& message) {
+            m_syncingServers.remove(serverId);
+            setStatus(serverId, message);
+            publishSnapshot();
+        });
+    }
+}
+
+LanLibrarySnapshot LanLibraryRuntime::lanLibrarySnapshot() const
+{
+    LanLibrarySnapshot snapshot;
+    snapshot.enabled = m_connections
+        && m_library
+        && m_library->isReady();
+    snapshot.activeServerId = m_activeServerId;
+    snapshot.syncing = m_syncingServers.contains(m_activeServerId);
+
+    QList<LibraryTrack> projected;
+    QString libraryError;
+    if (snapshot.enabled)
+    {
+        projected = m_library->tracks(
+            LibraryView::Remote,
+            &libraryError);
+    }
+
+    QHash<QString, int> trackCounts;
+    for (const LibraryTrack& track : projected)
+    {
+        LanLibraryTrack item;
+        item.media = hostTrack(track);
+        item.available = track.available;
+        item.favorite = track.favorite;
+        snapshot.tracks.append(item);
+        ++trackCounts[track.requestContextId];
+    }
+
+    if (m_connections)
+    {
+        const QList<LanServerCandidate> candidates =
+            m_connections->candidates();
+        for (const LanServerCandidate& candidate : candidates)
+        {
+            LanLibraryServer server;
+            server.serverId = candidate.serverId;
+            server.displayName = candidate.displayName.isEmpty()
+                ? candidate.serverId
+                : candidate.displayName;
+            for (const QUrl& address : candidate.addresses)
+            {
+                server.addresses.append(
+                    address.toString(QUrl::RemovePassword));
+            }
+            server.state = presentationState(
+                static_cast<int>(m_connections->state(candidate.serverId)));
+            server.statusMessage = m_statusMessages.value(
+                candidate.serverId,
+                m_connections->statusMessage(candidate.serverId));
+            server.fingerprint = fingerprintText(
+                m_connections->observedFingerprint(candidate.serverId));
+            server.protocolVersion = candidate.protocolVersion;
+            server.trackCount = trackCounts.value(candidate.serverId);
+            snapshot.servers.append(server);
+        }
+    }
+
+    std::sort(snapshot.servers.begin(), snapshot.servers.end(),
+              [](const LanLibraryServer& left,
+                 const LanLibraryServer& right) {
+        if (left.state == LanLibraryServerState::Online
+            && right.state != LanLibraryServerState::Online)
+        {
+            return true;
+        }
+        if (right.state == LanLibraryServerState::Online
+            && left.state != LanLibraryServerState::Online)
+        {
+            return false;
+        }
+        return left.displayName.localeAwareCompare(right.displayName) < 0;
+    });
+
+    if (snapshot.activeServerId.isEmpty()
+        && !snapshot.servers.isEmpty())
+    {
+        snapshot.activeServerId = snapshot.servers.first().serverId;
+    }
+    snapshot.statusMessage = libraryError.isEmpty()
+        ? m_statusMessages.value(snapshot.activeServerId)
+        : libraryError;
+    return snapshot;
+}
+
+void LanLibraryRuntime::startDiscovery()
+{
+    if (m_connections)
+    {
+        m_connections->startDiscovery();
+        publishSnapshot();
+    }
+}
+
+void LanLibraryRuntime::addManualAddress(const QString& address)
+{
+    if (m_connections)
+    {
+        m_connections->addManualAddress(address);
+    }
+}
+
+void LanLibraryRuntime::setActiveServer(const QString& serverId)
+{
+    if (m_activeServerId == serverId)
+    {
+        return;
+    }
+    m_activeServerId = serverId;
+    publishSnapshot();
+}
+
+void LanLibraryRuntime::connectToServer(const QString& serverId)
+{
+    if (!m_connections)
+    {
+        return;
+    }
+    m_activeServerId = serverId;
+    m_connections->connectToServer(serverId);
+}
+
+void LanLibraryRuntime::pair(
+    const QString& serverId,
+    const QString& code,
+    bool acceptObservedFingerprint)
+{
+    if (m_connections)
+    {
+        m_activeServerId = serverId;
+        m_connections->pair(serverId,
+                            code,
+                            acceptObservedFingerprint);
+    }
+}
+
+void LanLibraryRuntime::forget(const QString& serverId)
+{
+    if (!m_connections)
+    {
+        return;
+    }
+    m_connections->forget(serverId);
+    if (m_library)
+    {
+        m_library->markRemoteServerOffline(serverId);
+    }
+    m_statusMessages.remove(serverId);
+    publishSnapshot();
+}
+
+void LanLibraryRuntime::synchronize(const QString& serverId)
+{
+    if (!m_catalog || !m_library || !m_library->isReady())
+    {
+        setStatus(serverId, tr("本地资料库尚未就绪"));
+        publishSnapshot();
+        return;
+    }
+    if (!m_connections
+        || m_connections->state(serverId) != LanConnectionState::Online)
+    {
+        setStatus(serverId, tr("服务器尚未可信上线"));
+        publishSnapshot();
+        return;
+    }
+    if (m_syncingServers.contains(serverId))
+    {
+        return;
+    }
+
+    m_syncingServers.insert(serverId);
+    setStatus(serverId, tr("正在同步远端目录…"));
+    publishSnapshot();
+    QString error;
+    const qint64 revision = m_library->remoteCatalogRevision(
+        serverId, &error);
+    if (!error.isEmpty() || revision < 0)
+    {
+        m_catalog->fetchSnapshot(serverId);
+    }
+    else if (revision == 0)
+    {
+        m_catalog->fetchSnapshot(serverId);
+    }
+    else
+    {
+        m_catalog->fetchChanges(serverId, revision);
+    }
+}
+
+QMetaObject::Connection LanLibraryRuntime::observeLanLibrary(
+    QObject* context,
+    std::function<void(const LanLibrarySnapshot&)> observer)
+{
+    if (!context || !observer)
+    {
+        return {};
+    }
+    return connect(this, &LanLibraryRuntime::snapshotChanged,
+                   context, std::move(observer));
+}
+
+void LanLibraryRuntime::onConnectionChanged()
+{
+    if (!m_connections)
+    {
+        publishSnapshot();
+        return;
+    }
+    const QList<LanServerCandidate> candidates =
+        m_connections->candidates();
+    for (const LanServerCandidate& candidate : candidates)
+    {
+        const LanConnectionState state =
+            m_connections->state(candidate.serverId);
+        if (state == LanConnectionState::Online)
+        {
+            if (m_activeServerId.isEmpty())
+            {
+                m_activeServerId = candidate.serverId;
+            }
+            if (!m_syncingServers.contains(candidate.serverId))
+            {
+                synchronize(candidate.serverId);
+            }
+        }
+        else if (state == LanConnectionState::Offline
+                 || state == LanConnectionState::ServerUnavailable
+                 || state == LanConnectionState::DeviceRevoked
+                 || state == LanConnectionState::CertificateMismatch)
+        {
+            if (m_library)
+            {
+                m_library->markRemoteServerOffline(candidate.serverId);
+            }
+        }
+    }
+    publishSnapshot();
+}
+
+void LanLibraryRuntime::publishSnapshot()
+{
+    emit snapshotChanged(lanLibrarySnapshot());
+}
+
+void LanLibraryRuntime::setStatus(
+    const QString& serverId,
+    const QString& message)
+{
+    if (!serverId.trimmed().isEmpty())
+    {
+        m_statusMessages.insert(serverId, message);
+    }
+}
+
+LanLibraryServerState LanLibraryRuntime::presentationState(
+    int connectionState)
+{
+    switch (static_cast<LanConnectionState>(connectionState))
+    {
+    case LanConnectionState::Disabled:
+        return LanLibraryServerState::Disabled;
+    case LanConnectionState::Discovering:
+        return LanLibraryServerState::Discovering;
+    case LanConnectionState::Discovered:
+        return LanLibraryServerState::Discovered;
+    case LanConnectionState::Connecting:
+        return LanLibraryServerState::Connecting;
+    case LanConnectionState::PairingRequired:
+        return LanLibraryServerState::PairingRequired;
+    case LanConnectionState::PairingCodeRejected:
+        return LanLibraryServerState::PairingCodeRejected;
+    case LanConnectionState::Paired:
+    case LanConnectionState::Online:
+        return LanLibraryServerState::Online;
+    case LanConnectionState::Offline:
+        return LanLibraryServerState::Offline;
+    case LanConnectionState::ProtocolMismatch:
+        return LanLibraryServerState::ProtocolMismatch;
+    case LanConnectionState::CertificateMismatch:
+        return LanLibraryServerState::CertificateMismatch;
+    case LanConnectionState::DeviceRevoked:
+        return LanLibraryServerState::DeviceRevoked;
+    case LanConnectionState::ServerUnavailable:
+        return LanLibraryServerState::ServerUnavailable;
+    }
+    return LanLibraryServerState::ServerUnavailable;
+}

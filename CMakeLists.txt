@@ -119,6 +119,28 @@ set_target_properties(QtMusicLibraryCore PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 
+add_library(QtMusicLanLibraryCore STATIC
+    lan_connection/lanlibraryruntime.cpp
+    lan_connection/lanlibraryruntime.h
+    interface/ILanLibraryService.h
+)
+
+target_link_libraries(QtMusicLanLibraryCore
+    PUBLIC
+        Qt::Core
+        QtMusicLanConnectionCore
+        QtMusicLibraryCore
+)
+
+target_include_directories(QtMusicLanLibraryCore
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+set_target_properties(QtMusicLanLibraryCore PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+)
+
 add_library(QtMusicUserTaskCore STATIC
     task_core/usertasktypes.h
     task_core/usertaskstore.cpp
@@ -467,6 +489,7 @@ target_link_libraries(QtMusic
         QtMusicLibraryCore
         QtMusicUserTaskCore
         QtMusicLanConnectionCore
+        QtMusicLanLibraryCore
 )
 
 target_include_directories(QtMusic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -495,6 +518,55 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_qtmusic_lan_test(
         QtMusicLanCatalogTest
         tests/lan_connection/tst_lancatalogclient.cpp)
+
+    qt_add_executable(
+        QtMusicLanLibraryModelTest
+        tests/lan_connection/tst_lanlibrarymodel.cpp
+        plugins/lan_library/lanlibrarymodel.cpp
+        plugins/lan_library/lanlibrarymodel.h
+        interface/ILanLibraryService.h
+    )
+    target_link_libraries(QtMusicLanLibraryModelTest
+        PRIVATE Qt::Core Qt::Test)
+    target_include_directories(QtMusicLanLibraryModelTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(
+        NAME QtMusicLanLibraryModelTest
+        COMMAND QtMusicLanLibraryModelTest)
+
+    find_program(QTMUSIC_NODE_EXECUTABLE NAMES node node.exe)
+    if(QTMUSIC_NODE_EXECUTABLE)
+        qt_add_executable(
+            QtMusicLanConnectionIntegrationTest
+            tests/lan_connection/tst_lanconnectionintegration.cpp
+            tests/lan_connection/lan_server_process.cpp
+            tests/lan_connection/lan_server_process.h
+        )
+        target_link_libraries(QtMusicLanConnectionIntegrationTest
+            PRIVATE
+                Qt::Core
+                Qt::Network
+                Qt::Test
+                QtMusicLanConnectionCore
+                QtMusicMediaCacheCore
+                QtMusicMediaResolutionCore
+        )
+        target_include_directories(QtMusicLanConnectionIntegrationTest
+            PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(
+            NAME QtMusicLanConnectionIntegrationTest
+            COMMAND QtMusicLanConnectionIntegrationTest)
+        set_tests_properties(
+            QtMusicLanConnectionIntegrationTest
+            PROPERTIES
+                TIMEOUT 180
+                ENVIRONMENT
+                    "QTMUSIC_TEST_NODE=${QTMUSIC_NODE_EXECUTABLE};QTMUSIC_TEST_LAN_SERVER_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/QtMusicServerFastify"
+        )
+    else()
+        message(STATUS
+            "Node.js not found - independent LAN process acceptance test is unavailable")
+    endif()
 
     function(add_qtmusic_cache_test target)
         qt_add_executable(${target} ${ARGN})
@@ -977,6 +1049,34 @@ target_include_directories(QtMusicOnlineMusicPlugin PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/online_music"
 )
 
+add_library(QtMusicLanLibraryPlugin SHARED
+    plugins/lan_library/lanlibraryplugin.cpp
+    plugins/lan_library/lanlibraryplugin.h
+    plugins/lan_library/lanlibraryplugin.json
+    plugins/lan_library/lanlibrarypage.cpp
+    plugins/lan_library/lanlibrarypage.h
+    plugins/lan_library/lanlibrarypage.ui
+    plugins/lan_library/lanlibrarymodel.cpp
+    plugins/lan_library/lanlibrarymodel.h
+    interface/HostMediaTrack.h
+    interface/IHostMediaActions.h
+    interface/IHostCapabilityProvider.h
+    interface/ILanLibraryService.h
+    interface/PluginCapabilities.h
+)
+
+target_link_libraries(QtMusicLanLibraryPlugin
+    PRIVATE
+        Qt::Core
+        Qt::Gui
+        Qt::Widgets
+)
+
+target_include_directories(QtMusicLanLibraryPlugin PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lan_library"
+)
+
 target_link_libraries(QtMusicMailboxPlugin
     PRIVATE
         Qt::Core
@@ -997,6 +1097,7 @@ set_target_properties(
     QtMusicUploadPlugin
     QtMusicMailboxPlugin
     QtMusicOnlineMusicPlugin
+    QtMusicLanLibraryPlugin
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app_plugins"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app_plugins"
@@ -1033,6 +1134,12 @@ add_custom_command(TARGET QtMusicOnlineMusicPlugin POST_BUILD
     COMMENT "Copying online music plugin to QtMusic app_plugins directory"
 )
 
+add_custom_command(TARGET QtMusicLanLibraryPlugin POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:QtMusicLanLibraryPlugin>" "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMENT "Copying LAN library plugin to QtMusic app_plugins directory"
+)
+
 add_dependencies(
     QtMusic
     QtMusicPlaylistPlugin
@@ -1040,6 +1147,7 @@ add_dependencies(
     QtMusicUploadPlugin
     QtMusicMailboxPlugin
     QtMusicOnlineMusicPlugin
+    QtMusicLanLibraryPlugin
 )
 
 # Optional MyLog integration.
@@ -1145,6 +1253,11 @@ install(TARGETS QtMusicUploadPlugin QtMusicMailboxPlugin
 )
 
 install(TARGETS QtMusicOnlineMusicPlugin
+    RUNTIME DESTINATION app_plugins
+    LIBRARY DESTINATION app_plugins
+)
+
+install(TARGETS QtMusicLanLibraryPlugin
     RUNTIME DESTINATION app_plugins
     LIBRARY DESTINATION app_plugins
 )

@@ -43,6 +43,8 @@ class LibraryCore;
 class LibraryScanController;
 class LibraryPlaylistBridge;
 class UserTaskRuntime;
+class ILanConnectionService;
+class ILanLibraryService;
 namespace AudioAnalysis
 {
 class AudioAnalysisRuntime;
@@ -71,6 +73,8 @@ class QtMusic : public QWidget
 public:
     explicit QtMusic(
         LibraryCore* libraryCore = nullptr,
+        ILanConnectionService* lanConnectionService = nullptr,
+        ILanLibraryService* lanLibraryService = nullptr,
         QWidget* parent = nullptr);
     ~QtMusic();
 
@@ -197,6 +201,8 @@ private:
 private:
     LibraryCore* libraryCore;
     UserTaskRuntime* userTaskRuntime;
+    ILanConnectionService* lanConnectionService;
+    ILanLibraryService* lanLibraryService;
     LibraryPlaylistBridge* playlistLibraryBridge;
     LibraryScanController* libraryScanController;
     bool switchToLocalAfterScan;

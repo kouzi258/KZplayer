@@ -103,6 +103,9 @@ void loadRuntimeConfig()
         setEnvFromConfig(settings, QStringLiteral("UPLOAD_SERVER_URL"), QStringLiteral("Network/UploadUrl"), QStringLiteral("UploadUrl"));
         setEnvFromConfig(settings, QStringLiteral("MAILBOX_SERVER_URL"), QStringLiteral("Network/MailboxBaseUrl"), QStringLiteral("MailboxBaseUrl"));
         setEnvFromConfig(settings, QStringLiteral("QtMusic_NETWORK_ENABLED"), QStringLiteral("Features/NetworkEnabled"), QStringLiteral("NetworkEnabled"));
+        setEnvFromConfig(settings, QStringLiteral("QtMusic_LAN_ENABLED"), QStringLiteral("Lan/Enabled"), QStringLiteral("LanEnabled"));
+        setEnvFromConfig(settings, QStringLiteral("QtMusic_LAN_MANUAL_ADDRESS"), QStringLiteral("Lan/ManualAddress"), QStringLiteral("LanManualAddress"));
+        setEnvFromConfig(settings, QStringLiteral("QtMusic_LAN_PROTOCOL_VERSION"), QStringLiteral("Lan/ProtocolVersion"), QStringLiteral("LanProtocolVersion"));
         mutableMediaCacheConfig() =
             MediaCacheConfig::fromSettings(settings);
         return;
@@ -194,5 +197,23 @@ bool isLoopbackHost(const QString& host)
     return normalized == QStringLiteral("127.0.0.1")
         || normalized == QStringLiteral("localhost")
         || normalized.startsWith(QStringLiteral("127."));
+}
+
+bool lanFeaturesEnabled()
+{
+    return featureFlagEnabled("QtMusic_LAN_ENABLED", true);
+}
+
+QString lanManualAddress()
+{
+    return qEnvironmentVariable("QtMusic_LAN_MANUAL_ADDRESS").trimmed();
+}
+
+int lanProtocolVersion()
+{
+    bool ok = false;
+    const int value = qEnvironmentVariableIntValue(
+        "QtMusic_LAN_PROTOCOL_VERSION", &ok);
+    return ok ? qMax(1, value) : 1;
 }
 }

@@ -5,6 +5,8 @@
 
 #include <QUrl>
 
+#include <QString>
+
 class QSettings;
 class QString;
 
@@ -21,6 +23,9 @@ MediaCacheConfig mediaCacheConfig();
 bool networkFeaturesEnabled();
 bool hasConfiguredNetworkEndpoint();
 bool isLoopbackHost(const QString& host);
+bool lanFeaturesEnabled();
+QString lanManualAddress();
+int lanProtocolVersion();
 }
 
 #endif // RUNTIMECONFIG_H

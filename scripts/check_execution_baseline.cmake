@@ -142,7 +142,7 @@ string(FIND "${main_contents}"
 string(FIND "${main_contents}" "LibraryCore libraryCore" library_core_position)
 string(FIND "${main_contents}" "libraryCore.open" library_open_position)
 string(FIND "${main_contents}"
-       "QtMusic w(activeLibraryCore)"
+       "QtMusic w(activeLibraryCore,"
        main_window_position)
 if(user_data_bootstrap_position EQUAL -1
    OR library_core_position EQUAL -1
@@ -206,6 +206,59 @@ file(READ "${project_root}/plugins/playlist/playlistplugin.cpp" playlist_plugin_
 if(NOT playlist_plugin_contents MATCHES "PluginCapabilities::PlaylistLibrary")
     message(FATAL_ERROR
             "Playlist plugin no longer consumes the host LibraryCore capability")
+endif()
+
+file(GLOB_RECURSE lan_plugin_files LIST_DIRECTORIES false
+     "${project_root}/plugins/lan_library/*")
+set(lan_plugin_contents "")
+foreach(source IN LISTS lan_plugin_files)
+    file(READ "${source}" contents)
+    string(APPEND lan_plugin_contents "\n${contents}")
+endforeach()
+
+if(lan_plugin_contents MATCHES "QNetworkAccessManager"
+   OR lan_plugin_contents MATCHES "QNetworkReply"
+   OR lan_plugin_contents MATCHES "PlaybackCoordinator"
+   OR lan_plugin_contents MATCHES "MediaCacheGateway"
+   OR lan_plugin_contents MATCHES "CREATE[ \t\r\n]+TABLE"
+   OR lan_plugin_contents MATCHES "ALTER[ \t\r\n]+TABLE"
+   OR lan_plugin_contents MATCHES "bearerToken"
+   OR lan_plugin_contents MATCHES "Authorization"
+   OR lan_plugin_contents MATCHES "libvlc")
+    message(FATAL_ERROR
+            "LAN library plugin bypassed a host-owned infrastructure boundary")
+endif()
+
+if(NOT lan_plugin_contents MATCHES "PluginCapabilities::LanLibrary"
+   OR NOT lan_plugin_contents MATCHES "hostMediaActions")
+    message(FATAL_ERROR
+            "LAN library plugin no longer consumes the LAN and media-action host capabilities")
+endif()
+
+set(lan_acceptance_files
+    "tests/lan_connection/lan_server_process.h"
+    "tests/lan_connection/lan_server_process.cpp"
+    "tests/lan_connection/tst_lanconnectionintegration.cpp"
+    "QtMusicServerFastify/scripts/smokeLanConnection.ts")
+foreach(relative_path IN LISTS lan_acceptance_files)
+    if(NOT EXISTS "${project_root}/${relative_path}")
+        message(FATAL_ERROR
+                "LAN independent-process acceptance asset is missing: ${relative_path}")
+    endif()
+endforeach()
+
+if(NOT cmake_contents MATCHES "QtMusicLanConnectionIntegrationTest")
+    message(FATAL_ERROR
+            "LAN independent-process acceptance test is no longer registered with CTest")
+endif()
+
+file(READ "${project_root}/QtMusicServerFastify/package.json" server_package_json)
+string(JSON lan_smoke_command ERROR_VARIABLE lan_smoke_error
+       GET "${server_package_json}" scripts "smoke:lan")
+if(lan_smoke_error OR NOT lan_smoke_command STREQUAL
+                         "tsx scripts/smokeLanConnection.ts")
+    message(FATAL_ERROR
+            "Server package no longer exposes the expected smoke:lan acceptance command")
 endif()
 
 message(STATUS "QtMusic execution baseline check passed")

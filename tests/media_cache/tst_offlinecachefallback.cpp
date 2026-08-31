@@ -71,6 +71,6 @@ void OfflineCacheFallbackTest::
     QVERIFY(leaseSpy.at(0).at(3).toUrl().isValid());
 }
 
-QTEST_APPLESS_MAIN(OfflineCacheFallbackTest)
+QTEST_GUILESS_MAIN(OfflineCacheFallbackTest)
 
 #include "tst_offlinecachefallback.moc"

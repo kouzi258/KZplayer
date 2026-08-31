@@ -4,7 +4,9 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QObject>
+#include <QSslConfiguration>
 #include <QSslError>
+#include <QSslSocket>
 
 void PinnedRequestPolicy::applyHeaders(
     QNetworkRequest& request,
@@ -14,6 +16,9 @@ void PinnedRequestPolicy::applyHeaders(
     {
         return;
     }
+    QSslConfiguration ssl = request.sslConfiguration();
+    ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
+    request.setSslConfiguration(ssl);
     request.setRawHeader(
         QByteArrayLiteral("Authorization"),
         QByteArrayLiteral("Bearer ") + context.bearerToken);
@@ -29,12 +34,8 @@ void PinnedRequestPolicy::attachTlsGuard(
     {
         return;
     }
-    QObject::connect(
-        reply,
-        &QNetworkReply::sslErrors,
-        lifetime,
-        [reply, context, reject = std::move(reject)](
-            const QList<QSslError>&) {
+    const auto verify =
+        [reply, context, reject](bool ignoreErrors) {
         const QByteArray observed =
             reply->sslConfiguration()
                 .peerCertificate()
@@ -43,7 +44,10 @@ void PinnedRequestPolicy::attachTlsGuard(
                 context.certificateSha256,
                 observed))
         {
-            reply->ignoreSslErrors();
+            if (ignoreErrors)
+            {
+                reply->ignoreSslErrors();
+            }
             return;
         }
         if (reject)
@@ -52,6 +56,20 @@ void PinnedRequestPolicy::attachTlsGuard(
                 "服务器证书与已固定指纹不一致。"));
         }
         reply->abort();
+    };
+    QObject::connect(
+        reply,
+        &QNetworkReply::sslErrors,
+        lifetime,
+        [verify](const QList<QSslError>&) {
+        verify(true);
+    });
+    QObject::connect(
+        reply,
+        &QNetworkReply::encrypted,
+        lifetime,
+        [verify]() {
+        verify(false);
     });
 }
 

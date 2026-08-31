@@ -1,0 +1,11 @@
+{
+  "id": "qt_music.lan_library",
+  "name": "局域网音乐",
+  "version": "0.1.0",
+  "description": "Discover, pair with and browse trusted QtMusic LAN servers.",
+  "author": "QtMusic",
+  "capabilities": ["music.lan-source"],
+  "defaultEnabled": true,
+  "navigationPlacement": "online_music",
+  "requiresSession": false
+}
