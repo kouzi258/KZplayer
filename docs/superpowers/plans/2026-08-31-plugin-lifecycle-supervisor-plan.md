@@ -1,0 +1,455 @@
+# Plugin Lifecycle Supervisor Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Harden the existing QtMusic plugin runtime with versioned capability dependencies, deterministic lifecycle transitions, transactional hot upgrade, rollback, and a real LAN Library two-generation acceptance test.
+
+**Architecture:** `PluginManager` remains the only public plugin manager and owner of discovery, loaders, persistence, and watchers. A private `PluginLifecycleSupervisor` coordinates state transitions against manager-owned generation records; `PluginDependencyResolver`, `PluginCapabilityRegistry`, `PluginLoadCache`, and `PluginWidgetHost` remain focused collaborators. The LAN Library plugin supplies the production quiescing implementation used by the upgrade acceptance test.
+
+**Tech Stack:** C++20, Qt 6 Core/Widgets/Test, CMake/CTest, `QPluginLoader`, `QVersionNumber`, Qt signals and timers.
+
+**Spec:** `docs/superpowers/specs/2026-08-31-plugin-lifecycle-supervisor-design.md`
+
+## Global Constraints
+
+- Do not introduce another public plugin manager, plugin loader service, page host, playback coordinator, media cache, or LAN connection core.
+- Keep all `QObject`, widget, and `QPluginLoader` destruction on the GUI thread.
+- Do not block the GUI thread while waiting for plugin work to drain. Lifecycle transactions advance by queued signals and timers.
+- A capability is available only while its provider generation is `Started` and committed.
+- Legacy `dependencies` metadata remains readable for compatibility, but it emits a warning and does not make a legacy plugin hot-reloadable.
+- Never unload a generation while its lifecycle participant reports pending operations or while a host-owned widget guard still points into that generation.
+- Do not freeze plugin ABI v1 in this phase. Produce an ABI-readiness report with explicit open risks.
+- Use test-first implementation for every task. Run the narrow test before the task commit, then run the full plugin-runtime suite after Tasks 5 through 8.
+- Preserve unrelated working-tree changes. Each task ends in its own commit so the stage can be bisected or reverted.
+
+---
+
+## Task 1: Parse Versioned Capability Metadata
+
+**Files:**
+- Create: `plugincapability.h`
+- Create: `plugincapability.cpp`
+- Modify: `pluginmetadata.h`
+- Modify: `pluginmetadatareader.cpp`
+- Create: `tests/plugin_runtime/tst_pluginmetadata.cpp`
+- Modify: `CMakeLists.txt`
+
+**Interfaces:**
+
+```cpp
+struct PluginCapabilityRequirement
+{
+    QString capabilityId;
+    QString versionRange;
+    bool required = true;
+};
+
+struct PluginCapabilityProvision
+{
+    QString capabilityId;
+    QVersionNumber version;
+};
+
+class PluginVersionRange
+{
+public:
+    static bool parse(const QString& expression,
+                      PluginVersionRange* range,
+                      QString* errorString = nullptr);
+    bool contains(const QVersionNumber& version) const;
+    QString normalizedExpression() const;
+};
+```
+
+- [ ] Add a failing `QtMusicPluginMetadataTest` covering exact versions, `>=`, bounded conjunctions, `*`, malformed ranges, prerelease rejection, structured `requires`, versioned `provides`, and legacy `dependencies` warnings.
+
+```cpp
+void PluginMetadataTest::boundedRangeRejectsUpperMajor()
+{
+    PluginVersionRange range;
+    QString error;
+    QVERIFY(PluginVersionRange::parse(">=1.2 <2.0", &range, &error));
+    QVERIFY(range.contains(QVersionNumber(1, 9, 4)));
+    QVERIFY(!range.contains(QVersionNumber(2, 0, 0)));
+}
+```
+
+- [ ] Register a reusable `add_qtmusic_plugin_runtime_test()` CMake helper linking `Qt::Core`, `Qt::Test`, and only the source files needed by each runtime test.
+- [ ] Implement the restricted grammar from the spec using `QVersionNumber`; reject `^`, `~`, `||`, and prerelease tokens with actionable errors.
+- [ ] Extend `PluginMetadata` with `requirements` and `providedCapabilities`. Keep `dependencies` and string `capabilities` populated for compatibility during this phase.
+- [ ] Parse JSON objects from `requires` and `provides`. Convert legacy string capabilities to version `0.0.0` and append a migration warning.
+- [ ] Make invalid required entries set `metadata.valid = false`; malformed optional requirements are skipped with warnings.
+- [ ] Run the narrow test.
+
+```powershell
+cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicPluginMetadataTest
+ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R QtMusicPluginMetadataTest --output-on-failure
+```
+
+- [ ] Commit.
+
+```powershell
+git add plugincapability.h plugincapability.cpp pluginmetadata.h pluginmetadatareader.cpp tests/plugin_runtime/tst_pluginmetadata.cpp CMakeLists.txt
+git commit -m "feat(plugin): parse versioned capabilities"
+```
+
+## Task 2: Build the Capability Registry and Deterministic Dependency Plan
+
+**Files:**
+- Create: `plugincapabilityregistry.h`
+- Create: `plugincapabilityregistry.cpp`
+- Modify: `plugindependencyresolver.h`
+- Modify: `plugindependencyresolver.cpp`
+- Create: `tests/plugin_runtime/tst_plugindependencyresolver.cpp`
+- Modify: `CMakeLists.txt`
+
+**Interfaces:**
+
+```cpp
+enum class PluginCapabilityAvailability { Staged, Started, Unavailable };
+
+struct PluginCapabilityProvider
+{
+    QString capabilityId;
+    QVersionNumber version;
+    QString providerId;
+    quint64 generation = 0;
+    PluginCapabilityAvailability availability = PluginCapabilityAvailability::Unavailable;
+};
+
+struct PluginDependencyDiagnostic
+{
+    QString pluginId;
+    QString capabilityId;
+    QString message;
+};
+
+struct PluginDependencyPlan
+{
+    QStringList startOrder;
+    QStringList stopOrder;
+    QList<PluginDependencyDiagnostic> diagnostics;
+    QStringList cycle;
+    bool valid = false;
+};
+```
+
+- [ ] Write failing tests for missing required capability, missing optional capability, incompatible version, deterministic provider selection, staged provider rejection, Started provider acceptance, and complete cycle reporting such as `A -> B -> C -> A`.
+- [ ] Implement `PluginCapabilityRegistry` with generation-aware `stage`, `commit`, `deactivate`, and `resolve` operations. Resolution must never return a staged or stopped provider.
+- [ ] Replace `sortForLoad()` fallback behavior with `PluginDependencyResolver::buildPlan(...)`. Never append unresolved or cyclic plugins to a nominally valid order.
+- [ ] Sort equal candidates deterministically by capability version descending and provider ID ascending; surface ambiguity in diagnostics.
+- [ ] Generate `stopOrder` by reversing the valid topological start order.
+- [ ] Keep legacy plugin-ID dependency helpers only as a compatibility adapter into synthetic capability requirements; mark the adapter deprecated in comments and diagnostics.
+- [ ] Run both runtime tests.
+
+```powershell
+cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicPluginMetadataTest QtMusicPluginDependencyResolverTest
+ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R "QtMusicPlugin(Metadata|DependencyResolver)Test" --output-on-failure
+```
+
+- [ ] Commit.
+
+```powershell
+git add plugincapabilityregistry.h plugincapabilityregistry.cpp plugindependencyresolver.h plugindependencyresolver.cpp tests/plugin_runtime/tst_plugindependencyresolver.cpp CMakeLists.txt
+git commit -m "feat(plugin): resolve capability dependency graph"
+```
+
+## Task 3: Add the Quiescing Contract and Lifecycle State Machine
+
+**Files:**
+- Create: `interface/IPluginLifecycleParticipant.h`
+- Create: `pluginlifecyclesupervisor.h`
+- Create: `pluginlifecyclesupervisor.cpp`
+- Create: `tests/plugin_runtime/fakepluginlifecycle.h`
+- Create: `tests/plugin_runtime/tst_pluginlifecyclesupervisor.cpp`
+- Modify: `CMakeLists.txt`
+
+**Interfaces:**
+
+```cpp
+class IPluginLifecycleParticipant
+{
+public:
+    virtual ~IPluginLifecycleParticipant() = default;
+    virtual bool canHotReload() const = 0;
+    virtual bool beginQuiesce(qint64 deadlineMonotonicMs) = 0;
+    virtual int pendingOperationCount() const = 0;
+    virtual void cancelPendingOperations() = 0;
+    virtual bool resumeAfterRollback() = 0;
+};
+
+enum class PluginLifecycleState
+{
+    Discovered, Loaded, Initialized, Starting, Started,
+    Staging, Quiescing, Stopping, Stopped, Unloading,
+    RollingBack, Failed, Disabled
+};
+
+struct PluginLifecyclePolicy
+{
+    int quiesceTimeoutMs = 3000;
+    int cancellationGraceMs = 1000;
+    int pollIntervalMs = 25;
+};
+```
+
+`PluginLifecycleSupervisor` is a queued state machine. It receives generation callbacks from `PluginManager`; it does not own plugin discovery or the loader.
+
+- [ ] Write failing tests using `QSignalSpy` and a fake participant for immediate drain, delayed drain, one-shot cancellation at deadline, cancellation grace expiry, rollback resume, legacy no-hot-reload rejection, and illegal transition rejection.
+
+```cpp
+void PluginLifecycleSupervisorTest::doesNotUnloadBusyGeneration()
+{
+    FakePluginLifecycle plugin;
+    plugin.setPendingOperationCount(1);
+    supervisor.requestUpgrade(testRequest(&plugin));
+    QTRY_COMPARE(plugin.cancelCallCount(), 1);
+    QVERIFY(!loaderCallbacks.unloadCalled());
+}
+```
+
+- [ ] Implement explicit transition validation. Every transition records transaction ID, plugin ID, generation, previous state, next state, and diagnostic text.
+- [ ] Drive polling and deadlines with `QElapsedTimer` and single-shot `QTimer`; do not call `QEventLoop::exec()` or sleep on the GUI thread.
+- [ ] Call `cancelPendingOperations()` exactly once at the initial deadline. Fail without unloading when the grace period expires and pending count remains nonzero.
+- [ ] Reject hot reload when the plugin does not implement `IPluginLifecycleParticipant` or returns `false` from `canHotReload()`.
+- [ ] Keep normal cold stop/unload available for legacy plugins after the manager has independently proven no live widget or operation remains.
+- [ ] Run the supervisor test and verify it has no timer-dependent flakes across five repetitions.
+
+```powershell
+cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicPluginLifecycleSupervisorTest
+1..5 | ForEach-Object { ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R QtMusicPluginLifecycleSupervisorTest --output-on-failure }
+```
+
+- [ ] Commit.
+
+```powershell
+git add interface/IPluginLifecycleParticipant.h pluginlifecyclesupervisor.h pluginlifecyclesupervisor.cpp tests/plugin_runtime/fakepluginlifecycle.h tests/plugin_runtime/tst_pluginlifecyclesupervisor.cpp CMakeLists.txt
+git commit -m "feat(plugin): add lifecycle supervisor"
+```
+
+## Task 4: Make Plugin Widget Hosting Generation-Aware
+
+**Files:**
+- Modify: `pluginwidgethost.h`
+- Modify: `pluginwidgethost.cpp`
+- Create: `tests/plugin_runtime/tst_pluginwidgethost.cpp`
+- Modify: `CMakeLists.txt`
+
+**Interfaces:**
+
+```cpp
+bool prepareForQuiesce(const QString& pluginId, quint64 generation);
+bool commitGeneration(const QString& pluginId,
+                      quint64 generation,
+                      IPluginWidget* pluginWidget,
+                      PluginNavigationPlacement placement);
+bool restoreGeneration(const QString& pluginId, quint64 generation);
+void showFailedFallback(const QString& pluginId, const QString& diagnostic);
+bool hasLiveGenerationObjects(const QString& pluginId, quint64 generation) const;
+```
+
+- [ ] Write a Qt Widgets test covering: current page replaced by host-owned updating fallback, staged page invisible before commit, atomic v2 commit, v1 restoration, failure fallback, navigation button preservation, and null `QPointer` guards before unload permission.
+- [ ] Change `Entry` to retain committed generation, host-owned fallback page, and guarded plugin page. Do not retain raw plugin widget pointers beyond a transaction boundary.
+- [ ] Implement `prepareForQuiesce()` so commands and navigation to the plugin page are blocked while the rest of the shell remains responsive.
+- [ ] Implement commit/restore as a single GUI-thread operation. The old page must be removed and destroyed before the supervisor is told it may unload the old DLL.
+- [ ] Preserve the navigation entry across successful upgrades; update its title/icon only at commit.
+- [ ] Ensure `showFailedFallback()` never calls plugin code and remains usable after the plugin loader is gone.
+- [ ] Run the widget-host test with the offscreen platform.
+
+```powershell
+cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicPluginWidgetHostTest
+$env:QT_QPA_PLATFORM='offscreen'; ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R QtMusicPluginWidgetHostTest --output-on-failure
+```
+
+- [ ] Commit.
+
+```powershell
+git add pluginwidgethost.h pluginwidgethost.cpp tests/plugin_runtime/tst_pluginwidgethost.cpp CMakeLists.txt
+git commit -m "feat(plugin): host transactional widget generations"
+```
+
+## Task 5: Integrate Transactional Generations into PluginManager
+
+**Files:**
+- Modify: `pluginloadcache.h`
+- Modify: `pluginloadcache.cpp`
+- Modify: `pluginmanager.h`
+- Modify: `pluginmanager.cpp`
+- Modify: `qtmusic_plugin_runtime.cpp`
+- Create: `tests/plugin_runtime/tst_pluginmanagertransaction.cpp`
+- Modify: `CMakeLists.txt`
+
+**Interfaces:**
+
+```cpp
+struct PluginLoadArtifact
+{
+    QString sourcePath;
+    QString cachedPath;
+    QByteArray sourceDigest;
+    quint64 generation = 0;
+};
+
+PluginLoadArtifact stage(const QString& sourcePath,
+                         const QString& pluginId,
+                         quint64 generation,
+                         QString* errorString = nullptr) const;
+
+bool requestReload(const QString& pluginId, QString* errorString = nullptr);
+```
+
+- [ ] Write a manager transaction test with fake loader callbacks for v1 active plus v2 staged. Cover candidate metadata rejection, candidate initialization failure, candidate start failure, successful commit, old-generation resume, stable host fallback, and unchanged failed-digest suppression.
+- [ ] Make cache paths immutable per plugin ID, source digest, and generation. Retain both active and staged artifacts until commit or rollback finishes.
+- [ ] Replace the single `PluginRecord` loader/plugin fields with manager-private active and staged generation records. Keep `PluginInfo` source-compatible while adding lifecycle state, active generation, source digest, rollback diagnostic, and resolved capabilities.
+- [ ] Instantiate one `PluginLifecycleSupervisor` inside `PluginManager`. Feed it manager-owned callbacks for stage, initialize, start, stop, unload, widget prepare/commit/restore, and capability registry commit/deactivate.
+- [ ] Change hot-watcher reload to enqueue `requestReload()`. Coalesce duplicate events while a transaction is active.
+- [ ] Validate the candidate and initialize it privately before quiescing v1. Do not publish staged capabilities or pages.
+- [ ] Commit in this order: start candidate, commit capability registry, commit widget generation, mark candidate active, then destroy and unload the old generation.
+- [ ] Roll back in reverse order. If v1 cannot resume, show the host-owned failure page and leave no stale capability provider registered.
+- [ ] Store failed source digests per plugin ID. Ignore watcher retries for the same digest until file content changes or the user explicitly requests retry.
+- [ ] Adapt existing synchronous `reloadPlugin()` to mean “transaction accepted”; final success or rollback is reported by new transaction signals and `PluginInfo` diagnostics.
+- [ ] Run all plugin-runtime tests and the execution-baseline guard.
+
+```powershell
+cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicPluginManagerTransactionTest QtMusic
+ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R "QtMusicPlugin|ExecutionBaseline" --output-on-failure
+```
+
+- [ ] Commit.
+
+```powershell
+git add pluginloadcache.h pluginloadcache.cpp pluginmanager.h pluginmanager.cpp qtmusic_plugin_runtime.cpp tests/plugin_runtime/tst_pluginmanagertransaction.cpp CMakeLists.txt
+git commit -m "feat(plugin): transact plugin generations"
+```
+
+## Task 6: Make LAN Library Safely Quiesce
+
+**Files:**
+- Modify: `plugins/lan_library/lanlibraryplugin.h`
+- Modify: `plugins/lan_library/lanlibraryplugin.cpp`
+- Modify: `plugins/lan_library/lanlibraryplugin.json`
+- Modify: `plugins/lan_library/lanlibrarypage.h`
+- Modify: `plugins/lan_library/lanlibrarypage.cpp`
+- Modify: `interface/ILanLibraryService.h`
+- Modify: `lanlibraryservice.h`
+- Modify: `lanlibraryservice.cpp`
+- Create: `tests/plugin_runtime/tst_lanlibrarylifecycle.cpp`
+- Modify: `CMakeLists.txt`
+
+- [ ] Write a failing lifecycle test against production LAN classes covering command admission before quiesce, command rejection during quiesce, in-flight request count, cancellation, drained completion, and rollback resume.
+- [ ] Implement `IPluginLifecycleParticipant` on `LanLibraryPlugin` and add it to `Q_INTERFACES`.
+- [ ] Add bounded operation tracking to `ILanLibraryService`/`LanLibraryService`: `pendingOperationCount()`, `cancelPendingOperations()`, and an `acceptingRequests` gate. Reuse the existing LAN connection/catalog clients; do not add another network manager.
+- [ ] Make `LanLibraryPage` disable browse, refresh, download, favorite-sync, and playback-source requests during quiesce while retaining visible state for rollback.
+- [ ] Have `resumeAfterRollback()` reopen command admission and reconnect only the existing service signals; prevent duplicate connections with unique/scoped connections.
+- [ ] Migrate LAN metadata to versioned `provides` and `requires`, including its host media and LAN service capabilities. Keep legacy arrays for one compatibility release with warnings documented.
+- [ ] Verify cleanup leaves all page and request guards null/zero before returning success.
+- [ ] Run the LAN lifecycle and existing LAN tests.
+
+```powershell
+cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicLanLibraryLifecycleTest QtMusicLanLibraryPlugin
+ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R "QtMusic(Lan|Plugin)" --output-on-failure
+```
+
+- [ ] Commit.
+
+```powershell
+git add plugins/lan_library interface/ILanLibraryService.h lanlibraryservice.h lanlibraryservice.cpp tests/plugin_runtime/tst_lanlibrarylifecycle.cpp CMakeLists.txt
+git commit -m "feat(lan): support plugin quiescing"
+```
+
+## Task 7: Validate Real LAN Plugin DLL Upgrades
+
+**Files:**
+- Modify: `plugins/lan_library/lanlibraryplugin.h`
+- Modify: `plugins/lan_library/lanlibraryplugin.cpp`
+- Create: `tests/plugin_runtime/fixtures/lanlibraryplugin-v1.json`
+- Create: `tests/plugin_runtime/fixtures/lanlibraryplugin-v2.json`
+- Create: `tests/plugin_runtime/fixtures/lanlibraryplugin-v2-incompatible.json`
+- Create: `tests/plugin_runtime/tst_lanpluginupgrade.cpp`
+- Modify: `CMakeLists.txt`
+
+- [ ] Parameterize only the metadata file and test failure injection through compile definitions. All fixture DLLs must build the same production `lanlibraryplugin.cpp`, page, and model sources.
+
+```cpp
+#ifndef QTMUSIC_LAN_PLUGIN_METADATA_FILE
+#define QTMUSIC_LAN_PLUGIN_METADATA_FILE "lanlibraryplugin.json"
+#endif
+
+Q_PLUGIN_METADATA(IID IBASEPLUGIN_IID FILE QTMUSIC_LAN_PLUGIN_METADATA_FILE)
+```
+
+- [ ] Add private test-only shared-library targets `QtMusicLanLibraryPluginV1`, `QtMusicLanLibraryPluginV2`, `QtMusicLanLibraryPluginV2FailStart`, and `QtMusicLanLibraryPluginV2Incompatible`. Put them in an isolated fixture output directory, not `app_plugins`.
+- [ ] Pass fixture DLL paths to `QtMusicLanPluginUpgradeTest` using target-file generator expressions. Never locate fixtures by guessing filenames.
+- [ ] Add an acceptance test for v1 load/start, v2 file replacement event, candidate stage, v1 quiesce, v2 commit, v1 widget destruction, and v1 DLL unload.
+- [ ] Add forced v2 start failure and assert v1 resumes with the same capability generation/page restored.
+- [ ] Add a pending LAN operation case and assert unload occurs only after completion or bounded cancellation.
+- [ ] Add incompatible requirement and missing capability cases; v2 must be rejected before v1 quiesces.
+- [ ] Add repeated bad-file notifications and assert a single transaction for one failed digest, followed by a new transaction after digest change.
+- [ ] Run the integration test repeatedly to expose Windows DLL lifetime and watcher timing failures.
+
+```powershell
+cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicLanPluginUpgradeTest
+$env:QT_QPA_PLATFORM='offscreen'; 1..10 | ForEach-Object { ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R QtMusicLanPluginUpgradeTest --output-on-failure }
+```
+
+- [ ] Commit.
+
+```powershell
+git add plugins/lan_library/lanlibraryplugin.h plugins/lan_library/lanlibraryplugin.cpp tests/plugin_runtime/fixtures tests/plugin_runtime/tst_lanpluginupgrade.cpp CMakeLists.txt
+git commit -m "test(plugin): validate LAN plugin upgrades"
+```
+
+## Task 8: Expose Diagnostics and Record ABI Readiness
+
+**Files:**
+- Modify: `plugincontrolpage.h`
+- Modify: `plugincontrolpage.cpp`
+- Modify: `docs/execution-baseline.md`
+- Create: `docs/plugin-abi-readiness.md`
+- Modify: `tests/architecture/check_execution_baseline.py`
+- Modify: `README.md`
+
+- [ ] Add a failing architecture-guard assertion that `PluginManager` is the only owner of `PluginLifecycleSupervisor`, plugins do not instantiate it, and LAN plugin fixtures compile production sources rather than a fork.
+- [ ] Show active generation, lifecycle state, provided/resolved capabilities, pending transaction, last rollback reason, and failed-digest suppression in the existing plugin control page. Do not add another management page.
+- [ ] Make transaction diagnostics readable in logs without exposing cached DLL paths as user-facing identity.
+- [ ] Update the execution baseline with the implemented lifecycle guarantees and the explicit rule that capability publication requires a committed Started generation.
+- [ ] Write `docs/plugin-abi-readiness.md` with proven invariants, remaining binary compatibility hazards, legacy plugin behavior, unsupported version-range syntax, and the evidence required before a future ABI v1 freeze.
+- [ ] Update README deployment/plugin-author guidance with structured `requires`/`provides`, quiescing obligations, and upgrade rollback behavior.
+- [ ] Run JSON/XML/static architecture checks, configure, build, all CTests, and server tests.
+
+```powershell
+python tests/architecture/check_execution_baseline.py
+cmake -S . -B build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -DBUILD_TESTING=ON
+cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release
+$env:QT_QPA_PLATFORM='offscreen'; ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --output-on-failure
+npm --prefix QtMusicServerFastify test
+```
+
+- [ ] Inspect the final diff for accidental ABI freeze language, duplicate managers, test fixture artifacts in `app_plugins`, generated build files, or unrelated edits.
+
+```powershell
+git status --short
+git diff --check
+git diff --stat HEAD~7..HEAD
+rg -n "ABI.*frozen|stable ABI|PluginLifecycleSupervisor" docs plugin* plugins interface tests
+```
+
+- [ ] Commit the diagnostics and readiness documentation.
+
+```powershell
+git add plugincontrolpage.h plugincontrolpage.cpp docs/execution-baseline.md docs/plugin-abi-readiness.md tests/architecture/check_execution_baseline.py README.md
+git commit -m "docs(plugin): record lifecycle readiness"
+```
+
+## Final Acceptance
+
+- [ ] `PluginManager` remains the sole public manager and the sole supervisor owner.
+- [ ] Missing, incompatible, or cyclic required capabilities reject activation with deterministic diagnostics.
+- [ ] Staged generations publish neither capabilities nor pages.
+- [ ] LAN v1 to v2 succeeds without restarting the host.
+- [ ] LAN v2 initialization/start failure restores v1.
+- [ ] Busy LAN generations drain or cancel before unload; timeout never forces unload.
+- [ ] Plugin widgets and plugin-owned `QObject` guards are null before DLL unload.
+- [ ] An unchanged failed source digest does not cause a reload loop.
+- [ ] All Qt tests, architecture guards, and server tests pass.
+- [ ] ABI readiness is documented without declaring ABI v1 frozen.
