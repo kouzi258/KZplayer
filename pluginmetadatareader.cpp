@@ -112,6 +112,192 @@ PluginNavigationPlacement navigationPlacementFromJson(const QJsonObject& object,
     }
     return PluginNavigationPlacement::Hidden;
 }
+
+void appendRequirementWarning(PluginMetadata* metadata,
+                              qsizetype index,
+                              bool required,
+                              const QString& detail)
+{
+    metadata->warnings.append(
+        QStringLiteral("%1 requirement at index %2 is invalid and was skipped: %3")
+            .arg(required ? QStringLiteral("Required") : QStringLiteral("Optional"))
+            .arg(index)
+            .arg(detail));
+    if (required)
+    {
+        metadata->valid = false;
+    }
+}
+
+void parseRequirements(const QJsonObject& source, PluginMetadata* metadata)
+{
+    const QJsonValue value = source.value(QStringLiteral("requires"));
+    if (value.isUndefined())
+    {
+        return;
+    }
+    if (!value.isArray())
+    {
+        metadata->warnings.append(
+            QStringLiteral("Required metadata field 'requires' must be an array"));
+        metadata->valid = false;
+        return;
+    }
+
+    const QJsonArray entries = value.toArray();
+    QSet<QString> acceptedCapabilityIds;
+    for (qsizetype index = 0; index < entries.size(); ++index)
+    {
+        if (!entries.at(index).isObject())
+        {
+            appendRequirementWarning(
+                metadata,
+                index,
+                true,
+                QStringLiteral("entry must be an object with capability, version, and required fields"));
+            continue;
+        }
+
+        const QJsonObject entry = entries.at(index).toObject();
+        bool required = true;
+        const QJsonValue requiredValue = entry.value(QStringLiteral("required"));
+        if (!requiredValue.isUndefined())
+        {
+            if (!requiredValue.isBool())
+            {
+                appendRequirementWarning(
+                    metadata,
+                    index,
+                    true,
+                    QStringLiteral("'required' must be a boolean"));
+                continue;
+            }
+            required = requiredValue.toBool();
+        }
+
+        const QString capabilityId = entry.value(QStringLiteral("capability"))
+                                         .toString()
+                                         .trimmed();
+        if (capabilityId.isEmpty())
+        {
+            appendRequirementWarning(
+                metadata,
+                index,
+                required,
+                QStringLiteral("'capability' must be a non-empty string"));
+            continue;
+        }
+        if (acceptedCapabilityIds.contains(capabilityId))
+        {
+            appendRequirementWarning(
+                metadata,
+                index,
+                required,
+                QStringLiteral("duplicate capability '%1'; the first accepted declaration remains active")
+                    .arg(capabilityId));
+            continue;
+        }
+
+        PluginVersionRange versionRange;
+        QString rangeError;
+        const QString expression = entry.value(QStringLiteral("version"))
+                                       .toString()
+                                       .trimmed();
+        if (!PluginVersionRange::parse(expression, &versionRange, &rangeError))
+        {
+            appendRequirementWarning(metadata, index, required, rangeError);
+            continue;
+        }
+
+        metadata->requirements.append({
+            capabilityId,
+            versionRange.normalizedExpression(),
+            required
+        });
+        acceptedCapabilityIds.insert(capabilityId);
+    }
+}
+
+void appendProvisionWarning(PluginMetadata* metadata,
+                            qsizetype index,
+                            const QString& detail)
+{
+    metadata->warnings.append(
+        QStringLiteral("Provided capability at index %1 is invalid and was skipped: %2")
+            .arg(index)
+            .arg(detail));
+    metadata->valid = false;
+}
+
+void parseProvidedCapabilities(const QJsonObject& source, PluginMetadata* metadata)
+{
+    const QJsonValue value = source.value(QStringLiteral("provides"));
+    if (value.isUndefined())
+    {
+        return;
+    }
+    if (!value.isArray())
+    {
+        metadata->warnings.append(
+            QStringLiteral("Provided capability metadata field 'provides' must be an array"));
+        metadata->valid = false;
+        return;
+    }
+
+    const QJsonArray entries = value.toArray();
+    QSet<QString> acceptedCapabilityIds;
+    for (qsizetype index = 0; index < entries.size(); ++index)
+    {
+        if (!entries.at(index).isObject())
+        {
+            appendProvisionWarning(
+                metadata,
+                index,
+                QStringLiteral("entry must be an object with capability and version fields"));
+            continue;
+        }
+
+        const QJsonObject entry = entries.at(index).toObject();
+        const QString capabilityId = entry.value(QStringLiteral("capability"))
+                                         .toString()
+                                         .trimmed();
+        if (capabilityId.isEmpty())
+        {
+            appendProvisionWarning(
+                metadata,
+                index,
+                QStringLiteral("'capability' must be a non-empty string"));
+            continue;
+        }
+        if (acceptedCapabilityIds.contains(capabilityId))
+        {
+            appendProvisionWarning(
+                metadata,
+                index,
+                QStringLiteral("duplicate capability '%1'; the first accepted declaration remains active")
+                    .arg(capabilityId));
+            continue;
+        }
+
+        QVersionNumber version;
+        QString versionError;
+        const QString versionText = entry.value(QStringLiteral("version"))
+                                        .toString()
+                                        .trimmed();
+        if (!parseStrictStableVersion(versionText, &version, &versionError))
+        {
+            appendProvisionWarning(metadata, index, versionError);
+            continue;
+        }
+
+        metadata->providedCapabilities.append({capabilityId, version});
+        acceptedCapabilityIds.insert(capabilityId);
+        if (!metadata->capabilities.contains(capabilityId))
+        {
+            metadata->capabilities.append(capabilityId);
+        }
+    }
+}
 }
 
 QStringList PluginMetadataReader::fileNameFilters() const
@@ -181,10 +367,48 @@ PluginMetadata PluginMetadataReader::read(const QString& filePath) const
         QStringLiteral("depends"),
         QStringLiteral("Depends")
     });
-    metadata.capabilities = stringListFromJson(source, {
+    if (!metadata.dependencies.isEmpty())
+    {
+        metadata.warnings.append(
+            QStringLiteral("Legacy 'dependencies' metadata is deprecated; migrate to structured 'requires' entries"));
+    }
+
+    parseRequirements(source, &metadata);
+    parseProvidedCapabilities(source, &metadata);
+
+    const QStringList legacyCapabilities = stringListFromJson(source, {
         QStringLiteral("capabilities"),
         QStringLiteral("Capabilities")
     });
+    if (!legacyCapabilities.isEmpty())
+    {
+        metadata.warnings.append(
+            QStringLiteral("Legacy 'capabilities' metadata is deprecated; each entry is exposed as version 0.0.0 until migrated to 'provides'"));
+    }
+    for (const QString& capabilityId : legacyCapabilities)
+    {
+        if (!metadata.capabilities.contains(capabilityId))
+        {
+            metadata.capabilities.append(capabilityId);
+        }
+
+        bool alreadyProvided = false;
+        for (const PluginCapabilityProvision& provision : metadata.providedCapabilities)
+        {
+            if (provision.capabilityId == capabilityId)
+            {
+                alreadyProvided = true;
+                break;
+            }
+        }
+        if (!alreadyProvided)
+        {
+            metadata.providedCapabilities.append({
+                capabilityId,
+                QVersionNumber(0, 0, 0)
+            });
+        }
+    }
     metadata.defaultEnabled = boolFromJson(source, {
         QStringLiteral("defaultEnabled"),
         QStringLiteral("DefaultEnabled")

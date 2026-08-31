@@ -1,6 +1,9 @@
 #ifndef PLUGINMETADATA_H
 #define PLUGINMETADATA_H
 
+#include "plugincapability.h"
+
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -21,6 +24,8 @@ struct PluginMetadata
     QString author;
     QStringList dependencies;
     QStringList capabilities;
+    QList<PluginCapabilityRequirement> requirements;
+    QList<PluginCapabilityProvision> providedCapabilities;
     QStringList warnings;
     PluginNavigationPlacement navigationPlacement = PluginNavigationPlacement::Hidden;
     bool defaultEnabled = true;

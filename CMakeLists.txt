@@ -398,6 +398,8 @@ set(SOURCES
     pluginloadcache.h
     pluginmanager.cpp
     pluginmanager.h
+    plugincapability.cpp
+    plugincapability.h
     pluginmetadata.h
     pluginmetadatareader.cpp
     pluginmetadatareader.h
@@ -498,6 +500,179 @@ target_link_libraries(QtMusic
 target_include_directories(QtMusic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(BUILD_TESTING AND TARGET Qt6::Test)
+    function(add_qtmusic_plugin_runtime_test target)
+        qt_add_executable(${target} ${ARGN})
+        target_link_libraries(${target} PRIVATE Qt::Core Qt::Test)
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(NAME ${target} COMMAND ${target})
+    endfunction()
+
+    function(add_qtmusic_metadata_fixture target metadata_json)
+        set(fixture_dir
+            "${CMAKE_CURRENT_BINARY_DIR}/plugin_runtime_fixtures/${target}")
+        file(MAKE_DIRECTORY "${fixture_dir}")
+        file(WRITE "${fixture_dir}/metadata.json" "${metadata_json}")
+        file(WRITE "${fixture_dir}/${target}.cpp"
+            "#include <QObject>\n"
+            "class ${target} final : public QObject\n"
+            "{\n"
+            "    Q_OBJECT\n"
+            "    Q_PLUGIN_METADATA(IID \"org.qtmusic.tests.MetadataFixture/1.0\" FILE \"metadata.json\")\n"
+            "};\n"
+            "#include \"${target}.moc\"\n")
+        add_library(${target} MODULE "${fixture_dir}/${target}.cpp")
+        target_link_libraries(${target} PRIVATE Qt::Core)
+        set_target_properties(${target} PROPERTIES
+            LIBRARY_OUTPUT_DIRECTORY "${fixture_dir}"
+            RUNTIME_OUTPUT_DIRECTORY "${fixture_dir}")
+    endfunction()
+
+    set(qtmusic_valid_metadata [=[
+{
+  "id": "test.structured",
+  "name": "Structured metadata fixture",
+  "requires": [
+    {
+      "capability": "host.media-actions",
+      "version": ">=1.0 <2.0",
+      "required": true
+    },
+    {
+      "capability": "host.optional-preview",
+      "version": "^1.0",
+      "required": false
+    },
+    {
+      "capability": "host.optional-preview",
+      "version": "1.1",
+      "required": false
+    }
+  ],
+  "provides": [
+    {
+      "capability": "music.lan-source",
+      "version": "1.4.2"
+    }
+  ],
+  "dependencies": ["legacy.plugin"],
+  "capabilities": ["legacy.feature"]
+}
+]=])
+    set(qtmusic_duplicate_required_metadata [=[
+{
+  "id": "test.duplicate-required",
+  "requires": [
+    {
+      "capability": "host.media-actions",
+      "version": ">=1.0 <2.0",
+      "required": true
+    },
+    {
+      "capability": "host.media-actions",
+      "version": ">=1.1 <2.0",
+      "required": true
+    }
+  ]
+}
+]=])
+    set(qtmusic_duplicate_optional_metadata [=[
+{
+  "id": "test.duplicate-optional",
+  "requires": [
+    {
+      "capability": "host.preview",
+      "version": "1.0",
+      "required": false
+    },
+    {
+      "capability": "host.preview",
+      "version": "1.1",
+      "required": false
+    }
+  ]
+}
+]=])
+    set(qtmusic_duplicate_provide_metadata [=[
+{
+  "id": "test.duplicate-provide",
+  "provides": [
+    {
+      "capability": "music.lan-source",
+      "version": "1.0.0"
+    },
+    {
+      "capability": "music.lan-source",
+      "version": "2.0.0"
+    }
+  ]
+}
+]=])
+    set(qtmusic_invalid_required_metadata [=[
+{
+  "id": "test.invalid-required",
+  "requires": [
+    {
+      "capability": "host.media-actions",
+      "version": "^2.0",
+      "required": true
+    }
+  ]
+}
+]=])
+    set(qtmusic_invalid_provide_metadata [=[
+{
+  "id": "test.invalid-provide",
+  "provides": [
+    {
+      "capability": "music.lan-source",
+      "version": "2.0.0-beta.1"
+    }
+  ]
+}
+]=])
+
+    add_qtmusic_metadata_fixture(
+        QtMusicValidMetadataFixture "${qtmusic_valid_metadata}")
+    add_qtmusic_metadata_fixture(
+        QtMusicInvalidRequiredMetadataFixture
+        "${qtmusic_invalid_required_metadata}")
+    add_qtmusic_metadata_fixture(
+        QtMusicInvalidProvideMetadataFixture
+        "${qtmusic_invalid_provide_metadata}")
+    add_qtmusic_metadata_fixture(
+        QtMusicDuplicateRequiredMetadataFixture
+        "${qtmusic_duplicate_required_metadata}")
+    add_qtmusic_metadata_fixture(
+        QtMusicDuplicateOptionalMetadataFixture
+        "${qtmusic_duplicate_optional_metadata}")
+    add_qtmusic_metadata_fixture(
+        QtMusicDuplicateProvideMetadataFixture
+        "${qtmusic_duplicate_provide_metadata}")
+
+    add_qtmusic_plugin_runtime_test(
+        QtMusicPluginMetadataTest
+        tests/plugin_runtime/tst_pluginmetadata.cpp
+        plugincapability.cpp
+        plugincapability.h
+        pluginmetadatareader.cpp
+        pluginmetadatareader.h
+        pluginmetadata.h
+    )
+    target_compile_definitions(QtMusicPluginMetadataTest PRIVATE
+        QTMUSIC_VALID_METADATA_PLUGIN="$<TARGET_FILE:QtMusicValidMetadataFixture>"
+        QTMUSIC_INVALID_REQUIRED_METADATA_PLUGIN="$<TARGET_FILE:QtMusicInvalidRequiredMetadataFixture>"
+        QTMUSIC_INVALID_PROVIDE_METADATA_PLUGIN="$<TARGET_FILE:QtMusicInvalidProvideMetadataFixture>"
+        QTMUSIC_DUPLICATE_REQUIRED_METADATA_PLUGIN="$<TARGET_FILE:QtMusicDuplicateRequiredMetadataFixture>"
+        QTMUSIC_DUPLICATE_OPTIONAL_METADATA_PLUGIN="$<TARGET_FILE:QtMusicDuplicateOptionalMetadataFixture>"
+        QTMUSIC_DUPLICATE_PROVIDE_METADATA_PLUGIN="$<TARGET_FILE:QtMusicDuplicateProvideMetadataFixture>")
+    add_dependencies(QtMusicPluginMetadataTest
+        QtMusicValidMetadataFixture
+        QtMusicInvalidRequiredMetadataFixture
+        QtMusicInvalidProvideMetadataFixture
+        QtMusicDuplicateRequiredMetadataFixture
+        QtMusicDuplicateOptionalMetadataFixture
+        QtMusicDuplicateProvideMetadataFixture)
+
     function(add_qtmusic_lan_test target source)
         qt_add_executable(${target} ${source})
         target_link_libraries(${target}
