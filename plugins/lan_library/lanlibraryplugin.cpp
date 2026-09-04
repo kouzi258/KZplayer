@@ -103,15 +103,18 @@ bool LanLibraryPlugin::initialize()
         ? provider->hostCapability(PluginCapabilities::LanLibrary)
         : nullptr;
     m_service = qobject_cast<ILanLibraryService*>(capability);
+    m_serviceObject = capability;
     if (!m_service || !hostMediaActions())
     {
         return false;
     }
 
     m_page = new LanLibraryPage(m_service);
+    m_page->setAcceptingRequests(false);
     connect(m_page, &LanLibraryPage::playRequested,
             this, [this](const QList<HostMediaTrack>& tracks,
                          int startIndex) {
+        if (!m_acceptingRequests || !m_serviceObject || !m_service->acceptingRequests()) return;
         QString error;
         if (!hostMediaActions()->playQueue(tracks, startIndex, &error))
         {
@@ -123,6 +126,7 @@ bool LanLibraryPlugin::initialize()
     });
     connect(m_page, &LanLibraryPage::downloadRequested,
             this, [this](const HostMediaTrack& track) {
+        if (!m_acceptingRequests || !m_serviceObject || !m_service->acceptingRequests()) return;
         QString error;
         if (!hostMediaActions()->download(track, &error))
         {
@@ -134,6 +138,7 @@ bool LanLibraryPlugin::initialize()
     });
     connect(m_page, &LanLibraryPage::favoriteRequested,
             this, [this](const HostMediaTrack& track, bool favorite) {
+        if (!m_acceptingRequests || !m_serviceObject || !m_service->acceptingRequests()) return;
         QString error;
         if (!hostMediaActions()->setFavoriteProjection(
                 track, favorite, &error))
@@ -159,6 +164,13 @@ bool LanLibraryPlugin::startPlugin()
     {
         return false;
     }
+    if (!m_serviceObject) return false;
+    if (m_quiescing) {
+        m_service->resumeRequests(this);
+        m_quiescing = false;
+    }
+    m_acceptingRequests = true;
+    m_page->setAcceptingRequests(true);
     if (m_service)
     {
         m_service->startDiscovery();
@@ -168,17 +180,60 @@ bool LanLibraryPlugin::startPlugin()
 
 bool LanLibraryPlugin::stopPlugin()
 {
+    m_acceptingRequests = false;
+    if (m_page) m_page->setAcceptingRequests(false);
+    if (!m_serviceObject) return true;
+    if (!m_quiescing && !beginQuiesce(QDeadlineTimer(0))) return false;
+    return pendingOperationCount() == 0;
+}
+
+bool LanLibraryPlugin::canHotReload() const
+{
+    return m_serviceObject && m_service && m_service->pendingOperationCount() >= 0;
+}
+
+bool LanLibraryPlugin::beginQuiesce(const QDeadlineTimer&)
+{
+    if (!canHotReload() || !m_service->suspendRequests(this)) return false;
+    m_quiescing = true;
+    m_acceptingRequests = false;
+    if (m_page) m_page->setAcceptingRequests(false);
+    return true;
+}
+
+int LanLibraryPlugin::pendingOperationCount() const
+{
+    if (!m_acceptingRequests && !m_quiescing) return 0;
+    return m_serviceObject && m_service ? m_service->pendingOperationCount() : 0;
+}
+
+void LanLibraryPlugin::cancelPendingOperations()
+{
+    if (m_quiescing && m_serviceObject) m_service->cancelPendingOperations();
+}
+
+bool LanLibraryPlugin::resumeAfterRollback()
+{
+    if (!m_serviceObject || !m_page) return false;
+    m_service->resumeRequests(this);
+    m_quiescing = false;
+    m_acceptingRequests = true;
+    m_page->setAcceptingRequests(true);
     return true;
 }
 
 void LanLibraryPlugin::cleanup()
 {
+    m_acceptingRequests = false;
     if (m_page)
     {
         delete m_page;
         m_page = nullptr;
     }
+    if (m_serviceObject) m_service->resumeRequests(this);
+    m_quiescing = false;
     m_service = nullptr;
+    m_serviceObject = nullptr;
 }
 
 QWidget* LanLibraryPlugin::widget() const

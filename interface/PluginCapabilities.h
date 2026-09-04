@@ -4,6 +4,7 @@
 #include <QString>
 
 namespace PluginCapabilities {
+inline const QString HostMediaActions = QStringLiteral("host.media-actions");
 
 inline const QString PlaylistManagement =
     QStringLiteral("music.playlist");

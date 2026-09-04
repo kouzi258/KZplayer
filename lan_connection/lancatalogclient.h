@@ -5,9 +5,11 @@
 
 #include <QObject>
 #include <QSharedPointer>
+#include <QSet>
 
 class ILanConnectionService;
 class QNetworkAccessManager;
+class QNetworkReply;
 class QUrl;
 
 struct LanCatalogSnapshotPage
@@ -37,6 +39,8 @@ public:
         QObject* parent = nullptr);
 
     void fetchSnapshot(const QString& serverId, int pageSize = 500);
+    int pendingOperationCount() const;
+    void cancelPendingOperations();
     void fetchChanges(
         const QString& serverId,
         qint64 sinceRevision,
@@ -73,6 +77,8 @@ private:
     ILanConnectionService* m_connectionService = nullptr;
     QNetworkAccessManager* m_network = nullptr;
     int m_protocolVersion = 1;
+    QSet<QNetworkReply*> m_replies;
+    bool m_cancelling = false;
 };
 
 Q_DECLARE_METATYPE(LanCatalogSnapshotPage)

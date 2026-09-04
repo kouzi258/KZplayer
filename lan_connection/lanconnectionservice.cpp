@@ -128,6 +128,23 @@ void LanConnectionService::startDiscovery()
     }
 }
 
+int LanConnectionService::pendingOperationCount() const
+{
+    return m_pending.size();
+}
+
+void LanConnectionService::cancelPendingOperations()
+{
+    QList<QPointer<QNetworkReply>> replies;
+    for (auto* reply : m_pending.keys()) replies.append(reply);
+    for (const auto& reply : replies) {
+        if (reply && m_pending.contains(reply.data())) {
+            reply->setProperty("qtmusicControlCancelled", true);
+            reply->abort();
+        }
+    }
+}
+
 void LanConnectionService::addManualAddress(
     const QString& address)
 {
@@ -177,6 +194,8 @@ QUrl LanConnectionService::endpoint(
 void LanConnectionService::connectToServer(
     const QString& serverId)
 {
+    for (const auto& pending : m_pending)
+        if (pending.candidateId == serverId) return;
     const LanServerCandidate candidate = m_candidates.value(serverId);
     if (!candidate.isValid())
     {
@@ -193,6 +212,7 @@ void LanConnectionService::connectToServer(
     QNetworkReply* reply = m_network->get(request);
     PendingRequest pending;
     pending.operation = Operation::Information;
+    pending.previousState = state(serverId);
     pending.candidateId = serverId;
     pending.baseUrl = base;
     if (m_credentials.contains(serverId))
@@ -253,6 +273,11 @@ void LanConnectionService::guardTls(QNetworkReply* reply)
 void LanConnectionService::finishRequest(QNetworkReply* reply)
 {
     const PendingRequest pending = m_pending.take(reply);
+    if (reply->property("qtmusicControlCancelled").toBool()) {
+        reply->deleteLater();
+        setState(pending.candidateId, pending.previousState, tr("Request cancelled."));
+        return;
+    }
     const int status = reply->attribute(
         QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QNetworkReply::NetworkError networkError = reply->error();
@@ -369,6 +394,7 @@ void LanConnectionService::pair(
         request, QJsonDocument(payload).toJson(QJsonDocument::Compact));
     PendingRequest pending;
     pending.operation = Operation::Pairing;
+    pending.previousState = state(serverId);
     pending.candidateId = serverId;
     pending.resolvedServerId = serverId;
     pending.baseUrl = candidate.addresses.first();

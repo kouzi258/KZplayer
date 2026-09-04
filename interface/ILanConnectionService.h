@@ -14,6 +14,8 @@ public:
     virtual ~ILanConnectionService() = default;
 
     virtual QList<LanServerCandidate> candidates() const = 0;
+    virtual int pendingOperationCount() const { return -1; }
+    virtual void cancelPendingOperations() {}
     virtual LanConnectionState state(const QString& serverId) const = 0;
     virtual void startDiscovery() = 0;
     virtual void addManualAddress(const QString& address) = 0;
@@ -31,7 +33,7 @@ public:
 };
 
 #define ILANCONNECTIONSERVICE_IID \
-    "com.qtmusic.ILanConnectionService/1.0"
+    "com.qtmusic.ILanConnectionService/2.0"
 Q_DECLARE_INTERFACE(ILanConnectionService,
                     ILANCONNECTIONSERVICE_IID)
 

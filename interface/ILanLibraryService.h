@@ -65,6 +65,12 @@ public:
     virtual ~ILanLibraryService() = default;
 
     virtual LanLibrarySnapshot lanLibrarySnapshot() const = 0;
+    // Suspensions belong to a plugin instance, not to the shared runtime.
+    virtual bool acceptingRequests() const { return false; }
+    virtual bool suspendRequests(QObject*) { return false; }
+    virtual void resumeRequests(QObject*) {}
+    virtual int pendingOperationCount() const { return -1; }
+    virtual void cancelPendingOperations() {}
     virtual void startDiscovery() = 0;
     virtual void addManualAddress(const QString& address) = 0;
     virtual void setActiveServer(const QString& serverId) = 0;
@@ -81,7 +87,7 @@ public:
 };
 
 #define ILANLIBRARYSERVICE_IID \
-    "com.qtmusic.ILanLibraryService/1.0"
+    "com.qtmusic.ILanLibraryService/2.0"
 Q_DECLARE_INTERFACE(ILanLibraryService,
                     ILANLIBRARYSERVICE_IID)
 

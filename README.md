@@ -496,6 +496,15 @@ class ExamplePlugin final : public QObject,
 保持 `NetworkEnabled=false`，不启用在线、上传和站内信插件即可。本地资料库、歌单、
 主题、本地播放、歌词和播放历史不需要服务器。
 
+### LAN 插件生命周期接口更新
+
+LAN 插件现已接入暂停接收请求、在途目录/配对请求清理和回滚恢复。
+升级等待期间不会取消已经交给宿主的音乐播放和下载。
+`ILanLibraryService`、`ILanConnectionService` 的 IID 已升级到 `/2.0`，
+更新时必须一起重新构建客户端与依赖这些接口的插件，不能混用旧 DLL。
+LAN 元数据保留旧 `capabilities` 数组作为过渡，并增加版本化 `provides/requires`；
+旧数组产生的弃用警告暂属预期。生产 DLL 双版本替换验收仍是后续 Task 7，当前不承诺稳定 ABI。
+
 ## 更多文档
 
 - [执行基线](docs/execution-baseline.md)

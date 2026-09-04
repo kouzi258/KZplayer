@@ -3,6 +3,7 @@
 
 #include <QSignalSpy>
 #include <QTest>
+#include <QTcpServer>
 
 class FakeLanConnectionService final : public ILanConnectionService
 {
@@ -32,7 +33,40 @@ private slots:
     void decodesServerContract();
     void rejectsIncompleteRevisionBoundary();
     void refusesRequestsWithoutOnlineTrustContext();
+    void cancelsBothCatalogRequestKindsAndCanRetry();
 };
+
+void LanCatalogClientTest::cancelsBothCatalogRequestKindsAndCanRetry()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    FakeLanConnectionService connections;
+    LanServerCandidate candidate;
+    candidate.serverId = "test";
+    candidate.protocolVersion = 1;
+    candidate.addresses = {QUrl(QString("https://127.0.0.1:%1").arg(server.serverPort()))};
+    connections.values = {candidate};
+    connections.context.serverId = "test";
+    connections.context.bearerToken = "token";
+    connections.context.certificateSha256 = QByteArray(32, 'x');
+    LanCatalogClient client(&connections);
+    QSignalSpy failed(&client, &LanCatalogClient::failed);
+    QSignalSpy snapshots(&client, &LanCatalogClient::snapshotReady);
+    QSignalSpy revisions(&client, &LanCatalogClient::revisionReady);
+    client.fetchSnapshot("test");
+    client.fetchChanges("test", 1);
+    QCOMPARE(client.pendingOperationCount(), 2);
+    client.cancelPendingOperations();
+    QTRY_COMPARE(client.pendingOperationCount(), 0);
+    QCOMPARE(failed.count(), 2);
+    QCOMPARE(snapshots.count(), 0);
+    QCOMPARE(revisions.count(), 0);
+    client.fetchSnapshot("test");
+    QCOMPARE(client.pendingOperationCount(), 1);
+    client.cancelPendingOperations();
+    QTRY_COMPARE(client.pendingOperationCount(), 0);
+    QCOMPARE(failed.count(), 3);
+}
 
 void LanCatalogClientTest::decodesServerContract()
 {

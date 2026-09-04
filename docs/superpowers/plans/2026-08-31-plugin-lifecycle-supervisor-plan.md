@@ -335,6 +335,16 @@ git commit -m "feat(plugin): transact plugin generations"
 
 ## Task 6: Make LAN Library Safely Quiesce
 
+**Checkpoint 2026-09-04: production lifecycle implementation.**
+
+- The existing host service is `lan_connection/lanlibraryruntime.{h,cpp}`, not the proposed `lanlibraryservice` files. It reuses `LanConnectionService` and `LanCatalogClient`; no new network manager or playback/cache owner was introduced.
+- Admission suspensions are keyed by the plugin `QObject` owner. Removing or destroying an old owner cannot remove a candidate's suspension. Staging a candidate creates a disabled page without pausing the active generation.
+- Control/catalog replies drain normally, or are aborted on supervisor cancellation. Cancelled connection checks restore their preceding state instead of invalidating trusted playback context. Passive discovery and already submitted host media playback/download tasks remain host-owned, outside this cancellation scope.
+- Pages disconnect their snapshot subscription during quiesce, reject queued commands, and reconnect once on resume. Cleanup destroys the page before releasing its admission suspension.
+- `ILanLibraryService` and `ILanConnectionService` use IID `/2.0` after the vtable extension. Rebuild host and dependent plugins together; this is not a stable ABI declaration. LAN metadata keeps its legacy capability array temporarily and additionally declares `music.lan-source@1`, `network.lan-connection@2`, and `host.media-actions@1` contracts.
+- Host capability publication and dependency ordering now use the existing capability registry, so the new required host capabilities do not silently prevent LAN auto-loading.
+- Task 7 remains separate: production DLL v1/v2 replacement, forced failed-start rollback, and repeated upgrade acceptance have not been claimed by these direct production-class lifecycle tests.
+
 **Files:**
 - Modify: `plugins/lan_library/lanlibraryplugin.h`
 - Modify: `plugins/lan_library/lanlibraryplugin.cpp`
@@ -342,29 +352,29 @@ git commit -m "feat(plugin): transact plugin generations"
 - Modify: `plugins/lan_library/lanlibrarypage.h`
 - Modify: `plugins/lan_library/lanlibrarypage.cpp`
 - Modify: `interface/ILanLibraryService.h`
-- Modify: `lanlibraryservice.h`
-- Modify: `lanlibraryservice.cpp`
+- Modify: `lan_connection/lanlibraryruntime.h`
+- Modify: `lan_connection/lanlibraryruntime.cpp`
 - Create: `tests/plugin_runtime/tst_lanlibrarylifecycle.cpp`
 - Modify: `CMakeLists.txt`
 
-- [ ] Write a failing lifecycle test against production LAN classes covering command admission before quiesce, command rejection during quiesce, in-flight request count, cancellation, drained completion, and rollback resume.
-- [ ] Implement `IPluginLifecycleParticipant` on `LanLibraryPlugin` and add it to `Q_INTERFACES`.
-- [ ] Add bounded operation tracking to `ILanLibraryService`/`LanLibraryService`: `pendingOperationCount()`, `cancelPendingOperations()`, and an `acceptingRequests` gate. Reuse the existing LAN connection/catalog clients; do not add another network manager.
-- [ ] Make `LanLibraryPage` disable browse, refresh, download, favorite-sync, and playback-source requests during quiesce while retaining visible state for rollback.
-- [ ] Have `resumeAfterRollback()` reopen command admission and reconnect only the existing service signals; prevent duplicate connections with unique/scoped connections.
-- [ ] Migrate LAN metadata to versioned `provides` and `requires`, including its host media and LAN service capabilities. Keep legacy arrays for one compatibility release with warnings documented.
-- [ ] Verify cleanup leaves all page and request guards null/zero before returning success.
-- [ ] Run the LAN lifecycle and existing LAN tests.
+- [x] Write a failing lifecycle test against production LAN classes covering command admission before quiesce, command rejection during quiesce, in-flight request count, cancellation, drained completion, and rollback resume.
+- [x] Implement `IPluginLifecycleParticipant` on `LanLibraryPlugin` and add it to `Q_INTERFACES`.
+- [x] Add bounded operation tracking to `ILanLibraryService`/`LanLibraryRuntime`: `pendingOperationCount()`, `cancelPendingOperations()`, and an owner-scoped admission gate. Reuse the existing LAN connection/catalog clients; do not add another network manager.
+- [x] Make `LanLibraryPage` disable browse, refresh, download, favorite-sync, and playback-source requests during quiesce while retaining visible state for rollback.
+- [x] Have `resumeAfterRollback()` reopen command admission and reconnect only the existing service signals; prevent duplicate connections with unique/scoped connections.
+- [x] Migrate LAN metadata to versioned `provides` and `requires`, including its host media and LAN service capabilities. Keep legacy arrays for one compatibility release with warnings documented.
+- [x] Verify the page guard is null after cleanup and tracked control/catalog operations are zero after cancellation; already delegated host media work is not plugin-owned.
+- [x] Build Release host, LAN plugin, lifecycle and affected test targets; all 16 `QtMusic(Lan|Plugin|PinnedRequest)|ExecutionBaseline` CTest targets passed, including the independent server process integration test (31.93 seconds).
 
 ```powershell
-cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicLanLibraryLifecycleTest QtMusicLanLibraryPlugin
-ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R "QtMusic(Lan|Plugin)" --output-on-failure
+cmake --build build --config Release --target QtMusicLanLibraryLifecycleTest QtMusicLanLibraryPlugin
+ctest --test-dir build -C Release -R "QtMusic(Lan|Plugin|PinnedRequest)|ExecutionBaseline" --output-on-failure
 ```
 
 - [ ] Commit.
 
 ```powershell
-git add plugins/lan_library interface/ILanLibraryService.h lanlibraryservice.h lanlibraryservice.cpp tests/plugin_runtime/tst_lanlibrarylifecycle.cpp CMakeLists.txt
+git add plugins/lan_library interface/ILanLibraryService.h interface/ILanConnectionService.h interface/PluginCapabilities.h lan_connection pluginmanager.cpp tests/plugin_runtime/tst_lanlibrarylifecycle.cpp tests/lan_connection/tst_lancatalogclient.cpp CMakeLists.txt README.md docs/superpowers/plans/2026-08-31-plugin-lifecycle-supervisor-plan.md
 git commit -m "feat(lan): support plugin quiescing"
 ```
 

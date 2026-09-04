@@ -28,6 +28,8 @@ public:
         int protocolVersion = 1,
         QObject* parent = nullptr);
     ~LanConnectionService() override;
+    int pendingOperationCount() const override;
+    void cancelPendingOperations() override;
 
     QList<LanServerCandidate> candidates() const override;
     LanConnectionState state(const QString& serverId) const override;
@@ -74,6 +76,7 @@ private:
         QByteArray expectedFingerprint;
         QByteArray observedFingerprint;
         QString deviceId;
+        LanConnectionState previousState = LanConnectionState::Discovered;
     };
 
     void addDiscoverySource(LanDiscoverySource* source);
@@ -107,6 +110,7 @@ class DisabledLanConnectionService final
 
 public:
     explicit DisabledLanConnectionService(QObject* parent = nullptr);
+    int pendingOperationCount() const override { return 0; }
     QList<LanServerCandidate> candidates() const override;
     LanConnectionState state(const QString& serverId) const override;
     void startDiscovery() override;

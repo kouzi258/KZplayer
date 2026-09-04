@@ -4,6 +4,7 @@
 #include "interface/IBasePlugin.h"
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
+#include "interface/IPluginLifecycleParticipant.h"
 
 #include <QObject>
 #include <QPointer>
@@ -15,7 +16,8 @@ class LanLibraryPlugin final
     : public QObject,
       public IBasePlugin,
       public IPluginWidget,
-      public IPluginWidgetPresentation
+      public IPluginWidgetPresentation,
+      public IPluginLifecycleParticipant
 {
     Q_OBJECT
     Q_PLUGIN_METADATA(
@@ -24,7 +26,8 @@ class LanLibraryPlugin final
     Q_INTERFACES(
         IBasePlugin
         IPluginWidget
-        IPluginWidgetPresentation)
+        IPluginWidgetPresentation
+        IPluginLifecycleParticipant)
 
 public:
     explicit LanLibraryPlugin(QObject* parent = nullptr);
@@ -49,6 +52,11 @@ public:
     bool startPlugin() override;
     bool stopPlugin() override;
     void cleanup() override;
+    bool canHotReload() const override;
+    bool beginQuiesce(const QDeadlineTimer& deadline) override;
+    int pendingOperationCount() const override;
+    void cancelPendingOperations() override;
+    bool resumeAfterRollback() override;
 
     QWidget* widget() const override;
     QString widgetTitle() const override;
@@ -59,6 +67,9 @@ private:
     IBasePlugin* m_core = nullptr;
     ILanLibraryService* m_service = nullptr;
     QPointer<LanLibraryPage> m_page;
+    QPointer<QObject> m_serviceObject;
+    bool m_acceptingRequests = false;
+    bool m_quiescing = false;
 };
 
 #endif // LANLIBRARYPLUGIN_H

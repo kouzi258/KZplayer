@@ -244,8 +244,29 @@ bool LanCatalogClient::resolveServer(
     return false;
 }
 
+int LanCatalogClient::pendingOperationCount() const
+{
+    return m_replies.size();
+}
+
+void LanCatalogClient::cancelPendingOperations()
+{
+    if (m_cancelling) return;
+    m_cancelling = true;
+    QList<QPointer<QNetworkReply>> replies;
+    for (auto* reply : m_replies) {
+        reply->setProperty("qtmusicCatalogCancelled", true);
+        replies.append(reply);
+    }
+    for (const auto& reply : replies) {
+        if (reply && m_replies.contains(reply.data())) reply->abort();
+    }
+    m_cancelling = false;
+}
+
 void LanCatalogClient::fetchSnapshot(const QString& serverId, int pageSize)
 {
+    if (m_cancelling) return;
     auto operation = QSharedPointer<SnapshotOperation>::create();
     operation->serverId = serverId.trimmed();
     operation->pageSize = qBound(1, pageSize, 5000);
@@ -277,6 +298,7 @@ void LanCatalogClient::requestSnapshotPage(
     QNetworkRequest request(url);
     PinnedRequestPolicy::applyHeaders(request, operation->context);
     QNetworkReply* reply = m_network->get(request);
+    m_replies.insert(reply);
     PinnedRequestPolicy::attachTlsGuard(
         reply, operation->context, this,
         [reply](const QString& message) {
@@ -284,6 +306,12 @@ void LanCatalogClient::requestSnapshotPage(
         });
     connect(reply, &QNetworkReply::finished, this,
             [this, reply, operation]() {
+        m_replies.remove(reply);
+        if (reply->property("qtmusicCatalogCancelled").toBool()) {
+            reply->deleteLater();
+            emit failed(operation->serverId, tr("Catalog request cancelled."));
+            return;
+        }
         const QString tlsFailure = reply->property("qtmusicTlsFailure").toString();
         if (!tlsFailure.isEmpty()
             || reply->error() != QNetworkReply::NoError)
@@ -349,6 +377,7 @@ void LanCatalogClient::fetchChanges(
     qint64 sinceRevision,
     int pageSize)
 {
+    if (m_cancelling) return;
     if (sinceRevision < 0)
     {
         emit failed(serverId, QStringLiteral("增量起始 revision 无效"));
@@ -387,6 +416,7 @@ void LanCatalogClient::requestChangesPage(
     QNetworkRequest request(url);
     PinnedRequestPolicy::applyHeaders(request, operation->context);
     QNetworkReply* reply = m_network->get(request);
+    m_replies.insert(reply);
     PinnedRequestPolicy::attachTlsGuard(
         reply, operation->context, this,
         [reply](const QString& message) {
@@ -394,6 +424,12 @@ void LanCatalogClient::requestChangesPage(
         });
     connect(reply, &QNetworkReply::finished, this,
             [this, reply, operation]() {
+        m_replies.remove(reply);
+        if (reply->property("qtmusicCatalogCancelled").toBool()) {
+            reply->deleteLater();
+            emit failed(operation->serverId, tr("Catalog request cancelled."));
+            return;
+        }
         const QString tlsFailure = reply->property("qtmusicTlsFailure").toString();
         if (!tlsFailure.isEmpty()
             || reply->error() != QNetworkReply::NoError)

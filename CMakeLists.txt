@@ -778,6 +778,22 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         add_test(NAME ${target} COMMAND ${target})
     endfunction()
 
+    qt_add_executable(QtMusicLanLibraryLifecycleTest
+        tests/plugin_runtime/tst_lanlibrarylifecycle.cpp
+        plugins/lan_library/lanlibraryplugin.cpp
+        plugins/lan_library/lanlibraryplugin.h
+        plugins/lan_library/lanlibrarypage.cpp
+        plugins/lan_library/lanlibrarypage.h
+        plugins/lan_library/lanlibrarypage.ui
+        plugins/lan_library/lanlibrarymodel.cpp)
+    target_link_libraries(QtMusicLanLibraryLifecycleTest PRIVATE
+        QtMusicLanLibraryCore Qt::Widgets Qt::Network Qt::Sql Qt::Test)
+    target_include_directories(QtMusicLanLibraryLifecycleTest PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lan_library")
+    add_test(NAME QtMusicLanLibraryLifecycleTest COMMAND QtMusicLanLibraryLifecycleTest)
+    set_tests_properties(QtMusicLanLibraryLifecycleTest PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_qtmusic_lan_test(
         QtMusicLanCredentialTest
         tests/lan_connection/tst_lancredentialstore.cpp)

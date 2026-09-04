@@ -1,6 +1,9 @@
 #include "pluginmanager.h"
 
 #include "interface/IPluginWidget.h"
+#include "interface/IHostCapabilityProvider.h"
+#include "interface/ILanLibraryService.h"
+#include "interface/PluginCapabilities.h"
 #include "plugincorepaths.h"
 #include "plugindependencyresolver.h"
 
@@ -49,6 +52,18 @@ PluginManager::~PluginManager()
 void PluginManager::setCorePlugin(IBasePlugin* core)
 {
     m_core = core;
+    const QString hostId = QStringLiteral("qt_music.host");
+    m_capabilityRegistry.removeGeneration(hostId, 0);
+    QList<PluginCapabilityProvision> provisions;
+    if (core && core->hostMediaActions())
+        provisions.append({PluginCapabilities::HostMediaActions, QVersionNumber(1, 0, 0)});
+    auto* provider = dynamic_cast<IHostCapabilityProvider*>(core);
+    if (provider && qobject_cast<ILanLibraryService*>(provider->hostCapability(PluginCapabilities::LanLibrary)))
+        provisions.append({PluginCapabilities::LanLibrary, QVersionNumber(2, 0, 0)});
+    if (!provisions.isEmpty()) {
+        m_capabilityRegistry.stageGeneration(hostId, 0, provisions);
+        m_capabilityRegistry.commitGeneration(hostId, 0);
+    }
 }
 
 IBasePlugin* PluginManager::corePlugin() const
@@ -803,12 +818,20 @@ PluginManager::PluginInfo PluginManager::toPluginInfo(const PluginRecord& record
 
 QList<PluginManager::PluginMetadata> PluginManager::sortedByDependencies(const QList<PluginMetadata>& plugins) const
 {
-    QSet<QString> available;
-    for (auto it = m_plugins.keyBegin(); it != m_plugins.keyEnd(); ++it)
-    {
-        available.insert(*it);
+    PluginCapabilityRegistry available = m_capabilityRegistry;
+    for (const auto& record : m_plugins) {
+        if (record.state != PluginState::Started) continue;
+        const QString identity = QStringLiteral("plugin.identity/%1").arg(record.id);
+        available.stageGeneration(identity, 0, {{identity, QVersionNumber(0, 0, 0)}});
+        available.commitGeneration(identity, 0);
     }
-    return PluginDependencyResolver::sortForLoad(plugins, available);
+    const auto plan = PluginDependencyResolver::buildPlan(plugins, available);
+    QList<PluginMetadata> result;
+    for (const auto& id : plan.startOrder) {
+        for (const auto& metadata : plugins)
+            if (metadata.id == id) { result.append(metadata); break; }
+    }
+    return result;
 }
 
 bool PluginManager::isPluginEnabled(const QString& pluginId, bool defaultEnabled) const

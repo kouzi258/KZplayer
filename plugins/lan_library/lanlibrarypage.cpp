@@ -47,6 +47,7 @@ LanLibraryPage::LanLibraryPage(
 
     connect(ui->discoverButton, &QPushButton::clicked,
             this, [this]() {
+        if (!acceptsCommands()) return;
         if (m_service)
         {
             m_service->startDiscovery();
@@ -54,6 +55,7 @@ LanLibraryPage::LanLibraryPage(
     });
     connect(ui->addAddressButton, &QPushButton::clicked,
             this, [this]() {
+        if (!acceptsCommands()) return;
         if (!m_service)
         {
             return;
@@ -71,6 +73,7 @@ LanLibraryPage::LanLibraryPage(
             this, &LanLibraryPage::selectServerRow);
     connect(ui->connectButton, &QPushButton::clicked,
             this, [this]() {
+        if (!acceptsCommands()) return;
         if (m_service && !m_model.activeServer().isEmpty())
         {
             m_service->connectToServer(m_model.activeServer());
@@ -78,6 +81,7 @@ LanLibraryPage::LanLibraryPage(
     });
     connect(ui->forgetButton, &QPushButton::clicked,
             this, [this]() {
+        if (!acceptsCommands()) return;
         if (m_service && !m_model.activeServer().isEmpty())
         {
             m_service->forget(m_model.activeServer());
@@ -85,6 +89,7 @@ LanLibraryPage::LanLibraryPage(
     });
     connect(ui->pairButton, &QPushButton::clicked,
             this, [this]() {
+        if (!acceptsCommands()) return;
         if (!m_service || m_model.activeServer().isEmpty())
         {
             return;
@@ -95,6 +100,7 @@ LanLibraryPage::LanLibraryPage(
     });
     connect(ui->syncButton, &QPushButton::clicked,
             this, [this]() {
+        if (!acceptsCommands()) return;
         if (m_service && !m_model.activeServer().isEmpty())
         {
             m_service->synchronize(m_model.activeServer());
@@ -102,6 +108,7 @@ LanLibraryPage::LanLibraryPage(
     });
     connect(ui->searchEdit, &QLineEdit::textChanged,
             this, [this](const QString& text) {
+        if (!acceptsCommands()) return;
         m_model.setSearchText(text);
         rebuildTracks();
     });
@@ -109,6 +116,7 @@ LanLibraryPage::LanLibraryPage(
             qOverload<int>(&QComboBox::currentIndexChanged),
             this,
             [this](int index) {
+        if (!acceptsCommands()) return;
         if (m_service && index >= 0)
         {
             m_service->setPreferredQualityProfile(
@@ -117,6 +125,7 @@ LanLibraryPage::LanLibraryPage(
     });
     connect(ui->playAllButton, &QPushButton::clicked,
             this, [this]() {
+        if (!acceptsCommands()) return;
         const QList<HostMediaTrack> tracks = visibleMedia();
         if (!tracks.isEmpty())
         {
@@ -125,6 +134,7 @@ LanLibraryPage::LanLibraryPage(
     });
     connect(ui->trackTable, &QTableWidget::cellDoubleClicked,
             this, [this](int row, int) {
+        if (!acceptsCommands()) return;
         const QList<HostMediaTrack> tracks = visibleMedia();
         if (row >= 0 && row < tracks.size())
         {
@@ -134,7 +144,7 @@ LanLibraryPage::LanLibraryPage(
 
     if (m_service)
     {
-        m_service->observeLanLibrary(
+        m_observation = m_service->observeLanLibrary(
             this,
             [this](const LanLibrarySnapshot& snapshot) {
             render(snapshot);
@@ -150,12 +160,28 @@ LanLibraryPage::LanLibraryPage(
 
 LanLibraryPage::~LanLibraryPage()
 {
+    disconnect(m_observation);
     delete ui;
+}
+
+void LanLibraryPage::setAcceptingRequests(bool accepting)
+{
+    if (m_acceptingRequests == accepting) return;
+    m_acceptingRequests = accepting;
+    setEnabled(accepting);
+    disconnect(m_observation);
+    m_observation = {};
+    if (accepting && m_service) {
+        m_observation = m_service->observeLanLibrary(this,
+            [this](const LanLibrarySnapshot& snapshot) { render(snapshot); });
+        render(m_service->lanLibrarySnapshot());
+    }
 }
 
 void LanLibraryPage::render(
     const LanLibrarySnapshot& snapshot)
 {
+    if (!m_acceptingRequests) return;
     const QString previous = m_model.activeServer();
     m_model.setSnapshot(snapshot);
     if (!previous.isEmpty())
@@ -245,6 +271,7 @@ void LanLibraryPage::rebuildTracks()
         favorite->setProperty("iconOnlyAction", true);
         connect(favorite, &QToolButton::clicked,
                 this, [this, track]() {
+            if (!acceptsCommands()) return;
             m_model.setFavorite(track.media.mediaId,
                                 !track.favorite);
             emit favoriteRequested(track.media,
@@ -259,6 +286,7 @@ void LanLibraryPage::rebuildTracks()
         download->setProperty("iconOnlyAction", true);
         connect(download, &QToolButton::clicked,
                 this, [this, track]() {
+            if (!acceptsCommands()) return;
             emit downloadRequested(track.media);
         });
         ui->trackTable->setCellWidget(row, 5, download);
@@ -269,6 +297,7 @@ void LanLibraryPage::rebuildTracks()
         play->setProperty("iconOnlyAction", true);
         connect(play, &QToolButton::clicked,
                 this, [this, row]() {
+            if (!acceptsCommands()) return;
             const QList<HostMediaTrack> tracks = visibleMedia();
             if (row >= 0 && row < tracks.size())
             {
@@ -321,6 +350,7 @@ void LanLibraryPage::renderActiveServer()
 
 void LanLibraryPage::selectServerRow(int row)
 {
+    if (!acceptsCommands()) return;
     QListWidgetItem* item = ui->serverList->item(row);
     if (!item)
     {
@@ -346,4 +376,9 @@ QList<HostMediaTrack> LanLibraryPage::visibleMedia() const
         media.append(track.media);
     }
     return media;
+}
+
+bool LanLibraryPage::acceptsCommands() const
+{
+    return m_acceptingRequests && m_service && m_service->acceptingRequests();
 }
