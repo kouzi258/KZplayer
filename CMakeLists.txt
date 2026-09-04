@@ -707,6 +707,13 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         interface/IPluginLifecycleParticipant.h
     )
 
+    add_qtmusic_plugin_runtime_test(
+        QtMusicPluginLoadCacheTest
+        tests/plugin_runtime/tst_pluginloadcache.cpp
+        pluginloadcache.cpp
+        pluginloadcache.h
+    )
+
     qt_add_executable(
         QtMusicPluginWidgetHostTest
         tests/plugin_runtime/tst_pluginwidgethost.cpp

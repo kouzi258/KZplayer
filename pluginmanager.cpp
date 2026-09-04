@@ -249,13 +249,32 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
         return false;
     }
 
-    const QString loaderPath = m_loadCache.prepareForLoading(path, errorString);
+    const PluginLoadArtifact artifact = m_loadCache.stage(
+        path, metadata.id, m_nextGeneration++, errorString);
+    const QString loaderPath = artifact.cachedPath;
     if (loaderPath.isEmpty())
     {
         rememberFailure(metadata, errorString ? *errorString : QString());
         emit pluginLoadFailed(path, errorString ? *errorString : QString());
         return false;
     }
+
+    // Validate the exact snapshot that will be loaded, not the mutable source.
+    PluginMetadata stagedMetadata = readPluginMetadata(loaderPath);
+    if (!stagedMetadata.valid || stagedMetadata.id != metadata.id
+        || !isPluginEnabled(stagedMetadata.id, stagedMetadata.defaultEnabled)
+        || !dependenciesSatisfied(stagedMetadata.dependencies, errorString))
+    {
+        const QString error = tr("Staged plugin metadata is invalid or incompatible: %1")
+                                  .arg(metadata.id);
+        if (errorString) *errorString = error;
+        rememberFailure(metadata, error);
+        emit pluginLoadFailed(path, error);
+        m_loadCache.removeIfCached(loaderPath);
+        return false;
+    }
+    stagedMetadata.filePath = path;
+    metadata = stagedMetadata;
 
     auto* loader = new QPluginLoader(loaderPath, this);
     QObject* instance = loader->instance();
@@ -319,7 +338,7 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
     PluginRecord record;
     record.id = metadata.id;
     record.filePath = path;
-    record.loadedFilePath = loaderPath;
+    record.artifact = artifact;
     record.name = metadata.name;
     record.version = metadata.version;
     record.description = metadata.description;
@@ -468,6 +487,7 @@ bool PluginManager::unloadPlugin(const QString& pluginId, QString* errorString, 
 
     record.plugin = nullptr;
     record.loader = nullptr;
+    record.artifact = {};
     record.state = unloaded ? PluginState::Stopped : PluginState::Failed;
     m_knownRecords.insert(pluginId, record);
     emit pluginUnloaded(pluginId);
@@ -739,6 +759,8 @@ PluginManager::PluginInfo PluginManager::toPluginInfo(const PluginRecord& record
     info.loadedAt = record.loadedAt;
     info.startedAt = record.startedAt;
     info.state = record.state;
+    info.activeGeneration = record.artifact.generation;
+    info.sourceDigest = record.artifact.sourceDigest;
     return info;
 }
 

@@ -1,6 +1,6 @@
 # Plugin Lifecycle Supervisor Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Execution rule (user override):** Single-agent execution only. Stop any subtask at 20 minutes, preserve uncommitted work, and wait for user review before continuing. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Harden the existing QtMusic plugin runtime with versioned capability dependencies, deterministic lifecycle transitions, transactional hot upgrade, rollback, and a real LAN Library two-generation acceptance test.
 
@@ -269,6 +269,13 @@ git commit -m "feat(plugin): host transactional widget generations"
 ```
 
 ## Task 5: Integrate Transactional Generations into PluginManager
+
+**Checkpoint 2026-09-04: Task 5.1 only. Task 5 is not complete.**
+
+- Implemented immutable cache artifacts keyed by plugin identity, copied-byte SHA-256, and generation. Existing artifacts are verified before reuse; corrupted artifacts are not overwritten.
+- Current cold loading now stages an artifact, validates metadata from that exact snapshot, and exposes generation/digest through `PluginInfo`.
+- Remaining: active/staged ownership, supervisor callbacks, widget/capability commit and rollback, watcher coalescing, failed-digest suppression, and manager transaction tests.
+- Repository path correction: host plugin wiring is currently in `qtmusic.cpp`; the execution-baseline guard is `scripts/check_execution_baseline.cmake` (CTest `QtMusicExecutionBaselineCheck`).
 
 **Files:**
 - Modify: `pluginloadcache.h`

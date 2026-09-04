@@ -54,6 +54,8 @@ public:
         QDateTime loadedAt;
         QDateTime startedAt;
         PluginState state = PluginState::Discovered;
+        quint64 activeGeneration = 0;
+        QByteArray sourceDigest;
     };
 
     explicit PluginManager(QObject* parent = nullptr);
@@ -116,7 +118,7 @@ private:
     {
         QString id;
         QString filePath;
-        QString loadedFilePath;
+        PluginLoadArtifact artifact;
         QString name;
         QString version;
         QString description;
@@ -163,6 +165,7 @@ private:
     PluginHotReloadWatcher* m_watcher;
     bool m_autoLoadEnabled;
     bool m_hotReloadEnabled;
+    quint64 m_nextGeneration = 1;
 };
 
 #endif // PLUGINMANAGER_H
