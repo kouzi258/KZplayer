@@ -1,33 +1,31 @@
-打包说明
+# Windows Release 验收包
 
-1. 生成压缩包
+在仓库根目录执行（PowerShell 5.1 或 7，MSVC x64）：
 
-在仓库根目录打开 PowerShell，运行：
+```powershell
+cmake --build build --config Release --parallel 4
+./packaging/package.ps1 -BuildDir build -OutputZip dist/QtMusic-acceptance.zip
+Expand-Archive dist/QtMusic-acceptance.zip build/package-acceptance
+./packaging/verify-package.ps1 -PackageDir build/package-acceptance
+./packaging/test-packaging.ps1 -PackageDir build/package-acceptance
+```
 
-    .\packaging\package.ps1
+脚本读取 CMakeCache.txt 选择匹配的 Qt 工具与 MSVC redistributable，使用
+`windeployqt` 扫描宿主及六个业务 DLL。单配置生成器要求 CMAKE_BUILD_TYPE=Release；
+需要时明确传入 `-QtBinDir` 和 `-VCRuntimeDir`（x64/Microsoft.VC*.CRT 目录）。
+它不自动编译项目，打包前应完成构建；manifest 中的 Git revision/dirty 记录的是
+打包时源码状态，不能证明旧二进制由当前源码构建，正式发行需干净重建。
 
-默认会把以下条目尝试包含到压缩包：
+产物为 ZIP、ZIP 的 `.sha256`、包内 `manifest.json`（逐文件大小、SHA-256、DLL 版本、
+Git revision、Qt 版本）。清单验证在生成 ZIP 前自动执行，解压后可再次执行。
+现有输出拒绝覆盖，换新文件名或自行归档旧包。失败清理只涉及本次唯一临时目录。
 
-- build\Debug\QtMusic.exe
-- VLC（目录）
-- musics（目录）
-- images（目录）
-- resource.qrc
-- README.md
+包含：QtMusic.exe、六个指定业务插件、libVLC/解码插件、MyLog、Qt 与 MSVC 运行库、
+示例配置、README、验收说明与校验脚本。不复制整个构建目录、VLC SDK、测试夹具、
+个人音乐、实际配置、数据库、日志和缓存。图标/主题资源已嵌入应用和插件。
 
-压缩包位置：dist\QtMusic.zip（可通过 -OutputZip 覆盖）
+旧 `-Sources` 参数已移除，避免任意目录混入用户数据。旧 install.ps1 不再打入包，
+验收采用干净目录解压运行，不需要管理员权限；不要覆盖现有安装。
 
-如果脚本找不到某些文件会发出警告并跳过。
-
-2. 在目标机器安装
-
-把生成的 dist\QtMusic.zip 复制到目标机器，双击或在 PowerShell 中运行：
-
-    .\install.ps1 -ZipPath .\QtMusic.zip -TargetDir "%ProgramFiles%\\QtMusic"
-
-脚本会解压到目标目录并尝试在桌面创建快捷方式。
-
-3. 自定义
-
-- 编辑 package.ps1 中的 Sources 数组以包含或排除更多文件。
-- 如果需要创建真正的 Windows 安装程序（.msi 或 .exe），建议使用 WiX、Inno Setup 或 NSIS。脚本现在提供简单的便携包+安装脚本方案。
+跨设备步骤与结果表见 [ACCEPTANCE.md](ACCEPTANCE.md)。本包没有安装器、自动更新或
+签名，FFmpeg 命令行工具也不随包提供。正式发行还需许可材料和真实设备验收。
