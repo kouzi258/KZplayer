@@ -800,6 +800,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_qtmusic_lan_upgrade_fixture(QtMusicLanLibraryPluginV2Missing lanlibraryplugin-v2-missing.json 0)
     add_qtmusic_plugin_runtime_test(QtMusicLanPluginUpgradeTest
         tests/plugin_runtime/tst_lanpluginupgrade.cpp
+        plugincontrolpage.cpp plugincontrolpage.h pluginadminmodel.cpp pluginadminmodel.h
         ${QTMUSIC_PLUGIN_MANAGER_TEST_SOURCES})
     target_link_libraries(QtMusicLanPluginUpgradeTest PRIVATE
         QtMusicLanLibraryCore QtMusicStyleRuntime Qt::Widgets Qt::Network Qt::Sql)

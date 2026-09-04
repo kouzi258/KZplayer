@@ -16,6 +16,7 @@ class PluginManagerTransactionTest final : public QObject
 private slots:
     void upgrade_data();
     void upgrade();
+    void busyColdUnloadRetainsGeneration();
 };
 
 void PluginManagerTransactionTest::upgrade_data()
@@ -111,6 +112,31 @@ void PluginManagerTransactionTest::upgrade()
     QVERIFY(manager.requestReload(id, &error));
     QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 5000);
     QCOMPARE(finished.at(1).at(1).toBool(), succeeds);
+}
+
+void PluginManagerTransactionTest::busyColdUnloadRetainsGeneration()
+{
+    QTemporaryDir directory;
+    const QString source = directory.filePath("plugin.dll");
+    QVERIFY(QFile::copy(FIXTURE_V1, source));
+    PluginManager manager;
+    manager.setHotReloadEnabled(false);
+    QString error;
+    const QString id("test.transaction");
+    QVERIFY2(manager.loadPlugin(source, &error), qPrintable(error));
+    QPointer<QObject> instance(dynamic_cast<QObject*>(manager.pluginWidget(id)));
+    QPointer<QWidget> page(manager.pluginWidget(id)->widget());
+    QVERIFY(page && instance);
+    page->setProperty("pending", 1);
+    QVERIFY(!manager.unloadPlugin(id, &error, true));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(page && instance);
+    QCOMPARE(manager.pluginInfo(id).state, PluginManager::PluginState::Failed);
+    page->setProperty("pending", 0);
+    QVERIFY2(manager.unloadPlugin(id, &error, true), qPrintable(error));
+    QVERIFY(page.isNull());
+    QVERIFY(instance.isNull());
+    QCOMPARE(manager.pluginInfo(id).activeGeneration, quint64(0));
 }
 
 QTEST_MAIN(PluginManagerTransactionTest)

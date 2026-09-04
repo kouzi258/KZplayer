@@ -1,11 +1,14 @@
 #include "lan_test_host.h"
 #include "pluginmanager.h"
 #include "pluginwidgethost.h"
+#include "plugincontrolpage.h"
 #include "interface/IPluginWidget.h"
 #include "lan_connection/lanlibraryruntime.h"
 #include "lan_connection/lanconnectionservice.h"
 #include <QFile>
 #include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QTableWidget>
 #include <QSaveFile>
 #include <QSignalSpy>
 #include <QStackedWidget>
@@ -108,6 +111,23 @@ private slots:
         Fixture fixture(&connections);
         QVERIFY(fixture.load());
         const auto original = fixture.manager.pluginInfo(pluginId);
+        QVERIFY(original.providedCapabilities.join('\n').contains("Started"));
+        QVERIFY(original.resolvedCapabilities.join('\n').contains("qt_music.host@2.0.0"));
+        PluginControlPage admin;
+        admin.setPluginManager(&fixture.manager);
+        auto* table = admin.findChild<QTableWidget*>("pluginTable");
+        auto* details = admin.findChild<QPlainTextEdit*>("pluginDiagnostics");
+        QVERIFY(table && details);
+        table->selectRow(0);
+        QVERIFY(details->toPlainText().contains("qt_music.host@2.0.0"));
+        const auto screenshot = qEnvironmentVariable("QTMUSIC_TEST_SCREENSHOT_PATH");
+        if (!screenshot.isEmpty()) {
+            admin.resize(1100, 720);
+            admin.show();
+            QTest::qWait(50);
+            QVERIFY(admin.grab().save(screenshot));
+        }
+        QSignalSpy diagnostics(&fixture.manager, &PluginManager::pluginDiagnosticsChanged);
         QPointer<QWidget> oldPage = fixture.stack.currentWidget();
         QPointer<QObject> oldObject = dynamic_cast<QObject*>(fixture.manager.pluginWidget(pluginId));
         auto* search = oldPage->findChild<QLineEdit*>("searchEdit");
@@ -124,6 +144,9 @@ private slots:
         QCOMPARE(probe.disables > 0, quiesced);
         QVERIFY(fixture.runtime.acceptingRequests());
         QVERIFY(!fixture.manager.pluginInfo(pluginId).transactionPending);
+        QVERIFY(!diagnostics.isEmpty());
+        QTRY_VERIFY(!table->selectedItems().isEmpty());
+        QCOMPARE(table->item(table->selectedItems().first()->row(), 0)->text(), pluginId);
         QCOMPARE(fixture.manager.pluginInfo(pluginId).state, PluginManager::PluginState::Started);
         QCOMPARE(fixture.manager.pluginIdForCapability("music.lan-source"), pluginId);
         if (success) {
@@ -131,6 +154,7 @@ private slots:
             QVERIFY(oldObject.isNull());
             QVERIFY(fixture.manager.pluginInfo(pluginId).activeGeneration != original.activeGeneration);
             QCOMPARE(fixture.manager.pluginInfo(pluginId).version, QString("0.2.0"));
+            QVERIFY(fixture.manager.pluginInfo(pluginId).failedSourceDigest.isEmpty());
         } else {
             QVERIFY(oldPage && oldObject);
             QCOMPARE(fixture.stack.currentWidget(), oldPage.data());
@@ -138,6 +162,9 @@ private slots:
             QCOMPARE(fixture.manager.pluginInfo(pluginId).activeGeneration, original.activeGeneration);
             QCOMPARE(fixture.manager.pluginInfo(pluginId).sourceDigest, original.sourceDigest);
             QVERIFY(!fixture.manager.pluginInfo(pluginId).rollbackDiagnostic.isEmpty());
+            QVERIFY(!fixture.manager.pluginInfo(pluginId).failedSourceDigest.isEmpty());
+            QTRY_VERIFY(details->toPlainText().contains(QString::fromLatin1(
+                fixture.manager.pluginInfo(pluginId).failedSourceDigest.toHex())));
         }
         QVERIFY(sendPlay(fixture.stack.currentWidget()));
         QCOMPARE(fixture.core.plays, 1);
@@ -192,6 +219,7 @@ private slots:
         QString error;
         QVERIFY2(fixture.manager.requestReload(pluginId, &error), qPrintable(error));
         QTRY_VERIFY_WITH_TIMEOUT(!fixture.runtime.acceptingRequests(), 1000);
+        QVERIFY(fixture.manager.pluginInfo(pluginId).providedCapabilities.join('\n').contains("unpublished"));
         QVERIFY(oldPage && oldObject);
         QCOMPARE(completed.count(), 0);
         QVERIFY(fixture.stack.currentWidget() != oldPage);
@@ -202,6 +230,7 @@ private slots:
         QVERIFY2(completed.at(0).at(1).toBool(), qPrintable(completed.at(0).at(2).toString()));
         QCOMPARE(fixture.runtime.pendingOperationCount(), 0);
         QVERIFY(fixture.runtime.acceptingRequests());
+        QVERIFY(fixture.manager.pluginInfo(pluginId).providedCapabilities.join('\n').contains("Started"));
         QVERIFY(oldPage.isNull());
         QVERIFY(oldObject.isNull());
     }

@@ -2,6 +2,8 @@
 #include "interface/IPluginWidget.h"
 #include "pluginwidgethost.h"
 #include <QPluginLoader>
+#include <QDebug>
+#include <QDir>
 #include <QThread>
 #include <QWidget>
 #include <exception>
@@ -110,7 +112,14 @@ bool PluginManager::enqueueReload(const QString& id, bool automatic, QString* er
         staged.loader = new QPluginLoader(staged.artifact.cachedPath, this);
         staged.loader->setLoadHints(QLibrary::LoadHints{});
         staged.instance = staged.loader->instance();
-        if (!staged.instance) return reject(e, staged.loader->errorString());
+        if (!staged.instance) {
+            QString diagnostic = staged.loader->errorString();
+            const QString identity = QStringLiteral("%1 (generation %2)")
+                .arg(id).arg(staged.artifact.generation);
+            diagnostic.replace(staged.artifact.cachedPath, identity);
+            diagnostic.replace(QDir::toNativeSeparators(staged.artifact.cachedPath), identity);
+            return reject(e, diagnostic);
+        }
         staged.plugin = qobject_cast<IBasePlugin*>(staged.instance.data());
         if (!staged.plugin || !qobject_cast<IPluginLifecycleParticipant*>(staged.instance.data()))
             return reject(e, tr("Candidate lacks the required plugin lifecycle interfaces."));
@@ -234,11 +243,23 @@ void PluginManager::finishReload(const PluginLifecycleCompletion& completion)
     }
     if (!completion.success) m_failedDigests[id] = tx->staged.artifact.sourceDigest;
     else m_failedDigests.remove(id);
-    m_rollbackDiagnostics[id] = completion.error;
+    QString diagnostic = completion.error;
+    for (const auto* record : {&tx->active, &tx->staged}) {
+        if (!record->artifact.cachedPath.isEmpty()) {
+            const QString identity = QStringLiteral("%1 (generation %2)").arg(id).arg(record->artifact.generation);
+            diagnostic.replace(record->artifact.cachedPath, identity);
+            diagnostic.replace(QDir::toNativeSeparators(record->artifact.cachedPath), identity);
+        }
+    }
+    m_rollbackDiagnostics[id] = diagnostic;
     m_knownRecords[id] = m_plugins.value(id);
+    qInfo().noquote() << "Plugin upgrade" << id << "transaction" << completion.transactionId
+                      << "committed" << tx->committed << "success" << completion.success;
     QPointer<PluginManager> guard(this);
+    emit pluginDiagnosticsChanged(id);
+    if (!guard) return;
     if (completion.success) emit pluginReloaded(id);
-    if (guard) emit reloadFinished(id, completion.success, completion.error);
+    if (guard) emit reloadFinished(id, completion.success, diagnostic);
 }
 
 void PluginManager::shutdownTransactions()

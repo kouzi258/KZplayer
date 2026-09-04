@@ -31,6 +31,10 @@ public:
         QString filePath;
         QString author;
         QString error;
+        QString generation;
+        QString lifecycle;
+        QString details;
+        bool transactionPending = false;
     };
 
     struct Snapshot
@@ -54,6 +58,7 @@ public:
     ActionResult run(Action action, const QString& pluginIdOrFilePath) const;
 
     static QString stateText(PluginManager::PluginState state);
+    static QString lifecycleText(PluginLifecycleState state);
 
 private:
     PluginManager* m_manager;

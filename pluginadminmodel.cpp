@@ -41,6 +41,9 @@ PluginAdminModel::Snapshot PluginAdminModel::snapshot() const
         row.dependencies = plugin.dependencies.join(QStringLiteral(", "));
         row.filePath = plugin.filePath;
         row.author = plugin.author;
+        row.generation = QString::number(plugin.activeGeneration);
+        row.lifecycle = lifecycleText(plugin.lifecycleState);
+        row.transactionPending = plugin.transactionPending;
         row.error = plugin.errorString;
         if (!plugin.rollbackDiagnostic.isEmpty()) {
             if (!row.error.isEmpty()) row.error.append(QStringLiteral("\n"));
@@ -54,6 +57,13 @@ PluginAdminModel::Snapshot PluginAdminModel::snapshot() const
             }
             row.error.append(plugin.metadataWarnings.join(QStringLiteral("\n")));
         }
+        row.details = QStringLiteral("ID: %1\n来源: %2\n作者: %3\n依赖: %4\n代次: %5 | 生命周期: %6 | 事务: %7\n提供能力:\n%8\n当前能力解析:\n%9\n当前摘要: %10\n自动重试抑制摘要: %11\n最近回滚/清理诊断: %12")
+            .arg(row.id, row.filePath, row.author, row.dependencies, row.generation,
+                 row.lifecycle, row.transactionPending ? QStringLiteral("进行中") : QStringLiteral("空闲"),
+                 plugin.providedCapabilities.join('\n'), plugin.resolvedCapabilities.join('\n'))
+            .arg(QString::fromLatin1(plugin.sourceDigest.toHex()),
+                 plugin.failedSourceDigest.isEmpty() ? QStringLiteral("无")
+                    : QString::fromLatin1(plugin.failedSourceDigest.toHex()), plugin.rollbackDiagnostic);
         snapshot.rows.append(row);
     }
 
@@ -123,6 +133,26 @@ QString PluginAdminModel::stateText(PluginManager::PluginState state)
     case PluginManager::PluginState::Stopped: return QStringLiteral("已停止");
     case PluginManager::PluginState::Failed: return QStringLiteral("失败");
     case PluginManager::PluginState::Disabled: return QStringLiteral("已禁用");
+    }
+    return QStringLiteral("未知");
+}
+
+QString PluginAdminModel::lifecycleText(PluginLifecycleState state)
+{
+    switch (state) {
+    case PluginLifecycleState::Discovered: return QStringLiteral("已发现");
+    case PluginLifecycleState::Loaded: return QStringLiteral("已加载");
+    case PluginLifecycleState::Initialized: return QStringLiteral("已初始化");
+    case PluginLifecycleState::Starting: return QStringLiteral("启动中");
+    case PluginLifecycleState::Started: return QStringLiteral("运行中");
+    case PluginLifecycleState::Staging: return QStringLiteral("候选准备中");
+    case PluginLifecycleState::Quiescing: return QStringLiteral("排空中");
+    case PluginLifecycleState::Stopping: return QStringLiteral("停止中");
+    case PluginLifecycleState::Stopped: return QStringLiteral("已停止");
+    case PluginLifecycleState::Unloading: return QStringLiteral("卸载中");
+    case PluginLifecycleState::RollingBack: return QStringLiteral("回滚中");
+    case PluginLifecycleState::Failed: return QStringLiteral("失败");
+    case PluginLifecycleState::Disabled: return QStringLiteral("已禁用");
     }
     return QStringLiteral("未知");
 }

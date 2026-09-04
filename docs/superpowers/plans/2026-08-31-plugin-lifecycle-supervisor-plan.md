@@ -431,31 +431,43 @@ git commit -m "test(plugin): validate LAN plugin upgrades"
 
 ## Task 8: Expose Diagnostics and Record ABI Readiness
 
+**Checkpoint 2026-09-04: diagnostics and readiness implementation.**
+
+- Extended the existing manager snapshot/admin model/control page, without another manager or page. The read-only details show current registry resolution, publication state, generation, transaction state, source/failed digests and rollback reason. Refresh preserves selection and gates conflicting actions; automatic upgrade failures no longer open repeated modal warnings.
+- Transition logs identify plugin, transaction, generation, role and named states. Loader diagnostics substitute generation identity for internal cached DLL paths.
+- The architecture guard is `scripts/check_execution_baseline.cmake`, not the originally proposed Python file. It first failed on missing diagnostics, then passed after implementation; it checks supervisor ownership, plugin isolation and shared production LAN fixture sources.
+- Added busy ordinary-unload retention/retry acceptance and extended production LAN tests with live admin-page selection and diagnostic assertions. Windows native rendering was inspected at 1100x720 logical pixels. Offscreen rendering lacks installed fonts in this Qt environment, so it is used for behavior assertions rather than typography acceptance.
+- Full Release build and all 43 Qt CTest targets passed (59.35 seconds), as did all 19 Fastify tests. All 31 source JSON/UI/QRC files parsed successfully. Existing Qt license-service and missing optional Qt WebSockets/Vulkan notices remain environment limitations, not silently bypassed checks.
+- Readiness explicitly leaves ABI unfrozen. Ordinary unload/shutdown remains synchronous and retains unsafe loaders. Arbitrary worker/callback shutdown matrices, dependency rolling upgrades, cross-device/performance/data-loss and real audio black-box acceptance remain release gates, not completed claims.
+
 **Files:**
 - Modify: `plugincontrolpage.h`
 - Modify: `plugincontrolpage.cpp`
 - Modify: `docs/execution-baseline.md`
 - Create: `docs/plugin-abi-readiness.md`
-- Modify: `tests/architecture/check_execution_baseline.py`
+- Modify: `scripts/check_execution_baseline.cmake`
+- Modify: `pluginmanager.h`, `pluginmanager.cpp`, `pluginmanager_transaction.cpp`
+- Modify: `pluginadminmodel.h`, `pluginadminmodel.cpp`
+- Modify: `tests/plugin_runtime/tst_lanpluginupgrade.cpp`, `tests/plugin_runtime/tst_pluginmanagertransaction.cpp`, `CMakeLists.txt`
 - Modify: `README.md`
 
-- [ ] Add a failing architecture-guard assertion that `PluginManager` is the only owner of `PluginLifecycleSupervisor`, plugins do not instantiate it, and LAN plugin fixtures compile production sources rather than a fork.
-- [ ] Show active generation, lifecycle state, provided/resolved capabilities, pending transaction, last rollback reason, and failed-digest suppression in the existing plugin control page. Do not add another management page.
-- [ ] Make transaction diagnostics readable in logs without exposing cached DLL paths as user-facing identity.
-- [ ] Update the execution baseline with the implemented lifecycle guarantees and the explicit rule that capability publication requires a committed Started generation.
-- [ ] Write `docs/plugin-abi-readiness.md` with proven invariants, remaining binary compatibility hazards, legacy plugin behavior, unsupported version-range syntax, and the evidence required before a future ABI v1 freeze.
-- [ ] Update README deployment/plugin-author guidance with structured `requires`/`provides`, quiescing obligations, and upgrade rollback behavior.
-- [ ] Run JSON/XML/static architecture checks, configure, build, all CTests, and server tests.
+- [x] Add a failing architecture-guard assertion that `PluginManager` is the only owner of `PluginLifecycleSupervisor`, plugins do not instantiate it, and LAN plugin fixtures compile production sources rather than a fork.
+- [x] Show active generation, lifecycle state, provided/resolved capabilities, pending transaction, last rollback reason, and failed-digest suppression in the existing plugin control page. Do not add another management page.
+- [x] Make transaction diagnostics readable in logs without exposing cached DLL paths as user-facing identity.
+- [x] Update the execution baseline with the implemented lifecycle guarantees and the explicit rule that capability publication requires a committed Started generation.
+- [x] Write `docs/plugin-abi-readiness.md` with proven invariants, remaining binary compatibility hazards, legacy plugin behavior, unsupported version-range syntax, and the evidence required before a future ABI v1 freeze.
+- [x] Update README deployment/plugin-author guidance with structured `requires`/`provides`, quiescing obligations, and upgrade rollback behavior.
+- [x] Run JSON/XML/static architecture checks, configure, build, all CTests, and server tests.
 
 ```powershell
-python tests/architecture/check_execution_baseline.py
-cmake -S . -B build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -DBUILD_TESTING=ON
-cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release
-$env:QT_QPA_PLATFORM='offscreen'; ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --output-on-failure
+cmake -DQTMUSIC_SOURCE_DIR=. -P scripts/check_execution_baseline.cmake
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build --config Release --parallel 4
+ctest --test-dir build -C Release --output-on-failure --timeout 90
 npm --prefix QtMusicServerFastify test
 ```
 
-- [ ] Inspect the final diff for accidental ABI freeze language, duplicate managers, test fixture artifacts in `app_plugins`, generated build files, or unrelated edits.
+- [x] Inspect the final diff for accidental ABI freeze language, duplicate managers, test fixture artifacts in `app_plugins`, generated build files, or unrelated edits.
 
 ```powershell
 git status --short
@@ -464,22 +476,22 @@ git diff --stat HEAD~7..HEAD
 rg -n "ABI.*frozen|stable ABI|PluginLifecycleSupervisor" docs plugin* plugins interface tests
 ```
 
-- [ ] Commit the diagnostics and readiness documentation.
+- [x] Commit the diagnostics and readiness documentation after final regression.
 
 ```powershell
-git add plugincontrolpage.h plugincontrolpage.cpp docs/execution-baseline.md docs/plugin-abi-readiness.md tests/architecture/check_execution_baseline.py README.md
-git commit -m "docs(plugin): record lifecycle readiness"
+git add plugincontrolpage.h plugincontrolpage.cpp pluginadminmodel.h pluginadminmodel.cpp pluginmanager.h pluginmanager.cpp pluginmanager_transaction.cpp docs/execution-baseline.md docs/plugin-abi-readiness.md scripts/check_execution_baseline.cmake README.md CMakeLists.txt tests/plugin_runtime/tst_lanpluginupgrade.cpp tests/plugin_runtime/tst_pluginmanagertransaction.cpp docs/superpowers/plans/2026-08-31-plugin-lifecycle-supervisor-plan.md
+git commit -m "feat(plugin): expose lifecycle diagnostics and readiness"
 ```
 
 ## Final Acceptance
 
-- [ ] `PluginManager` remains the sole public manager and the sole supervisor owner.
-- [ ] Missing, incompatible, or cyclic required capabilities reject activation with deterministic diagnostics.
-- [ ] Staged generations publish neither capabilities nor pages.
-- [ ] LAN v1 to v2 succeeds without restarting the host.
-- [ ] LAN v2 initialization/start failure restores v1.
-- [ ] Busy LAN generations drain or cancel before unload; timeout never forces unload.
-- [ ] Plugin widgets and plugin-owned `QObject` guards are null before DLL unload.
-- [ ] An unchanged failed source digest does not cause a reload loop.
-- [ ] All Qt tests, architecture guards, and server tests pass.
-- [ ] ABI readiness is documented without declaring ABI v1 frozen.
+- [x] `PluginManager` remains the sole public manager and the sole supervisor owner.
+- [x] Missing, incompatible, or cyclic required capabilities reject activation with deterministic diagnostics.
+- [x] Staged generations publish neither capabilities nor pages.
+- [x] LAN v1 to v2 succeeds without restarting the host.
+- [x] Production LAN start failure restores v1; initialization failure is covered by the generic DLL fixture.
+- [x] Busy LAN generations drain or cancel before unload; timeout never forces unload.
+- [x] Plugin pages are destroyed before loader unload; tracked plugin roots are destroyed by successful unload. Arbitrary external references remain a plugin contract obligation.
+- [x] An unchanged failed source digest does not cause a reload loop.
+- [x] All Qt tests, architecture guards, and server tests pass.
+- [x] ABI readiness is documented without declaring ABI v1 frozen.

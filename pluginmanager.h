@@ -63,6 +63,9 @@ public:
         bool transactionPending = false;
         PluginLifecycleState lifecycleState = PluginLifecycleState::Discovered;
         QString rollbackDiagnostic;
+        QStringList providedCapabilities;
+        QStringList resolvedCapabilities;
+        QByteArray failedSourceDigest;
     };
 
     explicit PluginManager(QObject* parent = nullptr);
@@ -105,6 +108,7 @@ public:
     void unloadAll();
 
 signals:
+    void pluginDiagnosticsChanged(const QString& pluginId);
     void pluginDiscovered(const QString& pluginId);
     void pluginLoaded(const QString& pluginId);
     void pluginStarted(const QString& pluginId);

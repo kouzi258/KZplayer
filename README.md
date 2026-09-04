@@ -508,6 +508,28 @@ LAN 元数据保留旧 `capabilities` 数组作为过渡，并增加版本化 `p
 重复文件通知。测试夹具独立输出到 `build/plugin_runtime_fixtures/lan`，不部署到
 `app_plugins`；版本差异和故障注入仅用于测试构建，当前仍不承诺稳定 ABI。
 
+插件管理页选中一行即可查看代次、生命周期、提供能力、当前依赖解析、失败摘要与
+回滚原因。升级期间操作按钮暂停，结束后恢复；后台升级失败不会反复弹窗。
+“自动重试抑制摘要”表示同一失败内容不自动重复加载，改换 DLL 内容或手动重载可重试。
+
+插件作者可声明结构化契约，例如：
+
+```json
+{
+  "provides": [{ "capability": "music.lan-source", "version": "1.0.0" }],
+  "requires": [
+    { "capability": "network.lan-connection", "version": ">=2.0.0 <3.0.0", "required": true },
+    { "capability": "host.media-actions", "version": ">=1.0.0 <2.0.0", "required": true }
+  ]
+}
+```
+
+支持精确版本、`>=最低版本`、`>=最低版本 <最高版本` 和 `*`，不支持 `^`、`~`、
+`||` 或预发布版本。热升级插件须实现 `IPluginLifecycleParticipant`，在排空期间拒绝
+新任务、追踪并协作取消已有任务、清理页面和回调、支持回滚恢复。未接入的旧插件
+需要重启替换；停止失败或任务未结束时不会强制卸载。完整限制见
+[插件 ABI 就绪度](docs/plugin-abi-readiness.md)。
+
 ## 更多文档
 
 - [执行基线](docs/execution-baseline.md)

@@ -8,9 +8,32 @@
 #include "plugindependencyresolver.h"
 
 #include <QDir>
+#include <QDebug>
 #include <QFileInfo>
 #include <QPluginLoader>
 #include <QTimer>
+
+namespace {
+const char* lifecycleStateName(PluginLifecycleState state)
+{
+    switch (state) {
+    case PluginLifecycleState::Discovered: return "Discovered";
+    case PluginLifecycleState::Loaded: return "Loaded";
+    case PluginLifecycleState::Initialized: return "Initialized";
+    case PluginLifecycleState::Starting: return "Starting";
+    case PluginLifecycleState::Started: return "Started";
+    case PluginLifecycleState::Staging: return "Staging";
+    case PluginLifecycleState::Quiescing: return "Quiescing";
+    case PluginLifecycleState::Stopping: return "Stopping";
+    case PluginLifecycleState::Stopped: return "Stopped";
+    case PluginLifecycleState::Unloading: return "Unloading";
+    case PluginLifecycleState::RollingBack: return "RollingBack";
+    case PluginLifecycleState::Failed: return "Failed";
+    case PluginLifecycleState::Disabled: return "Disabled";
+    }
+    return "Unknown";
+}
+}
 
 PluginManager::PluginManager(QObject* parent)
     : QObject(parent)
@@ -31,6 +54,13 @@ PluginManager::PluginManager(QObject* parent)
         if (transition.role == PluginLifecycleRole::Active
             && transition.nextState == PluginLifecycleState::Quiescing)
             m_capabilityRegistry.deactivateGeneration(transition.pluginId, transition.generation);
+        qInfo().noquote() << "Plugin lifecycle" << transition.pluginId
+                          << "transaction" << transition.transactionId
+                          << "generation" << transition.generation
+                          << (transition.role == PluginLifecycleRole::Active ? "active" : "candidate")
+                          << lifecycleStateName(transition.previousState) << "->"
+                          << lifecycleStateName(transition.nextState);
+        emit pluginDiagnosticsChanged(transition.pluginId);
     });
     connect(m_watcher, &PluginHotReloadWatcher::pluginFileChanged, this, &PluginManager::onPluginFileChanged);
     connect(m_watcher, &PluginHotReloadWatcher::pluginDirectoryChanged, this, &PluginManager::onPluginDirectoryChanged);
@@ -808,11 +838,36 @@ PluginManager::PluginInfo PluginManager::toPluginInfo(const PluginRecord& record
     info.sourceDigest = record.artifact.sourceDigest;
     info.transactionPending = m_transactions.contains(record.id);
     info.rollbackDiagnostic = m_rollbackDiagnostics.value(record.id);
+    info.failedSourceDigest = m_failedDigests.value(record.id);
+    const auto startedProviders = m_capabilityRegistry.startedProviders();
+    for (const auto& provision : record.provisions) {
+        bool published = false;
+        for (const auto& provider : startedProviders) {
+            if (provider.providerId == record.id && provider.generation == record.artifact.generation
+                && provider.capabilityId == provision.capabilityId) published = true;
+        }
+        info.providedCapabilities.append(QStringLiteral("%1@%2 [%3]")
+            .arg(provision.capabilityId, provision.version.toString(),
+                 published ? QStringLiteral("Started") : QStringLiteral("unpublished")));
+    }
+    for (const auto& requirement : record.requirements) {
+        const auto resolution = m_capabilityRegistry.resolve(requirement);
+        const QString target = resolution.resolved
+            ? QStringLiteral("%1@%2 (generation %3)")
+                .arg(resolution.provider.providerId, resolution.provider.version.toString())
+                .arg(resolution.provider.generation)
+            : resolution.diagnostic;
+        info.resolvedCapabilities.append(QStringLiteral("%1 %2 [%3] -> %4")
+            .arg(requirement.capabilityId, requirement.versionRange,
+                 requirement.required ? QStringLiteral("required") : QStringLiteral("optional"), target));
+    }
     if (info.transactionPending) info.lifecycleState = m_transactions.value(record.id)->state;
     else if (record.state == PluginState::Started) info.lifecycleState = PluginLifecycleState::Started;
     else if (record.state == PluginState::Failed) info.lifecycleState = PluginLifecycleState::Failed;
     else if (record.state == PluginState::Stopped) info.lifecycleState = PluginLifecycleState::Stopped;
     else if (record.state == PluginState::Disabled) info.lifecycleState = PluginLifecycleState::Disabled;
+    else if (record.state == PluginState::Loaded) info.lifecycleState = PluginLifecycleState::Loaded;
+    else if (record.state == PluginState::Initialized) info.lifecycleState = PluginLifecycleState::Initialized;
     return info;
 }
 
