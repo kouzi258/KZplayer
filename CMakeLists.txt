@@ -1371,19 +1371,19 @@ add_library(QtMusicMailboxPlugin SHARED
     plugins/mailbox/mailboxmodulepage.h
 )
 
-add_library(QtMusicOnlineMusicPlugin SHARED
+set(QTMUSIC_ONLINE_PLUGIN_SOURCES
     plugins/online_music/onlinemusicplugin.cpp
     plugins/online_music/onlinemusicplugin.h
     plugins/online_music/onlinemusicplugin.json
-    plugins/online_music/onlinemusicrepository.cpp
-    plugins/online_music/onlinemusicrepository.h
     plugins/online_music/onlinemusicpage.cpp
     plugins/online_music/onlinemusicpage.h
-    plugins/online_music/onlinefavoritecontroller.cpp
-    plugins/online_music/onlinefavoritecontroller.h
     interface/HostMediaTrack.h
     interface/IHostMediaActions.h
+    interface/IHostCapabilityProvider.h
+    interface/ILanLibraryService.h
+    interface/PluginCapabilities.h
 )
+add_library(QtMusicOnlineMusicPlugin SHARED ${QTMUSIC_ONLINE_PLUGIN_SOURCES})
 
 target_link_libraries(QtMusicOnlineMusicPlugin
     PRIVATE
@@ -1396,6 +1396,16 @@ target_include_directories(QtMusicOnlineMusicPlugin PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/online_music"
 )
+
+if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicOnlineBridgeTest
+        tests/plugin_runtime/tst_onlinebridge.cpp
+        ${QTMUSIC_ONLINE_PLUGIN_SOURCES})
+    target_link_libraries(QtMusicOnlineBridgeTest PRIVATE Qt::Widgets Qt::Test)
+    target_include_directories(QtMusicOnlineBridgeTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicOnlineBridgeTest COMMAND QtMusicOnlineBridgeTest)
+    set_tests_properties(QtMusicOnlineBridgeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 add_library(QtMusicLanLibraryPlugin SHARED
     ${QTMUSIC_LAN_PLUGIN_SOURCES}

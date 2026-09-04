@@ -13,7 +13,7 @@ QtMusic 是一个基于 Qt 6 Widgets 和 LibVLC 的本地优先音乐播放器�
 | 本地导入、目录扫描、播放、收藏、历史 | 可用 | 使用新的 `LibraryCore` 和宿主播放链路 |
 | 歌单 | 可用 | `qt_music.playlist` 插件，默认启用 |
 | 主题切换 | 可用 | `qt_music.theme_switcher` 插件，默认启用 |
-| 在线音乐页面 | 预览可用 | `qt_music.online_music` 插件，默认禁用，需要兼容的在线 API |
+| 音乐馆 | 可用 | `qt_music.online_music` 默认禁用；浏览已配对服务器并复用宿主播放、缓存、下载能力 |
 | HTTP 分片缓存、离线回退、下一首预取 | 可用 | 由宿主统一持有，插件不会创建第二套缓存 |
 | 局域网目录、配对、证书固定、Range 流媒体 | 自动验收通过 | `qt_music.lan_library` 默认启用；宿主持有连接、曲库、播放和缓存 |
 | 局域网 AAC 音质表征 | 可用 | 服务端按需生成 256/96 kbps M4A；未就绪时明确回退原文件 |
