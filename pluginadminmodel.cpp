@@ -37,10 +37,15 @@ PluginAdminModel::Snapshot PluginAdminModel::snapshot() const
         row.name = plugin.name;
         row.version = plugin.version;
         row.state = stateText(plugin.state);
+        if (plugin.transactionPending) row.state = QStringLiteral("升级处理中");
         row.dependencies = plugin.dependencies.join(QStringLiteral(", "));
         row.filePath = plugin.filePath;
         row.author = plugin.author;
         row.error = plugin.errorString;
+        if (!plugin.rollbackDiagnostic.isEmpty()) {
+            if (!row.error.isEmpty()) row.error.append(QStringLiteral("\n"));
+            row.error.append(plugin.rollbackDiagnostic);
+        }
         if (!plugin.metadataWarnings.isEmpty())
         {
             if (!row.error.isEmpty())

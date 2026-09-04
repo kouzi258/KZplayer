@@ -270,11 +270,15 @@ git commit -m "feat(plugin): host transactional widget generations"
 
 ## Task 5: Integrate Transactional Generations into PluginManager
 
-**Checkpoint 2026-09-04: Task 5.1 only. Task 5 is not complete.**
+**Checkpoint 2026-09-04: Task 5.1 and Task 5.2 manager transaction path implemented. Production LAN acceptance is not complete.**
 
 - Implemented immutable cache artifacts keyed by plugin identity, copied-byte SHA-256, and generation. Existing artifacts are verified before reuse; corrupted artifacts are not overwritten.
 - Current cold loading now stages an artifact, validates metadata from that exact snapshot, and exposes generation/digest through `PluginInfo`.
-- Remaining: active/staged ownership, supervisor callbacks, widget/capability commit and rollback, watcher coalescing, failed-digest suppression, and manager transaction tests.
+- Task 5.2: manager-private active/staged records and one supervisor now implement asynchronous upgrade, capability/page commit, rollback, retired-DLL cleanup, watcher coalescing, and failed-digest suppression. Ordinary `reloadPlugin()` now reports request acceptance; `reloadFinished` reports the outcome.
+- Tests use four isolated real DLL fixtures through the public manager API, rather than exposing fake-loader callbacks in production. They cover successful replacement, initialization/start failure, invalid DLL rejection, old instance/page lifetime, pending-work drain, conflicting commands, duplicate notifications, and explicit retry. These are deliberately small runtime fixtures, not a substitute for the production LAN fixtures required by Task 7.
+- Verification: Release `QtMusic` and `QtMusicPluginManagerTransactionTest` builds; all seven `QtMusicPlugin|ExecutionBaseline` CTest targets passed. No server/network acceptance or full application black-box test is claimed.
+- Conservative boundary: plugins without lifecycle participation require restart. Upgrade of a provider with loaded consumers is rejected; unsafe retired DLLs remain retained. This is not a dependent-plugin rolling upgrade or an ABI freeze.
+- Next: Task 6 production LAN quiescing, then Task 7 production two-generation acceptance. Task 8 still owns resolved-capability diagnostics and the complete readiness audit, including cold-unload/shutdown failure behavior.
 - Repository path correction: host plugin wiring is currently in `qtmusic.cpp`; the execution-baseline guard is `scripts/check_execution_baseline.cmake` (CTest `QtMusicExecutionBaselineCheck`).
 
 **Files:**

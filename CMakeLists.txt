@@ -401,6 +401,7 @@ set(SOURCES
     pluginloadcache.cpp
     pluginloadcache.h
     pluginmanager.cpp
+    pluginmanager_transaction.cpp
     pluginmanager.h
     plugincapability.cpp
     plugincapability.h
@@ -729,6 +730,44 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_test(NAME QtMusicPluginWidgetHostTest
              COMMAND QtMusicPluginWidgetHostTest)
     set_tests_properties(QtMusicPluginWidgetHostTest PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    function(add_qtmusic_transaction_fixture target version fail_init fail_start)
+        set(metadata "${CMAKE_CURRENT_BINARY_DIR}/plugin_runtime_fixtures/${target}.json")
+        file(WRITE "${metadata}" "{\"id\":\"test.transaction\",\"name\":\"Transaction fixture\",\"version\":\"${version}\",\"defaultEnabled\":true,\"provides\":[{\"capability\":\"test.output\",\"version\":\"1.0.0\"}]}")
+        add_library(${target} MODULE tests/plugin_runtime/fixtures/transactionplugin.cpp)
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_link_libraries(${target} PRIVATE Qt::Widgets Qt::Network Qt::Sql)
+        target_compile_definitions(${target} PRIVATE
+            FIXTURE_METADATA="${metadata}" FIXTURE_VERSION="${version}"
+            FIXTURE_FAIL_INIT=${fail_init} FIXTURE_FAIL_START=${fail_start})
+        set_target_properties(${target} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin_runtime_fixtures/transactions"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin_runtime_fixtures/transactions")
+    endfunction()
+    add_qtmusic_transaction_fixture(QtMusicTransactionV1 "1.0.0" 0 0)
+    add_qtmusic_transaction_fixture(QtMusicTransactionV2 "2.0.0" 0 0)
+    add_qtmusic_transaction_fixture(QtMusicTransactionFailInit "2.0.0" 1 0)
+    add_qtmusic_transaction_fixture(QtMusicTransactionFailStart "2.0.0" 0 1)
+    add_qtmusic_plugin_runtime_test(QtMusicPluginManagerTransactionTest
+        tests/plugin_runtime/tst_pluginmanagertransaction.cpp
+        pluginmanager.cpp pluginmanager.h pluginmanager_transaction.cpp
+        pluginloadcache.cpp pluginmetadatareader.cpp pluginpersistentstate.cpp
+        pluginhotreloadwatcher.cpp pluginhotreloadwatcher.h plugincorepaths.cpp
+        plugindependencyresolver.cpp capabilitybindingplanner.cpp dependencygraphalgorithms.cpp
+        plugincapability.cpp plugincapabilityregistry.cpp
+        pluginlifecyclesupervisor.cpp pluginlifecyclesupervisor.h
+        pluginwidgethost.cpp pluginwidgethost.h btform.cpp btform.h)
+    target_link_libraries(QtMusicPluginManagerTransactionTest PRIVATE
+        QtMusicStyleRuntime Qt::Widgets Qt::Network Qt::Sql)
+    target_compile_definitions(QtMusicPluginManagerTransactionTest PRIVATE
+        FIXTURE_V1="$<TARGET_FILE:QtMusicTransactionV1>"
+        FIXTURE_V2="$<TARGET_FILE:QtMusicTransactionV2>"
+        FIXTURE_FAIL_INIT_PATH="$<TARGET_FILE:QtMusicTransactionFailInit>"
+        FIXTURE_FAIL_START_PATH="$<TARGET_FILE:QtMusicTransactionFailStart>")
+    add_dependencies(QtMusicPluginManagerTransactionTest QtMusicTransactionV1
+        QtMusicTransactionV2 QtMusicTransactionFailInit QtMusicTransactionFailStart)
+    set_tests_properties(QtMusicPluginManagerTransactionTest PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     function(add_qtmusic_lan_test target source)

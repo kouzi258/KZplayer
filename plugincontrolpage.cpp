@@ -137,6 +137,11 @@ void PluginControlPage::setPluginManager(PluginManager* manager)
     connect(m_manager, &PluginManager::pluginStopped, this, &PluginControlPage::refresh);
     connect(m_manager, &PluginManager::pluginUnloaded, this, &PluginControlPage::refresh);
     connect(m_manager, &PluginManager::pluginReloaded, this, &PluginControlPage::refresh);
+    connect(m_manager, &PluginManager::reloadFinished, this,
+            [this](const QString&, bool success, const QString& diagnostic) {
+        refresh();
+        if (!success) QMessageBox::warning(this, tr("Plugin upgrade"), diagnostic);
+    });
     connect(m_manager, &PluginManager::pluginDisabled, this, &PluginControlPage::refresh);
     connect(m_manager, &PluginManager::pluginEnabled, this, &PluginControlPage::refresh);
     connect(m_manager, &PluginManager::pluginLoadFailed, this, [this](const QString&, const QString&) {

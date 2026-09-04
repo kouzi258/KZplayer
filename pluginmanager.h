@@ -6,6 +6,9 @@
 #include "pluginloadcache.h"
 #include "pluginmetadatareader.h"
 #include "pluginpersistentstate.h"
+#include "pluginlifecyclesupervisor.h"
+#include "plugincapabilityregistry.h"
+#include <memory>
 
 #include <QDateTime>
 #include <QHash>
@@ -15,6 +18,7 @@
 
 class IPluginWidget;
 class QPluginLoader;
+class PluginWidgetHost;
 
 class PluginManager : public QObject
 {
@@ -56,6 +60,9 @@ public:
         PluginState state = PluginState::Discovered;
         quint64 activeGeneration = 0;
         QByteArray sourceDigest;
+        bool transactionPending = false;
+        PluginLifecycleState lifecycleState = PluginLifecycleState::Discovered;
+        QString rollbackDiagnostic;
     };
 
     explicit PluginManager(QObject* parent = nullptr);
@@ -91,6 +98,8 @@ public:
     bool stopPlugin(const QString& pluginId, QString* errorString = nullptr);
     bool unloadPlugin(const QString& pluginId, QString* errorString = nullptr, bool force = false);
     bool reloadPlugin(const QString& pluginId, QString* errorString = nullptr);
+    bool requestReload(const QString& pluginId, QString* errorString = nullptr);
+    void setWidgetHost(PluginWidgetHost* host);
     bool enablePlugin(const QString& pluginId, QString* errorString = nullptr);
     bool disablePlugin(const QString& pluginId, QString* errorString = nullptr);
     void unloadAll();
@@ -104,6 +113,7 @@ signals:
     void pluginAboutToUnload(const QString& pluginId);
     void pluginUnloaded(const QString& pluginId);
     void pluginReloaded(const QString& pluginId);
+    void reloadFinished(const QString& pluginId, bool success, const QString& diagnostic);
     void pluginDisabled(const QString& pluginId);
     void pluginEnabled(const QString& pluginId);
     void pluginStateChanged(const QString& pluginId, PluginManager::PluginState state);
@@ -126,6 +136,8 @@ private:
         QStringList dependencies;
         QStringList capabilities;
         QStringList metadataWarnings;
+        QList<PluginCapabilityRequirement> requirements;
+        QList<PluginCapabilityProvision> provisions;
         PluginNavigationPlacement navigationPlacement = PluginNavigationPlacement::Hidden;
         bool defaultEnabled = true;
         bool requiresSession = false;
@@ -135,8 +147,26 @@ private:
         QDateTime startedAt;
         IBasePlugin* plugin = nullptr;
         QPluginLoader* loader = nullptr;
+        QPointer<QObject> instance;
+        bool cleaned = false;
         PluginState state = PluginState::Discovered;
     };
+
+    struct ReloadTransaction
+    {
+        PluginRecord active;
+        PluginRecord staged;
+        quint64 id = 0;
+        bool prepared = false;
+        bool committed = false;
+        PluginLifecycleState state = PluginLifecycleState::Started;
+    };
+
+    bool enqueueReload(const QString& pluginId, bool automatic, QString* errorString);
+    bool disposeGeneration(PluginRecord& record, QString* errorString);
+    bool requirementsSatisfied(const PluginRecord& record, QString* errorString) const;
+    void finishReload(const PluginLifecycleCompletion& completion);
+    void shutdownTransactions();
 
     QString normalizePath(const QString& path) const;
     void refreshWatcher();
@@ -166,6 +196,15 @@ private:
     bool m_autoLoadEnabled;
     bool m_hotReloadEnabled;
     quint64 m_nextGeneration = 1;
+    quint64 m_nextTransaction = 1;
+    PluginLifecycleSupervisor* m_supervisor;
+    QPointer<PluginWidgetHost> m_widgetHost;
+    PluginCapabilityRegistry m_capabilityRegistry;
+    QHash<QString, std::shared_ptr<ReloadTransaction>> m_transactions;
+    QList<PluginRecord> m_retainedGenerations;
+    QHash<QString, QByteArray> m_failedDigests;
+    QHash<QString, QString> m_rollbackDiagnostics;
+    QSet<QString> m_scheduledReloads;
 };
 
 #endif // PLUGINMANAGER_H

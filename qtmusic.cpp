@@ -317,7 +317,7 @@ void QtMusic::mountPluginWidget(const QString& pluginId)
     }
 
     const PluginManager::PluginInfo info = pluginSystem->pluginInfo(pluginId);
-    if (pluginWidgetHost->mount(pluginId,
+    if (pluginWidgetHost->commitGeneration(pluginId, info.activeGeneration,
                                 pluginWidget,
                                 info.navigationPlacement))
     {
@@ -423,6 +423,7 @@ void QtMusic::initPluginSystem()
     }
 
     pluginSystem = new PluginManager(this);
+    pluginSystem->setWidgetHost(pluginWidgetHost);
     pluginSystem->setCorePlugin(corePluginAdapter);
     pluginSystem->setAutoLoadEnabled(true);
     pluginSystem->setHotReloadEnabled(true);
@@ -535,6 +536,7 @@ void QtMusic::initUi()
     ui->music->setVisible(false);
     ui->lineEdit->setVisible(networkEnabled);
     pluginWidgetHost = new PluginWidgetHost(ui->stackedWidget, this);
+    if (pluginSystem) pluginSystem->setWidgetHost(pluginWidgetHost);
     pluginWidgetHost->registerNavigationTarget(
         PluginNavigationPlacement::MyMusic,
         ui->myMusicPluginHost,
