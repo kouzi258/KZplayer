@@ -1,0 +1,12 @@
+{
+  "id": "qt_music.lan_library",
+  "name": "LAN upgrade fixture",
+  "version": "0.2.0",
+  "defaultEnabled": true,
+  "navigationPlacement": "online_music",
+  "provides": [{"capability": "music.lan-source", "version": "1.0.0"}],
+  "requires": [
+    {"capability": "network.lan-connection", "version": ">=2.0.0 <3.0.0"},
+    {"capability": "host.media-actions", "version": ">=1.0.0 <2.0.0"}
+  ]
+}

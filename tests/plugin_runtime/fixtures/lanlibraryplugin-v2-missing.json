@@ -1,0 +1,9 @@
+{
+  "id": "qt_music.lan_library",
+  "name": "LAN missing capability fixture",
+  "version": "0.2.0",
+  "defaultEnabled": true,
+  "navigationPlacement": "online_music",
+  "provides": [{"capability": "music.lan-source", "version": "1.0.0"}],
+  "requires": [{"capability": "test.missing-capability", "version": "1.0.0"}]
+}

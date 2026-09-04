@@ -160,6 +160,9 @@ bool LanLibraryPlugin::initialize()
 
 bool LanLibraryPlugin::startPlugin()
 {
+#if defined(QTMUSIC_LAN_TEST_FAIL_START) && QTMUSIC_LAN_TEST_FAIL_START
+    return false;
+#endif
     if (!m_page && !initialize())
     {
         return false;

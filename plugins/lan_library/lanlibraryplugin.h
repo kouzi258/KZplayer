@@ -9,6 +9,10 @@
 #include <QObject>
 #include <QPointer>
 
+#ifndef QTMUSIC_LAN_PLUGIN_METADATA_FILE
+#define QTMUSIC_LAN_PLUGIN_METADATA_FILE "lanlibraryplugin.json"
+#endif
+
 class ILanLibraryService;
 class LanLibraryPage;
 
@@ -22,7 +26,7 @@ class LanLibraryPlugin final
     Q_OBJECT
     Q_PLUGIN_METADATA(
         IID IBASEPLUGIN_IID
-        FILE "lanlibraryplugin.json")
+        FILE QTMUSIC_LAN_PLUGIN_METADATA_FILE)
     Q_INTERFACES(
         IBasePlugin
         IPluginWidget

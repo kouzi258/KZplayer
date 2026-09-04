@@ -509,6 +509,15 @@ target_link_libraries(QtMusic
 
 target_include_directories(QtMusic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
+set(QTMUSIC_LAN_PLUGIN_SOURCES
+    plugins/lan_library/lanlibraryplugin.cpp
+    plugins/lan_library/lanlibraryplugin.h
+    plugins/lan_library/lanlibrarypage.cpp
+    plugins/lan_library/lanlibrarypage.h
+    plugins/lan_library/lanlibrarypage.ui
+    plugins/lan_library/lanlibrarymodel.cpp
+    plugins/lan_library/lanlibrarymodel.h)
+
 if(BUILD_TESTING AND TARGET Qt6::Test)
     function(add_qtmusic_plugin_runtime_test target)
         qt_add_executable(${target} ${ARGN})
@@ -749,8 +758,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_qtmusic_transaction_fixture(QtMusicTransactionV2 "2.0.0" 0 0)
     add_qtmusic_transaction_fixture(QtMusicTransactionFailInit "2.0.0" 1 0)
     add_qtmusic_transaction_fixture(QtMusicTransactionFailStart "2.0.0" 0 1)
-    add_qtmusic_plugin_runtime_test(QtMusicPluginManagerTransactionTest
-        tests/plugin_runtime/tst_pluginmanagertransaction.cpp
+    set(QTMUSIC_PLUGIN_MANAGER_TEST_SOURCES
         pluginmanager.cpp pluginmanager.h pluginmanager_transaction.cpp
         pluginloadcache.cpp pluginmetadatareader.cpp pluginpersistentstate.cpp
         pluginhotreloadwatcher.cpp pluginhotreloadwatcher.h plugincorepaths.cpp
@@ -758,6 +766,9 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         plugincapability.cpp plugincapabilityregistry.cpp
         pluginlifecyclesupervisor.cpp pluginlifecyclesupervisor.h
         pluginwidgethost.cpp pluginwidgethost.h btform.cpp btform.h)
+    add_qtmusic_plugin_runtime_test(QtMusicPluginManagerTransactionTest
+        tests/plugin_runtime/tst_pluginmanagertransaction.cpp
+        ${QTMUSIC_PLUGIN_MANAGER_TEST_SOURCES})
     target_link_libraries(QtMusicPluginManagerTransactionTest PRIVATE
         QtMusicStyleRuntime Qt::Widgets Qt::Network Qt::Sql)
     target_compile_definitions(QtMusicPluginManagerTransactionTest PRIVATE
@@ -769,6 +780,40 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         QtMusicTransactionV2 QtMusicTransactionFailInit QtMusicTransactionFailStart)
     set_tests_properties(QtMusicPluginManagerTransactionTest PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    function(add_qtmusic_lan_upgrade_fixture target metadata fail_start)
+        add_library(${target} MODULE ${QTMUSIC_LAN_PLUGIN_SOURCES})
+        target_include_directories(${target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lan_library")
+        target_link_libraries(${target} PRIVATE Qt::Widgets Qt::Network Qt::Sql)
+        target_compile_definitions(${target} PRIVATE
+            QTMUSIC_LAN_PLUGIN_METADATA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/tests/plugin_runtime/fixtures/${metadata}"
+            QTMUSIC_LAN_TEST_FAIL_START=${fail_start})
+        set_target_properties(${target} PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin_runtime_fixtures/lan"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin_runtime_fixtures/lan")
+    endfunction()
+    add_qtmusic_lan_upgrade_fixture(QtMusicLanLibraryPluginV1 lanlibraryplugin-v1.json 0)
+    add_qtmusic_lan_upgrade_fixture(QtMusicLanLibraryPluginV2 lanlibraryplugin-v2.json 0)
+    add_qtmusic_lan_upgrade_fixture(QtMusicLanLibraryPluginV2FailStart lanlibraryplugin-v2.json 1)
+    add_qtmusic_lan_upgrade_fixture(QtMusicLanLibraryPluginV2Incompatible lanlibraryplugin-v2-incompatible.json 0)
+    add_qtmusic_lan_upgrade_fixture(QtMusicLanLibraryPluginV2Missing lanlibraryplugin-v2-missing.json 0)
+    add_qtmusic_plugin_runtime_test(QtMusicLanPluginUpgradeTest
+        tests/plugin_runtime/tst_lanpluginupgrade.cpp
+        ${QTMUSIC_PLUGIN_MANAGER_TEST_SOURCES})
+    target_link_libraries(QtMusicLanPluginUpgradeTest PRIVATE
+        QtMusicLanLibraryCore QtMusicStyleRuntime Qt::Widgets Qt::Network Qt::Sql)
+    target_compile_definitions(QtMusicLanPluginUpgradeTest PRIVATE
+        LAN_FIXTURE_V1="$<TARGET_FILE:QtMusicLanLibraryPluginV1>"
+        LAN_FIXTURE_V2="$<TARGET_FILE:QtMusicLanLibraryPluginV2>"
+        LAN_FIXTURE_FAIL_START="$<TARGET_FILE:QtMusicLanLibraryPluginV2FailStart>"
+        LAN_FIXTURE_INCOMPATIBLE="$<TARGET_FILE:QtMusicLanLibraryPluginV2Incompatible>"
+        LAN_FIXTURE_MISSING="$<TARGET_FILE:QtMusicLanLibraryPluginV2Missing>")
+    add_dependencies(QtMusicLanPluginUpgradeTest QtMusicLanLibraryPluginV1
+        QtMusicLanLibraryPluginV2 QtMusicLanLibraryPluginV2FailStart
+        QtMusicLanLibraryPluginV2Incompatible QtMusicLanLibraryPluginV2Missing)
+    set_tests_properties(QtMusicLanPluginUpgradeTest PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
     function(add_qtmusic_lan_test target source)
         qt_add_executable(${target} ${source})
@@ -1352,14 +1397,8 @@ target_include_directories(QtMusicOnlineMusicPlugin PRIVATE
 )
 
 add_library(QtMusicLanLibraryPlugin SHARED
-    plugins/lan_library/lanlibraryplugin.cpp
-    plugins/lan_library/lanlibraryplugin.h
+    ${QTMUSIC_LAN_PLUGIN_SOURCES}
     plugins/lan_library/lanlibraryplugin.json
-    plugins/lan_library/lanlibrarypage.cpp
-    plugins/lan_library/lanlibrarypage.h
-    plugins/lan_library/lanlibrarypage.ui
-    plugins/lan_library/lanlibrarymodel.cpp
-    plugins/lan_library/lanlibrarymodel.h
     interface/HostMediaTrack.h
     interface/IHostMediaActions.h
     interface/IHostCapabilityProvider.h

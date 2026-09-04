@@ -380,6 +380,14 @@ git commit -m "feat(lan): support plugin quiescing"
 
 ## Task 7: Validate Real LAN Plugin DLL Upgrades
 
+**Checkpoint 2026-09-04: implementation and acceptance.**
+
+- Five isolated DLL targets share the production plugin/page/model source list. Metadata distinguishes fixture generations; the production `version()` implementation is not forked. Failed start is a compile-time fixture flag, not a runtime setting.
+- The test uses the public manager/widget host and real `LanLibraryRuntime`. `LanTestHost` only bridges the host capability and counts media commands; it is shared with the existing direct lifecycle test.
+- Actual atomic file replacements trigger the watcher. Assertions cover generation/digest changes, old page/root destruction, retained search state after rollback, command admission, rejected dependencies before quiesce, and duplicate-digest suppression followed by recovery with changed content.
+- A loopback TCP peer deliberately stalls TLS for the real connection service. The two pending-operation cases exercise normal terminal completion and supervisor deadline cancellation. This is not an Internet/TLS success test or an audio playback black-box test.
+- The failed-start case was observed failing before the fixture hooks were implemented. Release host and affected test targets build successfully. Acceptance passed ten consecutive runs (144.76 seconds); the other 16 plugin/LAN/pinned-request/baseline CTests passed (26.24 seconds), including the independent server process integration test. JSON parsing and `git diff --check` passed. Qt tools emitted existing license-service diagnostics, but the build returned success; no license bypass was used.
+
 **Files:**
 - Modify: `plugins/lan_library/lanlibraryplugin.h`
 - Modify: `plugins/lan_library/lanlibraryplugin.cpp`
@@ -389,7 +397,7 @@ git commit -m "feat(lan): support plugin quiescing"
 - Create: `tests/plugin_runtime/tst_lanpluginupgrade.cpp`
 - Modify: `CMakeLists.txt`
 
-- [ ] Parameterize only the metadata file and test failure injection through compile definitions. All fixture DLLs must build the same production `lanlibraryplugin.cpp`, page, and model sources.
+- [x] Parameterize only the metadata file and test failure injection through compile definitions. All fixture DLLs must build the same production `lanlibraryplugin.cpp`, page, and model sources.
 
 ```cpp
 #ifndef QTMUSIC_LAN_PLUGIN_METADATA_FILE
@@ -399,24 +407,25 @@ git commit -m "feat(lan): support plugin quiescing"
 Q_PLUGIN_METADATA(IID IBASEPLUGIN_IID FILE QTMUSIC_LAN_PLUGIN_METADATA_FILE)
 ```
 
-- [ ] Add private test-only shared-library targets `QtMusicLanLibraryPluginV1`, `QtMusicLanLibraryPluginV2`, `QtMusicLanLibraryPluginV2FailStart`, and `QtMusicLanLibraryPluginV2Incompatible`. Put them in an isolated fixture output directory, not `app_plugins`.
-- [ ] Pass fixture DLL paths to `QtMusicLanPluginUpgradeTest` using target-file generator expressions. Never locate fixtures by guessing filenames.
-- [ ] Add an acceptance test for v1 load/start, v2 file replacement event, candidate stage, v1 quiesce, v2 commit, v1 widget destruction, and v1 DLL unload.
-- [ ] Add forced v2 start failure and assert v1 resumes with the same capability generation/page restored.
-- [ ] Add a pending LAN operation case and assert unload occurs only after completion or bounded cancellation.
-- [ ] Add incompatible requirement and missing capability cases; v2 must be rejected before v1 quiesces.
-- [ ] Add repeated bad-file notifications and assert a single transaction for one failed digest, followed by a new transaction after digest change.
-- [ ] Run the integration test repeatedly to expose Windows DLL lifetime and watcher timing failures.
+- [x] Add private test-only shared-library targets `QtMusicLanLibraryPluginV1`, `QtMusicLanLibraryPluginV2`, `QtMusicLanLibraryPluginV2FailStart`, `QtMusicLanLibraryPluginV2Incompatible`, and `QtMusicLanLibraryPluginV2Missing`. Put them in an isolated fixture output directory, not `app_plugins`.
+- [x] Pass fixture DLL paths to `QtMusicLanPluginUpgradeTest` using target-file generator expressions. Never locate fixtures by guessing filenames.
+- [x] Add an acceptance test for v1 load/start, v2 file replacement event, candidate stage, v1 quiesce, v2 commit, and old widget/plugin-root destruction through the manager unload path.
+- [x] Add forced v2 start failure and assert v1 resumes with the same active generation, capability lookup, and page restored. Registry binding diagnostics remain Task 8 work.
+- [x] Add a pending LAN operation case and assert old widget/plugin-root destruction occurs only after completion or bounded cancellation.
+- [x] Add incompatible requirement and missing capability cases; v2 must be rejected before v1 quiesces.
+- [x] Add repeated bad-file notifications and assert a single transaction for one failed digest, followed by a new transaction after digest change.
+- [x] Run the integration test repeatedly to expose Windows DLL lifetime and watcher timing failures.
 
 ```powershell
-cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicLanPluginUpgradeTest
-$env:QT_QPA_PLATFORM='offscreen'; 1..10 | ForEach-Object { ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R QtMusicLanPluginUpgradeTest --output-on-failure }
+cmake --build build --config Release --target QtMusicLanPluginUpgradeTest QtMusicLanLibraryLifecycleTest QtMusicPluginManagerTransactionTest QtMusic
+ctest --test-dir build -C Release -R '^QtMusicLanPluginUpgradeTest$' --repeat until-fail:10 --output-on-failure
+ctest --test-dir build -C Release -R 'QtMusic(Lan|Plugin|PinnedRequest)|ExecutionBaseline' --output-on-failure
 ```
 
-- [ ] Commit.
+- [x] Commit implementation and acceptance evidence with `test(plugin): validate LAN plugin upgrades`.
 
 ```powershell
-git add plugins/lan_library/lanlibraryplugin.h plugins/lan_library/lanlibraryplugin.cpp tests/plugin_runtime/fixtures tests/plugin_runtime/tst_lanpluginupgrade.cpp CMakeLists.txt
+git add plugins/lan_library/lanlibraryplugin.h plugins/lan_library/lanlibraryplugin.cpp tests/plugin_runtime/fixtures/lanlibraryplugin-*.json tests/plugin_runtime/tst_lanpluginupgrade.cpp tests/plugin_runtime/lan_test_host.h tests/plugin_runtime/tst_lanlibrarylifecycle.cpp CMakeLists.txt README.md docs/superpowers/plans/2026-08-31-plugin-lifecycle-supervisor-plan.md
 git commit -m "test(plugin): validate LAN plugin upgrades"
 ```
 

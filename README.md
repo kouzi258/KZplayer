@@ -503,7 +503,10 @@ LAN 插件现已接入暂停接收请求、在途目录/配对请求清理和回
 `ILanLibraryService`、`ILanConnectionService` 的 IID 已升级到 `/2.0`，
 更新时必须一起重新构建客户端与依赖这些接口的插件，不能混用旧 DLL。
 LAN 元数据保留旧 `capabilities` 数组作为过渡，并增加版本化 `provides/requires`；
-旧数组产生的弃用警告暂属预期。生产 DLL 双版本替换验收仍是后续 Task 7，当前不承诺稳定 ABI。
+旧数组产生的弃用警告暂属预期。`QtMusicLanPluginUpgradeTest` 使用生产插件、页面、
+模型源码构建两代 DLL，覆盖文件替换升级、启动失败回滚、依赖拒绝、请求排空/取消和
+重复文件通知。测试夹具独立输出到 `build/plugin_runtime_fixtures/lan`，不部署到
+`app_plugins`；版本差异和故障注入仅用于测试构建，当前仍不承诺稳定 ABI。
 
 ## 更多文档
 
