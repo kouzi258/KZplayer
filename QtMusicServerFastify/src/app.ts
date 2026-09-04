@@ -58,6 +58,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     : new JsonFileStore(join(config.dataDir, 'qtmusic-store.json'));
   if (store instanceof MySqlStore) {
     await store.initialize();
+    app.addHook('onClose', async () => store.close());
   }
   const catalog = new DefaultMediaCatalog(
     new SqliteMediaCatalogRepository(config.catalogDatabasePath),

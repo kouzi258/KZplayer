@@ -1,0 +1,126 @@
+# Docker 一键部署
+
+复用现有 Fastify 服务器和 MySQL，不需要在宿主机安装 Node、pnpm、MySQL。
+需 Docker Engine + Compose v2（支持 `up --wait`），或 Windows Docker Desktop 的
+Linux 容器模式。首次构建需要联网下载镜像及锁定版本的依赖。建议预留 2 GB 可用内存，
+音乐、数据库和转码另计磁盘空间；这不是已经测量的最低硬件要求。
+
+## 启动
+
+下载整个仓库，在 `QtMusicServerFastify/deployment` 目录执行：
+
+Linux / NAS（有 Docker Compose 的终端）：
+
+```sh
+sh start.sh
+```
+
+Windows PowerShell：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+启动器首次生成随机数据库密码到 `.env`，不会覆盖已有文件。Linux 上该文件仅当前用户
+可读；Windows 请把目录放在自己的受保护账户目录，不要放公共共享盘。
+启动前检查 Docker 是否可用；失败会退出，不自动安装软件、放行防火墙或删除数据。
+等待健康状态最多 300 秒（镜像构建时间不包含在内）。超时后容器和数据保留，查看日志排查。
+
+默认 `deployment/music` 是音乐目录，把文件放进去后，服务器约每 30 秒扫描一次。
+首次显示空库是正常的。也可在 `.env` 添加：
+
+```ini
+MUSIC_DIR=/srv/music
+PUBLIC_BASE_URL=https://192.168.1.10:9001
+SERVER_NAME=My Music Library
+SERVER_PORT=9001
+SERVER_BIND_IP=0.0.0.0
+TRANSCODING_ENABLED=false
+```
+
+Windows 路径使用 `MUSIC_DIR=D:/Music`。目录必须提前存在，文件/目录必须允许容器
+UID 1000 读取/遍历。Docker Desktop 还需要允许目录共享；SELinux 主机需管理员设置
+适当的容器访问标签，不要用关闭 SELinux 或 `chmod -R 777` 解决。
+默认目录由 Linux 启动器以 755 创建，后来添加的文件仍需可读。
+音乐挂载为只读，上传进入数据卷中的 uploads，不会直接修改或自动发布到源曲库。
+
+`PUBLIC_BASE_URL` 应填写客户端可达的宿主机地址，不能填容器 IP，也不能给其他设备填
+localhost。未设置时的 localhost 默认值仅适合同机访问；外部连接/资源地址需按上面配置。
+修改 `.env` 后重新运行启动器即可。不要把 `.env` 提交 Git 或发给别人。
+
+## 客户端连接
+
+1. 在客户端启用“局域网音乐”插件，手动添加 `https://服务器局域网IP:9001`。
+2. 在服务器终端（本目录）执行：
+
+```sh
+docker compose exec server node deployment/admin.mjs identity
+docker compose exec server node deployment/admin.mjs pairing-code
+```
+
+3. 对照服务器证书指纹，再在客户端输入配对码。配对码 5 分钟有效、一次使用；重启失效。
+4. 已配对客户端可浏览和播放；Range 分片读取继续复用现有服务器协议。
+
+证书为服务器自动生成的自签名证书，保存在持久卷。**不要在客户端关闭证书验证**。
+容器内部健康探测只对固定回环地址跳过 CA 检查，不会改变客户端 TLS 行为。
+默认 Docker 网桥不启用 mDNS，不能保证自动发现；无需开放 UDP 5353。
+
+管理页仍在容器内 `127.0.0.1:9002`，宿主浏览器不能直接访问，属于刻意保留的安全边界。
+通过容器命令管理，无需开放管理端口：
+
+```sh
+docker compose exec server node deployment/admin.mjs devices
+docker compose exec server node deployment/admin.mjs revoke DEVICE_ID
+```
+
+远端 Linux 服务器先用 SSH 登录，再执行上述命令。仅向可信网络开放 TCP 9001；
+MySQL 3306、管理页 9002 均未映射。默认服务端口绑定所有宿主接口，因此不要直接将此
+部署当作公网加固方案；公网访问需另行配置 VPN/访问控制及安全审查。
+
+## 日常维护
+
+以下命令均在本目录执行：
+
+```sh
+docker compose ps
+docker compose logs --tail=100 server mysql
+docker compose stop
+docker compose start
+```
+
+更新服务器源码后重新执行 `sh start.sh` 或 `start.ps1`，会重新构建并保留数据。
+MySQL 镜像使用 8.4 系列；需要更新补丁镜像时先备份，再执行
+`docker compose pull mysql` 并重新启动。不要未经验证切换 MySQL 大版本。
+Node 基础镜像更新可使用 `docker compose build --pull server` 后 `docker compose up -d --wait`。
+
+- `qtmusic_mysql-data`：账户、喜好、歌单关系等 MySQL 数据。
+- `qtmusic_server-data`：服务器 ID、TLS 私钥、配对设备、SQLite 曲库索引、上传、转码缓存。
+- `MUSIC_DIR`：宿主音乐目录，单独备份。
+- `.env`：数据库密码和部署设置，单独安全备份。
+
+默认 Compose 项目名为 qtmusic。不要随意改项目名，否则会使用另一组数据卷。
+普通 `docker compose down` 保留命名卷；**不要使用 `down -v` 或清理这些卷**。
+已有 MySQL 卷初始化后，修改 `.env` 密码不会自动修改数据库内密码，需先执行正式密码轮换。
+
+备份建议：先 `docker compose stop`，使用 Docker/NAS 的卷备份功能同时备份以上两个卷、
+音乐目录和 `.env`，完成后 `docker compose start`。恢复到空环境时恢复同名卷及配置。
+这是停机一致性备份，不承诺复制正在写入的 MySQL 文件可用；升级前备份，回滚必须同时考虑数据兼容性。
+
+日志单个文件限制 10 MB、保留 3 个。镜像包含 FFmpeg/ffprobe，转码默认关闭；设
+`TRANSCODING_ENABLED=true` 后仍由现有转码模块管理配额、并发和缓存清理。
+服务器 `/health` 是应用存活检查；MySQL 有独立的真实 SQL 健康检查，不是全链路播放验收。
+
+## 验证与限制
+
+```sh
+docker compose config --quiet
+docker compose exec server node deployment/healthcheck.mjs
+```
+
+提交时已提供管理命令与真实回环管理接口的集成测试、HTTPS 健康探测测试、部署文件约束测试。
+当前开发环境未安装 Docker，**尚未实际执行容器镜像构建、MySQL 容器启动及跨机播放验收**。
+部署后需验收：首次启动、配对与播放、重启身份不变、音乐增删扫描、MySQL/服务器重启恢复。
+不要将静态检查通过理解为已经完成 Docker 运行验收。
+
+配置依据：[Compose 启动依赖](https://docs.docker.com/compose/how-tos/startup-order/)、
+[MySQL 官方镜像初始化](https://hub.docker.com/_/mysql)。

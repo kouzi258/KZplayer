@@ -61,6 +61,13 @@ export class MySqlStore implements Store {
     }
   }
 
+  async close(): Promise<void> {
+    await this.writeQueue;
+    const pool = this.pool;
+    this.pool = null;
+    await pool?.end();
+  }
+
   async read(): Promise<DatabaseShape> {
     const pool = this.requirePool();
     if (this.config.repairDanglingLinks) {

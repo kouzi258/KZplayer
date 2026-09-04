@@ -22,6 +22,9 @@ QtMusic 是一个基于 Qt 6 Widgets 和 LibVLC 的本地优先音乐播放器�
 
 架构范围和实施顺序以 [执行基线](docs/execution-baseline.md) 为准。
 
+服务器一键部署：参见 [Docker + MySQL 部署指南](QtMusicServerFastify/deployment/README.md)。
+提供 Linux/Windows 启动脚本、持久化数据卷和命令行配对管理；Docker 容器实际运行验收待完成。
+
 ## 目录概览
 
 ```text

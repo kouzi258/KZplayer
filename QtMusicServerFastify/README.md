@@ -1,5 +1,12 @@
 # QtMusicServerFastify
 
+## Docker Quick Start
+
+For one-command server + MySQL deployment, run `sh start.sh` (Linux) or
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1` (Windows) from
+`deployment/`. See [Docker deployment guide](deployment/README.md) for music mounts,
+pairing, persistence and maintenance. Docker runtime acceptance is still pending.
+
 This is the more modular server version for the current QtMusic client. It uses Fastify + TypeScript because that gives the project a lightweight enterprise shape: plugins, schemas, lifecycle hooks, clear module registration, and low framework ceremony.
 
 ## Why This Version
