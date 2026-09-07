@@ -24,7 +24,7 @@ import { catalogRoutes } from './modules/catalog/catalogRoutes.js';
 import { loadOrCreateServerIdentity } from './security/serverIdentity.js';
 import { SqliteDeviceRepository } from './security/sqlite/sqliteDeviceRepository.js';
 import { PairingService } from './security/pairingService.js';
-import { deviceAuthPlugin } from './security/deviceAuthPlugin.js';
+import { requestAuthPlugin } from './security/requestAuthPlugin.js';
 import { connectionRoutes } from './modules/connection/connectionRoutes.js';
 import { CatalogMediaFileLocator } from './modules/media/catalogMediaFileLocator.js';
 import { SqliteRepresentationRepository } from './modules/representations/sqliteRepresentationRepository.js';
@@ -34,6 +34,10 @@ import { representationRoutes } from './modules/representations/representationRo
 import type { TranscodeAdapter } from './modules/representations/transcodeAdapter.js';
 import { LegacyAccountRepository } from './modules/accounts/legacyAccountRepository.js';
 import { MySqlAccountRepository } from './modules/accounts/mysqlAccountRepository.js';
+import { LegacySessionRepository } from './modules/session/legacySessionRepository.js';
+import { MySqlSessionRepository } from './modules/session/mysqlSessionRepository.js';
+import { SessionService } from './modules/session/sessionService.js';
+import { sessionRoutes } from './modules/session/sessionRoutes.js';
 
 export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter } = {}) {
   const config = loadConfig();
@@ -65,6 +69,10 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   const accounts = store instanceof MySqlStore
     ? new MySqlAccountRepository(store.connectionPool())
     : new LegacyAccountRepository(store);
+  const sessionRepository = store instanceof MySqlStore
+    ? new MySqlSessionRepository(store.connectionPool())
+    : new LegacySessionRepository(store);
+  const sessions = new SessionService(accounts, sessionRepository);
   const catalog = new DefaultMediaCatalog(
     new SqliteMediaCatalogRepository(config.catalogDatabasePath),
     new MediaCatalogScanner(config.musicDir),
@@ -93,7 +101,8 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     devices,
     pairing,
     representations,
-    accounts
+    accounts,
+    sessions
   }));
   app.addHook('onClose', async () => {
     await representations.close();
@@ -104,11 +113,12 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(multipart, { limits: { fileSize: 200 * 1024 * 1024 } });
   await app.register(websocket);
 
-  await app.register(deviceAuthPlugin(devices));
+  await app.register(requestAuthPlugin(sessions, devices));
   app.get('/health', {
     config: { publicConnectionRoute: true }
   }, async () => ok({ status: 'alive' }));
   await app.register(connectionRoutes);
+  await app.register(sessionRoutes);
   await app.register(catalogRoutes);
   await app.register(mediaRoutes);
   await app.register(representationRoutes);
@@ -120,5 +130,5 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(favoriteRoutes);
   await app.register(wsRoutes);
 
-  return { app, config, identity, devices, pairing, representations, accounts };
+  return { app, config, identity, devices, pairing, representations, accounts, sessions };
 }

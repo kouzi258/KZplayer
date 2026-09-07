@@ -11,6 +11,7 @@ test('local admin issues pairing codes and revokes devices without exposing secr
   const root = await mkdtemp(join(tmpdir(), 'qtmusic-admin-'));
   const devices = new SqliteDeviceRepository(join(root, 'devices.db'));
   const pairing = new PairingService(devices, { protocolVersion: 1 });
+  const revokedSessions: string[] = [];
   const { app, csrfToken } = buildAdminApp({
     identity: {
       serverId: 'server-test',
@@ -20,7 +21,12 @@ test('local admin issues pairing codes and revokes devices without exposing secr
       fingerprintSha256: 'aa:bb:cc:dd:ee:ff'
     },
     devices,
-    pairing
+    pairing,
+    sessions: {
+      async revokeDevice(deviceId: string) {
+        revokedSessions.push(deviceId);
+      }
+    }
   });
   try {
     const page = await app.inject({ method: 'GET', url: '/' });
@@ -59,6 +65,7 @@ test('local admin issues pairing codes and revokes devices without exposing secr
     });
     assert.equal(revoked.statusCode, 200);
     assert.equal(await devices.authenticate(result.token, Date.now()), null);
+    assert.deepEqual(revokedSessions, ['admin-test-device']);
   } finally {
     await app.close();
     await devices.close();

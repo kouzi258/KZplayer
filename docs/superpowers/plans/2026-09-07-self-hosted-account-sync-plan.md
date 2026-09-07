@@ -222,7 +222,10 @@ git commit -m "refactor(server): isolate account persistence"
 - Create: `QtMusicServerFastify/src/modules/session/sessionRoutes.ts`
 - Create: `QtMusicServerFastify/src/security/requestAuthPlugin.ts`
 - Create: `QtMusicServerFastify/tests/sessionRoutes.test.ts`
-- Modify: `QtMusicServerFastify/src/security/deviceAuthPlugin.ts`
+- Modify: `QtMusicServerFastify/tests/adminApp.test.ts`
+- Delete: `QtMusicServerFastify/src/security/deviceAuthPlugin.ts`
+- Modify: `QtMusicServerFastify/src/admin/adminApp.ts`
+- Modify: `QtMusicServerFastify/src/main.ts`
 - Modify: `QtMusicServerFastify/src/serverContext.ts`
 - Modify: `QtMusicServerFastify/src/app.ts`
 - Modify: `QtMusicServerFastify/src/storage/mysql/schema.ts`
@@ -245,7 +248,7 @@ export interface SessionService {
 }
 ```
 
-- [ ] **Step 1: Add route tests for the complete lifecycle**
+- [x] **Step 1: Add route tests for the complete lifecycle**
 
 ```ts
 test('paired device receives a rotating account session', async () => {
@@ -269,30 +272,30 @@ test('paired device receives a rotating account session', async () => {
 });
 ```
 
-- [ ] **Step 2: Verify tests fail**
+- [x] **Step 2: Verify tests fail**
 
 Run: `cd QtMusicServerFastify; pnpm test -- sessionRoutes.test.ts`
 
 Expected: FAIL with missing `/v1/session/*` routes.
 
-- [ ] **Step 3: Implement hashed access and rotating refresh sessions**
+- [x] **Step 3: Implement hashed access and rotating refresh sessions**
 
 Use 30-minute access and 30-day refresh defaults. Store only token digests. A refresh transaction consumes the old token, inserts its replacement, and revokes the family on reuse.
 
-- [ ] **Step 4: Replace global device-only interpretation**
+- [x] **Step 4: Replace global device-only interpretation**
 
 `requestAuthPlugin` first authenticates account access, then paired-device access. `/v1/session/login` requires `kind === 'device'`; user-data routes require `kind === 'account'`. `/v1/session/refresh` interprets its bearer as a refresh credential and bypasses normal access authentication.
 
-- [ ] **Step 5: Test revocation and authorization**
+- [x] **Step 5: Test revocation and authorization**
 
 Run: `cd QtMusicServerFastify; pnpm test; pnpm build; pnpm check:architecture`
 
 Expected: device-only catalog tests still pass; revoking one device invalidates its sessions but not sessions on another device.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
-git add QtMusicServerFastify/src/modules/session QtMusicServerFastify/src/security QtMusicServerFastify/src/serverContext.ts QtMusicServerFastify/src/app.ts QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/tests/sessionRoutes.test.ts
+git add QtMusicServerFastify/src/modules/session QtMusicServerFastify/src/security QtMusicServerFastify/src/admin/adminApp.ts QtMusicServerFastify/src/main.ts QtMusicServerFastify/src/serverContext.ts QtMusicServerFastify/src/app.ts QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/tests/sessionRoutes.test.ts QtMusicServerFastify/tests/adminApp.test.ts docs/superpowers/plans/2026-09-07-self-hosted-account-sync-plan.md
 git commit -m "feat(server): add device-bound account sessions"
 ```
 

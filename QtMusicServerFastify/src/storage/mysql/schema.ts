@@ -24,6 +24,28 @@ export const schemaStatements = [
     INDEX idx_account_roles_role (role)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS account_device_sessions (
+    session_id VARCHAR(64) PRIMARY KEY,
+    family_id VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    device_id VARCHAR(128) NOT NULL,
+    access_digest CHAR(64) NOT NULL UNIQUE,
+    access_expires_at_ms BIGINT NOT NULL,
+    refresh_expires_at_ms BIGINT NOT NULL,
+    revoked_at_ms BIGINT NULL,
+    INDEX idx_account_sessions_family (family_id),
+    INDEX idx_account_sessions_user (user_id),
+    INDEX idx_account_sessions_device (device_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS account_refresh_tokens (
+    token_digest CHAR(64) PRIMARY KEY,
+    session_id VARCHAR(64) NOT NULL,
+    expires_at_ms BIGINT NOT NULL,
+    consumed_at_ms BIGINT NULL,
+    INDEX idx_account_refresh_session (session_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS user_tokens (
     token VARCHAR(128) PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,

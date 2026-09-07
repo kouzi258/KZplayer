@@ -1,0 +1,61 @@
+import { Type } from '@sinclair/typebox';
+import type { FastifyPluginAsync, FastifyReply } from 'fastify';
+import { ok } from '../../core/envelope.js';
+import { bearerToken } from '../../security/requestAuthPlugin.js';
+import { SessionCredentialError } from './sessionService.js';
+
+const loginBody = Type.Object({
+  username: Type.String({ minLength: 1, maxLength: 128 }),
+  password: Type.String({ minLength: 1, maxLength: 1024 })
+});
+
+function unauthorized(reply: FastifyReply) {
+  return reply.code(401).send({
+    code: 401,
+    message: 'invalid account credential',
+    payload: {}
+  });
+}
+
+export const sessionRoutes: FastifyPluginAsync = async (app) => {
+  app.post('/v1/session/login', { schema: { body: loginBody } }, async (request, reply) => {
+    if (request.requestIdentity?.kind !== 'device') return unauthorized(reply);
+    const body = request.body as { username: string; password: string };
+    try {
+      return ok(await app.qt.sessions.login(
+        request.requestIdentity.deviceId,
+        body.username,
+        body.password
+      ));
+    } catch (error) {
+      if (error instanceof SessionCredentialError) return unauthorized(reply);
+      throw error;
+    }
+  });
+
+  app.post('/v1/session/refresh', {
+    config: { sessionRefreshRoute: true }
+  }, async (request, reply) => {
+    const token = bearerToken(request.headers.authorization);
+    if (!token) return unauthorized(reply);
+    try {
+      return ok(await app.qt.sessions.refresh(token));
+    } catch (error) {
+      if (error instanceof SessionCredentialError) return unauthorized(reply);
+      throw error;
+    }
+  });
+
+  app.post('/v1/session/logout', async (request, reply) => {
+    if (request.requestIdentity?.kind !== 'account') return unauthorized(reply);
+    const token = bearerToken(request.headers.authorization);
+    if (!token) return unauthorized(reply);
+    await app.qt.sessions.logout(token);
+    return ok({ loggedOut: true });
+  });
+
+  app.get('/v1/session/me', async (request, reply) => {
+    if (request.requestIdentity?.kind !== 'account') return unauthorized(reply);
+    return ok(request.requestIdentity);
+  });
+};
