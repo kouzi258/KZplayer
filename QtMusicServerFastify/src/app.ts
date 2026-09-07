@@ -38,6 +38,10 @@ import { LegacySessionRepository } from './modules/session/legacySessionReposito
 import { MySqlSessionRepository } from './modules/session/mysqlSessionRepository.js';
 import { SessionService } from './modules/session/sessionService.js';
 import { sessionRoutes } from './modules/session/sessionRoutes.js';
+import { LegacyUserSyncRepository } from './modules/sync/legacyUserSyncRepository.js';
+import { MySqlUserSyncRepository } from './modules/sync/mysqlUserSyncRepository.js';
+import { UserSyncService } from './modules/sync/userSyncService.js';
+import { syncRoutes } from './modules/sync/syncRoutes.js';
 
 export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter } = {}) {
   const config = loadConfig();
@@ -73,6 +77,10 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     ? new MySqlSessionRepository(store.connectionPool())
     : new LegacySessionRepository(store);
   const sessions = new SessionService(accounts, sessionRepository);
+  const userSyncRepository = store instanceof MySqlStore
+    ? new MySqlUserSyncRepository(store.connectionPool())
+    : new LegacyUserSyncRepository(store);
+  const userSync = new UserSyncService(userSyncRepository);
   const catalog = new DefaultMediaCatalog(
     new SqliteMediaCatalogRepository(config.catalogDatabasePath),
     new MediaCatalogScanner(config.musicDir),
@@ -102,7 +110,8 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     pairing,
     representations,
     accounts,
-    sessions
+    sessions,
+    userSync
   }));
   app.addHook('onClose', async () => {
     await representations.close();
@@ -119,6 +128,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   }, async () => ok({ status: 'alive' }));
   await app.register(connectionRoutes);
   await app.register(sessionRoutes);
+  await app.register(syncRoutes);
   await app.register(catalogRoutes);
   await app.register(mediaRoutes);
   await app.register(representationRoutes);
@@ -130,5 +140,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(favoriteRoutes);
   await app.register(wsRoutes);
 
-  return { app, config, identity, devices, pairing, representations, accounts, sessions };
+  return {
+    app, config, identity, devices, pairing, representations, accounts, sessions, userSync
+  };
 }

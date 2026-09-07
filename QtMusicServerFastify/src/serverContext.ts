@@ -7,6 +7,7 @@ import type { ServerIdentity } from './security/securityTypes.js';
 import type { MediaRepresentation } from './modules/representations/mediaRepresentation.js';
 import type { AccountRepository } from './modules/accounts/accountRepository.js';
 import type { SessionService } from './modules/session/sessionService.js';
+import type { UserSyncService } from './modules/sync/userSyncService.js';
 
 export interface ServerContext {
   config: AppConfig;
@@ -18,6 +19,7 @@ export interface ServerContext {
   representations: MediaRepresentation;
   accounts: AccountRepository;
   sessions: SessionService;
+  userSync: UserSyncService;
 }
 
 declare module 'fastify' {

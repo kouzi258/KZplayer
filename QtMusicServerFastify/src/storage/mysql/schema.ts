@@ -46,6 +46,45 @@ export const schemaStatements = [
     INDEX idx_account_refresh_session (session_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS user_sync_revisions (
+    user_id VARCHAR(64) PRIMARY KEY,
+    current_revision BIGINT NOT NULL DEFAULT 0
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS user_sync_favorites (
+    user_id VARCHAR(64) NOT NULL,
+    entity_id VARCHAR(256) NOT NULL,
+    liked TINYINT(1) NOT NULL,
+    revision BIGINT NOT NULL,
+    updated_at_ms BIGINT NOT NULL,
+    tombstone_expires_at_ms BIGINT NULL,
+    PRIMARY KEY (user_id, entity_id),
+    INDEX idx_sync_favorite_tombstones (liked, tombstone_expires_at_ms)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS user_change_log (
+    user_id VARCHAR(64) NOT NULL,
+    revision BIGINT NOT NULL,
+    mutation_id VARCHAR(128) NOT NULL,
+    entity ENUM('favorite', 'playlist', 'history', 'inbox') NOT NULL,
+    operation_name VARCHAR(32) NOT NULL,
+    entity_id VARCHAR(256) NOT NULL,
+    base_revision BIGINT NOT NULL DEFAULT 0,
+    payload JSON NOT NULL,
+    changed_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (user_id, revision),
+    INDEX idx_user_change_mutation (user_id, mutation_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS processed_mutations (
+    user_id VARCHAR(64) NOT NULL,
+    mutation_id VARCHAR(128) NOT NULL,
+    revision BIGINT NOT NULL,
+    created_at_ms BIGINT NOT NULL,
+    PRIMARY KEY (user_id, mutation_id),
+    INDEX idx_processed_mutations_created (created_at_ms)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS user_tokens (
     token VARCHAR(128) PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,

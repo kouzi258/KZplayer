@@ -334,7 +334,7 @@ export interface SyncPage {
 }
 ```
 
-- [ ] **Step 1: Add failing idempotency and cursor tests**
+- [x] **Step 1: Add failing idempotency and cursor tests**
 
 ```ts
 test('duplicate favorite mutation is applied once', async () => {
@@ -350,17 +350,17 @@ test('duplicate favorite mutation is applied once', async () => {
 });
 ```
 
-- [ ] **Step 2: Verify tests fail**
+- [x] **Step 2: Verify tests fail**
 
 Run: `cd QtMusicServerFastify; pnpm test -- favoriteSync.test.ts`
 
 Expected: FAIL because `/v1/sync/*` is missing.
 
-- [ ] **Step 3: Add append-only change and mutation receipt schema**
+- [x] **Step 3: Add append-only change and mutation receipt schema**
 
 Create account-scoped `user_change_log`, `processed_mutations`, synchronized favorite state, and bounded favorite tombstones. Apply each mutation and append its revision in one transaction.
 
-- [ ] **Step 4: Implement favorite bootstrap and incremental routes**
+- [x] **Step 4: Implement favorite bootstrap and incremental routes**
 
 ```text
 GET  /v1/sync/bootstrap
@@ -370,16 +370,16 @@ POST /v1/sync/mutations
 
 Ignore any body `user_id`; always use `request.identity.userId`.
 
-- [ ] **Step 5: Run server verification**
+- [x] **Step 5: Run server verification**
 
 Run: `cd QtMusicServerFastify; pnpm test; pnpm build; pnpm check:architecture`
 
 Expected: retries are idempotent, revisions are monotonic per account, and one account cannot read another account's changes.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
-git add QtMusicServerFastify/src/modules/sync QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/src/serverContext.ts QtMusicServerFastify/src/app.ts QtMusicServerFastify/tests/favoriteSync.test.ts
+git add QtMusicServerFastify/src/modules/sync QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/src/serverContext.ts QtMusicServerFastify/src/app.ts QtMusicServerFastify/tests/favoriteSync.test.ts docs/superpowers/plans/2026-09-07-self-hosted-account-sync-plan.md
 git commit -m "feat(server): add revisioned favorite sync"
 ```
 
