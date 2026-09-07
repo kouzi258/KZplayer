@@ -3,7 +3,11 @@ import type { DatabaseShape } from '../../storage/types.js';
 import type { UserSyncRepository } from './userSyncRepository.js';
 import type {
   FavoriteSyncState,
+  HistorySyncState,
+  InboxSyncState,
   MutationResult,
+  PlaylistItemSyncState,
+  PlaylistSyncState,
   SyncBootstrap,
   SyncPage,
   UserChange,
@@ -17,6 +21,11 @@ interface LegacyFavoriteState extends FavoriteSyncState {
   updatedAtMs: number;
   tombstoneExpiresAtMs: number | null;
 }
+
+type LegacyPlaylistState = PlaylistSyncState & { userId: string; deleted: boolean };
+type LegacyPlaylistItemState = PlaylistItemSyncState & { userId: string; deleted: boolean };
+type LegacyHistoryState = HistorySyncState & { userId: string };
+type LegacyInboxState = InboxSyncState & { userId: string };
 
 interface LegacyChange extends UserChange {
   userId: string;
@@ -32,19 +41,31 @@ interface LegacyMutationReceipt {
 type LegacySyncShape = DatabaseShape & {
   userSyncRevisions?: Record<string, number>;
   userSyncFavorites?: LegacyFavoriteState[];
+  userSyncPlaylists?: LegacyPlaylistState[];
+  userSyncPlaylistItems?: LegacyPlaylistItemState[];
+  userPlayHistory?: LegacyHistoryState[];
+  inboxUserStates?: LegacyInboxState[];
   userChangeLog?: LegacyChange[];
   processedMutations?: LegacyMutationReceipt[];
 };
 
 function initialize(data: DatabaseShape): Required<Pick<LegacySyncShape,
-  'userSyncRevisions' | 'userSyncFavorites' | 'userChangeLog' | 'processedMutations'>> {
+  'userSyncRevisions' | 'userSyncFavorites' | 'userSyncPlaylists'
+  | 'userSyncPlaylistItems' | 'userPlayHistory' | 'inboxUserStates'
+  | 'userChangeLog' | 'processedMutations'>> {
   const sync = data as LegacySyncShape;
   sync.userSyncRevisions ??= {};
   sync.userSyncFavorites ??= [];
+  sync.userSyncPlaylists ??= [];
+  sync.userSyncPlaylistItems ??= [];
+  sync.userPlayHistory ??= [];
+  sync.inboxUserStates ??= [];
   sync.userChangeLog ??= [];
   sync.processedMutations ??= [];
   return sync as Required<Pick<LegacySyncShape,
-    'userSyncRevisions' | 'userSyncFavorites' | 'userChangeLog' | 'processedMutations'>>;
+    'userSyncRevisions' | 'userSyncFavorites' | 'userSyncPlaylists'
+    | 'userSyncPlaylistItems' | 'userPlayHistory' | 'inboxUserStates'
+    | 'userChangeLog' | 'processedMutations'>>;
 }
 
 export class LegacyUserSyncRepository implements UserSyncRepository {
@@ -61,7 +82,21 @@ export class LegacyUserSyncRepository implements UserSyncRepository {
         favorites: sync.userSyncFavorites
           .filter((favorite) => favorite.userId === userId && favorite.liked)
           .sort((left, right) => left.entityId.localeCompare(right.entityId))
-          .map(({ entityId, liked, revision }) => ({ entityId, liked, revision }))
+          .map(({ entityId, liked, revision }) => ({ entityId, liked, revision })),
+        playlists: sync.userSyncPlaylists
+          .filter((item) => item.userId === userId && !item.deleted)
+          .map(({ userId: _, deleted: __, ...item }) => item),
+        playlistItems: sync.userSyncPlaylistItems
+          .filter((item) => item.userId === userId && !item.deleted)
+          .sort((left, right) => left.position - right.position)
+          .map(({ userId: _, deleted: __, ...item }) => item),
+        history: sync.userPlayHistory
+          .filter((item) => item.userId === userId)
+          .sort((left, right) => right.playedAtMs - left.playedAtMs)
+          .map(({ userId: _, ...item }) => item),
+        inboxStates: sync.inboxUserStates
+          .filter((item) => item.userId === userId)
+          .map(({ userId: _, ...item }) => item)
       };
     });
   }
@@ -83,7 +118,7 @@ export class LegacyUserSyncRepository implements UserSyncRepository {
     };
   }
 
-  async applyFavorite(
+  async applyMutation(
     userId: string,
     mutation: UserMutation,
     nowMs: number
@@ -98,18 +133,62 @@ export class LegacyUserSyncRepository implements UserSyncRepository {
 
       const revision = (sync.userSyncRevisions[userId] ?? 0) + 1;
       sync.userSyncRevisions[userId] = revision;
-      const existing = sync.userSyncFavorites.find((favorite) =>
-        favorite.userId === userId && favorite.entityId === mutation.entityId);
-      const state: LegacyFavoriteState = {
-        userId,
-        entityId: mutation.entityId,
-        liked: mutation.payload.liked,
-        revision,
-        updatedAtMs: nowMs,
-        tombstoneExpiresAtMs: mutation.payload.liked ? null : nowMs + TOMBSTONE_RETENTION_MS
-      };
-      if (existing) Object.assign(existing, state);
-      else sync.userSyncFavorites.push(state);
+      if (mutation.entity === 'favorite') {
+        const liked = Boolean(mutation.payload.liked);
+        const state: LegacyFavoriteState = {
+          userId, entityId: mutation.entityId, liked, revision, updatedAtMs: nowMs,
+          tombstoneExpiresAtMs: liked ? null : nowMs + TOMBSTONE_RETENTION_MS
+        };
+        this.upsert(sync.userSyncFavorites, state, (item) =>
+          item.userId === userId && item.entityId === mutation.entityId);
+      } else if (mutation.entity === 'playlist') {
+        const state: LegacyPlaylistState = {
+          userId, playlistId: mutation.entityId,
+          title: String(mutation.payload.title ?? ''),
+          coverUrl: String(mutation.payload.coverUrl ?? ''),
+          description: String(mutation.payload.description ?? ''),
+          deleted: Boolean(mutation.payload.deleted), revision
+        };
+        this.upsert(sync.userSyncPlaylists, state, (item) =>
+          item.userId === userId && item.playlistId === mutation.entityId);
+      } else if (mutation.entity === 'playlistItem') {
+        const state: LegacyPlaylistItemState = {
+          userId, itemId: mutation.entityId,
+          playlistId: String(mutation.payload.playlistId),
+          mediaId: String(mutation.payload.mediaId),
+          position: Number(mutation.payload.position),
+          deleted: Boolean(mutation.payload.deleted), revision
+        };
+        this.upsert(sync.userSyncPlaylistItems, state, (item) =>
+          item.userId === userId && item.itemId === mutation.entityId);
+      } else if (mutation.entity === 'history') {
+        const state: LegacyHistoryState = {
+          userId, historyId: mutation.entityId,
+          mediaId: String(mutation.payload.mediaId),
+          playedAtMs: Number(mutation.payload.playedAtMs),
+          positionMs: Number(mutation.payload.positionMs ?? 0), revision
+        };
+        this.upsert(sync.userPlayHistory, state, (item) =>
+          item.userId === userId && item.historyId === mutation.entityId);
+        const own = sync.userPlayHistory
+          .filter((item) => item.userId === userId)
+          .sort((left, right) => right.playedAtMs - left.playedAtMs)
+          .slice(0, 500);
+        sync.userPlayHistory = sync.userPlayHistory
+          .filter((item) => item.userId !== userId).concat(own);
+      } else {
+        const state: LegacyInboxState = {
+          userId, messageId: mutation.entityId,
+          readAtMs: mutation.payload.readAtMs == null ? null : Number(mutation.payload.readAtMs),
+          archivedAtMs: mutation.payload.archivedAtMs == null
+            ? null : Number(mutation.payload.archivedAtMs),
+          deletedAtMs: mutation.payload.deletedAtMs == null
+            ? null : Number(mutation.payload.deletedAtMs),
+          revision
+        };
+        this.upsert(sync.inboxUserStates, state, (item) =>
+          item.userId === userId && item.messageId === mutation.entityId);
+      }
       sync.userChangeLog.push({ ...mutation, userId, revision, changedAtMs: nowMs });
       sync.processedMutations.push({
         userId, mutationId: mutation.mutationId, revision, createdAtMs: nowMs
@@ -120,5 +199,10 @@ export class LegacyUserSyncRepository implements UserSyncRepository {
       return { mutationId: mutation.mutationId, revision, duplicate: false };
     });
   }
-}
 
+  private upsert<T>(rows: T[], value: T, matches: (row: T) => boolean): void {
+    const existing = rows.find(matches);
+    if (existing) Object.assign(existing as object, value);
+    else rows.push(value);
+  }
+}

@@ -62,11 +62,55 @@ export const schemaStatements = [
     INDEX idx_sync_favorite_tombstones (liked, tombstone_expires_at_ms)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS user_sync_playlists (
+    user_id VARCHAR(64) NOT NULL,
+    playlist_id VARCHAR(256) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    cover_url VARCHAR(1024) NOT NULL DEFAULT '',
+    description TEXT NOT NULL,
+    deleted TINYINT(1) NOT NULL DEFAULT 0,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (user_id, playlist_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS user_sync_playlist_items (
+    user_id VARCHAR(64) NOT NULL,
+    item_id VARCHAR(256) NOT NULL,
+    playlist_id VARCHAR(256) NOT NULL,
+    media_id VARCHAR(256) NOT NULL,
+    position_value INT NOT NULL DEFAULT 0,
+    deleted TINYINT(1) NOT NULL DEFAULT 0,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (user_id, item_id),
+    INDEX idx_sync_playlist_items_order (user_id, playlist_id, position_value)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS user_play_history (
+    user_id VARCHAR(64) NOT NULL,
+    history_id VARCHAR(256) NOT NULL,
+    media_id VARCHAR(256) NOT NULL,
+    played_at_ms BIGINT NOT NULL,
+    position_ms BIGINT NOT NULL DEFAULT 0,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (user_id, history_id),
+    INDEX idx_user_history_recent (user_id, played_at_ms)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS inbox_user_states (
+    user_id VARCHAR(64) NOT NULL,
+    message_id VARCHAR(64) NOT NULL,
+    read_at_ms BIGINT NULL,
+    archived_at_ms BIGINT NULL,
+    deleted_at_ms BIGINT NULL,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (user_id, message_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS user_change_log (
     user_id VARCHAR(64) NOT NULL,
     revision BIGINT NOT NULL,
     mutation_id VARCHAR(128) NOT NULL,
-    entity ENUM('favorite', 'playlist', 'history', 'inbox') NOT NULL,
+    entity VARCHAR(32) NOT NULL,
     operation_name VARCHAR(32) NOT NULL,
     entity_id VARCHAR(256) NOT NULL,
     base_revision BIGINT NOT NULL DEFAULT 0,

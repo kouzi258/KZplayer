@@ -8,14 +8,43 @@ const querySchema = Type.Object({
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500, default: 200 }))
 });
 
-const mutationSchema = Type.Object({
+const mutationBase = {
   mutationId: Type.String({ minLength: 1, maxLength: 128 }),
-  entity: Type.Literal('favorite'),
   operation: Type.Literal('set'),
   entityId: Type.String({ minLength: 1, maxLength: 256 }),
-  baseRevision: Type.Integer({ minimum: 0 }),
-  payload: Type.Object({ liked: Type.Boolean() })
-}, { additionalProperties: false });
+  baseRevision: Type.Integer({ minimum: 0 })
+};
+
+const mutationSchema = Type.Union([
+  Type.Object({ ...mutationBase, entity: Type.Literal('favorite'),
+    payload: Type.Object({ liked: Type.Boolean() }) }),
+  Type.Object({ ...mutationBase, entity: Type.Literal('playlist'),
+    payload: Type.Object({
+      title: Type.String({ maxLength: 255 }),
+      coverUrl: Type.Optional(Type.String({ maxLength: 1024 })),
+      description: Type.Optional(Type.String({ maxLength: 4096 })),
+      deleted: Type.Optional(Type.Boolean())
+    }) }),
+  Type.Object({ ...mutationBase, entity: Type.Literal('playlistItem'),
+    payload: Type.Object({
+      playlistId: Type.String({ minLength: 1, maxLength: 256 }),
+      mediaId: Type.String({ minLength: 1, maxLength: 256 }),
+      position: Type.Integer(),
+      deleted: Type.Optional(Type.Boolean())
+    }) }),
+  Type.Object({ ...mutationBase, entity: Type.Literal('history'),
+    payload: Type.Object({
+      mediaId: Type.String({ minLength: 1, maxLength: 256 }),
+      playedAtMs: Type.Integer({ minimum: 0 }),
+      positionMs: Type.Optional(Type.Integer({ minimum: 0 }))
+    }) }),
+  Type.Object({ ...mutationBase, entity: Type.Literal('inboxState'),
+    payload: Type.Object({
+      readAtMs: Type.Union([Type.Null(), Type.Integer({ minimum: 0 })]),
+      archivedAtMs: Type.Union([Type.Null(), Type.Integer({ minimum: 0 })]),
+      deletedAtMs: Type.Union([Type.Null(), Type.Integer({ minimum: 0 })])
+    }) })
+]);
 
 const mutationsSchema = Type.Object({
   mutations: Type.Array(mutationSchema, { minItems: 1, maxItems: 100 })

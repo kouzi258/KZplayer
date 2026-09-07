@@ -20,9 +20,8 @@ export class UserSyncService {
   async mutate(userId: string, mutations: UserMutation[]): Promise<MutationResult[]> {
     const results: MutationResult[] = [];
     for (const mutation of mutations) {
-      results.push(await this.repository.applyFavorite(userId, mutation, Date.now()));
+      results.push(await this.repository.applyMutation(userId, mutation, Date.now()));
     }
     return results;
   }
 }
-

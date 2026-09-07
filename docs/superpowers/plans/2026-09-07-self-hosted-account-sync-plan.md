@@ -398,7 +398,7 @@ git commit -m "feat(server): add revisioned favorite sync"
 - Extends `UserMutation.entity` with `playlist`, `playlistItem`, `history`, and `inboxState`.
 - Produces UUID-addressed playlist item operations and account-derived inbox reads.
 
-- [ ] **Step 1: Add cross-device behavior tests**
+- [x] **Step 1: Add cross-device behavior tests**
 
 ```ts
 test('same-name playlists with distinct UUIDs survive bootstrap', async () => {
@@ -418,30 +418,30 @@ test('inbox identity comes from the account session', async () => {
 });
 ```
 
-- [ ] **Step 2: Verify tests fail**
+- [x] **Step 2: Verify tests fail**
 
 Run: `cd QtMusicServerFastify; pnpm test -- userDataSync.test.ts`
 
 Expected: FAIL because playlist and inbox state are not revisioned.
 
-- [ ] **Step 3: Add UUID playlist operations and bounded history**
+- [x] **Step 3: Add UUID playlist operations and bounded history**
 
 Store playlist metadata and items separately. Add, remove, and reorder entries by item UUID. Keep the newest 500 history entries per account and emit one revision per accepted mutation.
 
-- [ ] **Step 4: Separate inbox content from account state**
+- [x] **Step 4: Separate inbox content from account state**
 
 Create `inbox_user_states(message_id, user_id, read_at, archived_at, deleted_at)`. Make read/archive/delete routes account-only and remove trusted identity query fields from v1 routes.
 
-- [ ] **Step 5: Run all server tests**
+- [x] **Step 5: Run all server tests**
 
 Run: `cd QtMusicServerFastify; pnpm test; pnpm build; pnpm check:architecture`
 
 Expected: two devices converge after ordered changes; cross-account access returns 403 or an empty account-scoped result.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
-git add QtMusicServerFastify/src/modules QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/tests/userDataSync.test.ts
+git add QtMusicServerFastify/src/modules QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/tests/userDataSync.test.ts docs/superpowers/plans/2026-09-07-self-hosted-account-sync-plan.md
 git commit -m "feat(server): synchronize playlists history and inbox"
 ```
 
