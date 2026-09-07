@@ -32,6 +32,8 @@ import { ExternalFfmpegAdapter } from './modules/representations/externalFfmpegA
 import { MediaRepresentation } from './modules/representations/mediaRepresentation.js';
 import { representationRoutes } from './modules/representations/representationRoutes.js';
 import type { TranscodeAdapter } from './modules/representations/transcodeAdapter.js';
+import { LegacyAccountRepository } from './modules/accounts/legacyAccountRepository.js';
+import { MySqlAccountRepository } from './modules/accounts/mysqlAccountRepository.js';
 
 export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter } = {}) {
   const config = loadConfig();
@@ -60,6 +62,9 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     await store.initialize();
     app.addHook('onClose', async () => store.close());
   }
+  const accounts = store instanceof MySqlStore
+    ? new MySqlAccountRepository(store.connectionPool())
+    : new LegacyAccountRepository(store);
   const catalog = new DefaultMediaCatalog(
     new SqliteMediaCatalogRepository(config.catalogDatabasePath),
     new MediaCatalogScanner(config.musicDir),
@@ -87,7 +92,8 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     identity,
     devices,
     pairing,
-    representations
+    representations,
+    accounts
   }));
   app.addHook('onClose', async () => {
     await representations.close();
@@ -114,5 +120,5 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(favoriteRoutes);
   await app.register(wsRoutes);
 
-  return { app, config, identity, devices, pairing, representations };
+  return { app, config, identity, devices, pairing, representations, accounts };
 }

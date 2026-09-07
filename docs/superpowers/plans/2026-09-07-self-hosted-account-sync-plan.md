@@ -132,6 +132,7 @@ git commit -m "feat(server): add account security primitives"
 - Create: `QtMusicServerFastify/src/modules/accounts/mysqlAccountRepository.ts`
 - Create: `QtMusicServerFastify/tests/accountRepository.test.ts`
 - Modify: `QtMusicServerFastify/src/storage/mysql/schema.ts`
+- Modify: `QtMusicServerFastify/src/storage/mysql/mysqlStore.ts`
 - Modify: `QtMusicServerFastify/src/serverContext.ts`
 - Modify: `QtMusicServerFastify/src/app.ts`
 
@@ -159,7 +160,7 @@ export interface AccountRepository {
 }
 ```
 
-- [ ] **Step 1: Write the repository contract test**
+- [x] **Step 1: Write the repository contract test**
 
 ```ts
 export async function accountRepositoryContract(repository: AccountRepository) {
@@ -174,13 +175,13 @@ export async function accountRepositoryContract(repository: AccountRepository) {
 }
 ```
 
-- [ ] **Step 2: Verify the contract test fails**
+- [x] **Step 2: Verify the contract test fails**
 
 Run: `cd QtMusicServerFastify; pnpm test -- accountRepository.test.ts`
 
 Expected: FAIL because `AccountRepository` and adapters do not exist.
 
-- [ ] **Step 3: Add schema without deleting legacy columns**
+- [x] **Step 3: Add schema without deleting legacy columns**
 
 Add `role`, `disabled_at`, and `display_name` to account persistence through idempotent migration statements. Add a unique database constraint that permits exactly one `owner` role. Keep old user rows readable through `LegacyAccountRepository` during migration.
 
@@ -193,20 +194,20 @@ CREATE TABLE IF NOT EXISTS account_roles (
 )
 ```
 
-- [ ] **Step 4: Implement both adapters and inject the repository**
+- [x] **Step 4: Implement both adapters and inject the repository**
 
 `LegacyAccountRepository` adapts the current `Store` for JSON-mode tests. `MySqlAccountRepository` performs focused SQL and never calls `Store.read()`, `Store.write()`, or table-wide delete logic. Add `accounts: AccountRepository` to `ServerContext`.
 
-- [ ] **Step 5: Run contract and architecture tests**
+- [x] **Step 5: Run contract and architecture tests**
 
 Run: `cd QtMusicServerFastify; pnpm test; pnpm build; pnpm check:architecture`
 
 Expected: both adapters satisfy account behavior; direct MySQL account code contains no `Store` import.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
-git add QtMusicServerFastify/src/modules/accounts QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/src/serverContext.ts QtMusicServerFastify/src/app.ts QtMusicServerFastify/tests/accountRepository.test.ts
+git add QtMusicServerFastify/src/modules/accounts QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/src/storage/mysql/mysqlStore.ts QtMusicServerFastify/src/serverContext.ts QtMusicServerFastify/src/app.ts QtMusicServerFastify/tests/accountRepository.test.ts docs/superpowers/plans/2026-09-07-self-hosted-account-sync-plan.md
 git commit -m "refactor(server): isolate account persistence"
 ```
 

@@ -5,6 +5,7 @@ import type { DeviceRepository } from './security/deviceRepository.js';
 import type { PairingService } from './security/pairingService.js';
 import type { ServerIdentity } from './security/securityTypes.js';
 import type { MediaRepresentation } from './modules/representations/mediaRepresentation.js';
+import type { AccountRepository } from './modules/accounts/accountRepository.js';
 
 export interface ServerContext {
   config: AppConfig;
@@ -14,6 +15,7 @@ export interface ServerContext {
   devices: DeviceRepository;
   pairing: PairingService;
   representations: MediaRepresentation;
+  accounts: AccountRepository;
 }
 
 declare module 'fastify' {

@@ -68,6 +68,10 @@ export class MySqlStore implements Store {
     await pool?.end();
   }
 
+  connectionPool(): Pool {
+    return this.requirePool();
+  }
+
   async read(): Promise<DatabaseShape> {
     const pool = this.requirePool();
     if (this.config.repairDanglingLinks) {

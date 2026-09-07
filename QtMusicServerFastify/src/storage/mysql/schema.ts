@@ -9,6 +9,21 @@ export const schemaStatements = [
     created_at DATETIME(3) NOT NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS account_profiles (
+    user_id VARCHAR(64) PRIMARY KEY,
+    display_name VARCHAR(128) NOT NULL DEFAULT '',
+    disabled_at DATETIME(3) NULL,
+    INDEX idx_account_profiles_disabled (disabled_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS account_roles (
+    user_id VARCHAR(64) PRIMARY KEY,
+    role ENUM('user', 'admin', 'owner') NOT NULL DEFAULT 'user',
+    owner_slot TINYINT GENERATED ALWAYS AS (IF(role = 'owner', 1, NULL)) STORED,
+    UNIQUE KEY uq_single_owner (owner_slot),
+    INDEX idx_account_roles_role (role)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS user_tokens (
     token VARCHAR(128) PRIMARY KEY,
     user_id VARCHAR(64) NOT NULL,
