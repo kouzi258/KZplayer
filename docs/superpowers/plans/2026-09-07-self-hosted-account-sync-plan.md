@@ -63,6 +63,7 @@ Plugin integration:
 - Create: `QtMusicServerFastify/tests/securityPrimitives.test.ts`
 - Modify: `QtMusicServerFastify/package.json`
 - Modify: `QtMusicServerFastify/pnpm-lock.yaml`
+- Modify: `QtMusicServerFastify/pnpm-workspace.yaml`
 
 **Interfaces:**
 - Produces: `hashPassword(password: string): Promise<string>`
@@ -70,7 +71,7 @@ Plugin integration:
 - Produces: `issueOpaqueToken(prefix: string): { token: string; digest: string }`
 - Produces: `tokenDigest(token: string): string`
 
-- [ ] **Step 1: Add failing primitive tests**
+- [x] **Step 1: Add failing primitive tests**
 
 ```ts
 test('password hashes are salted and verifiable', async () => {
@@ -89,13 +90,13 @@ test('opaque tokens expose only a stable digest for persistence', () => {
 });
 ```
 
-- [ ] **Step 2: Verify the tests fail**
+- [x] **Step 2: Verify the tests fail**
 
 Run: `cd QtMusicServerFastify; pnpm test -- securityPrimitives.test.ts`
 
 Expected: FAIL because the two security modules do not exist.
 
-- [ ] **Step 3: Add Argon2id and token implementations**
+- [x] **Step 3: Add Argon2id and token implementations**
 
 ```ts
 export async function hashPassword(password: string): Promise<string> {
@@ -109,16 +110,16 @@ export function tokenDigest(token: string): string {
 
 Use `randomBytes(32).toString('base64url')` for opaque token payloads. Reject blank passwords before invoking Argon2id.
 
-- [ ] **Step 4: Run security and build checks**
+- [x] **Step 4: Run security and build checks**
 
 Run: `cd QtMusicServerFastify; pnpm test; pnpm build; pnpm check:architecture`
 
 Expected: all commands pass and no secret value appears in test output.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
-git add QtMusicServerFastify/package.json QtMusicServerFastify/pnpm-lock.yaml QtMusicServerFastify/src/security QtMusicServerFastify/tests/securityPrimitives.test.ts
+git add QtMusicServerFastify/package.json QtMusicServerFastify/pnpm-lock.yaml QtMusicServerFastify/pnpm-workspace.yaml QtMusicServerFastify/src/security QtMusicServerFastify/tests/securityPrimitives.test.ts docs/superpowers/plans/2026-09-07-self-hosted-account-sync-plan.md
 git commit -m "feat(server): add account security primitives"
 ```
 
