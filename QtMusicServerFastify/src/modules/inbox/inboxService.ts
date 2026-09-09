@@ -6,7 +6,13 @@ import type { InboxMessage } from '../../storage/types.js';
 export class InboxService {
   constructor(private readonly store: Store) {}
 
-  async createPrivate(userId: string, subject: string, body: string, category: string): Promise<void> {
+  async createPrivate(
+    userId: string,
+    subject: string,
+    body: string,
+    category: string,
+    payload: Record<string, unknown> = {}
+  ): Promise<void> {
     await this.store.update((data) => {
       data.inbox.push({
         messageId: id('msg_'),
@@ -16,7 +22,7 @@ export class InboxService {
         category,
         recipientScope: 'private',
         recipientUserId: userId,
-        payload: {},
+        payload,
         expireAt: '',
         createdAt: nowIso()
       });

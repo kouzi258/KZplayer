@@ -65,6 +65,27 @@ export class LegacyUploadRepository implements UploadRepository {
     ).length;
   }
 
+  async completeIntake(
+    uploadId: string,
+    size: number,
+    storedName: string,
+    state: 'pending_review' | 'upload_failed',
+    detail: string,
+    completedAt: string
+  ): Promise<void> {
+    await this.store.update((data) => {
+      const row = data.uploads.find((item) => item.uploadId === uploadId.trim());
+      if (!row || row.status !== 'receiving') {
+        throw new Error('upload intake is not active');
+      }
+      row.size = size;
+      row.storedName = storedName;
+      row.status = state;
+      row.reviewDetail = detail;
+      row.updatedAt = completedAt;
+    });
+  }
+
   async reserveTransition(
     uploadId: string,
     operationId: string,

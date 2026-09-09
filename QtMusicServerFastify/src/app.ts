@@ -46,6 +46,11 @@ import { MySqlBootstrapRepository } from './modules/bootstrap/mysqlBootstrapRepo
 import { BootstrapService } from './modules/bootstrap/bootstrapService.js';
 import { bootstrapRoutes } from './modules/bootstrap/bootstrapRoutes.js';
 import { adminRoutes } from './modules/admin/adminRoutes.js';
+import { LegacyUploadRepository } from './modules/upload/legacyUploadRepository.js';
+import { MySqlUploadRepository } from './modules/upload/mysqlUploadRepository.js';
+import { UploadIntakeService } from './modules/upload/uploadIntakeService.js';
+import { InboxService } from './modules/inbox/inboxService.js';
+import { id } from './core/ids.js';
 
 export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter } = {}) {
   const config = loadConfig();
@@ -85,6 +90,15 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     ? new MySqlUserSyncRepository(store.connectionPool())
     : new LegacyUserSyncRepository(store);
   const userSync = new UserSyncService(userSyncRepository);
+  const uploadRepository = store instanceof MySqlStore
+    ? new MySqlUploadRepository(store.connectionPool())
+    : new LegacyUploadRepository(store);
+  const uploadIntake = new UploadIntakeService(
+    uploadRepository,
+    new InboxService(store),
+    { uploadDir: config.uploadDir, ...config.uploads },
+    { now: () => new Date(), nextId: () => id('upl_') }
+  );
   const bootstrap = store instanceof MySqlStore
     ? new BootstrapService(
         new MySqlBootstrapRepository(store.connectionPool()),
@@ -128,6 +142,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     accounts,
     sessions,
     userSync,
+    uploadIntake,
     bootstrap
   }));
   app.addHook('onClose', async () => {
@@ -136,7 +151,11 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     await devices.close();
   });
   await app.register(cors, { origin: true });
-  await app.register(multipart, { limits: { fileSize: 200 * 1024 * 1024 } });
+  // Let the intake meter observe the first byte beyond the policy limit so it
+  // can persist a precise upload_failed result instead of accepting truncation.
+  await app.register(multipart, {
+    limits: { fileSize: config.uploads.maxFileBytes + 1 }
+  });
   await app.register(websocket);
 
   await app.register(requestAuthPlugin(sessions, devices));
@@ -160,6 +179,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(wsRoutes);
 
   return {
-    app, config, identity, devices, pairing, representations, accounts, sessions, userSync, bootstrap
+    app, config, identity, devices, pairing, representations, accounts, sessions,
+    userSync, uploadIntake, bootstrap
   };
 }

@@ -9,6 +9,7 @@ import type { AccountRepository } from './modules/accounts/accountRepository.js'
 import type { SessionService } from './modules/session/sessionService.js';
 import type { UserSyncService } from './modules/sync/userSyncService.js';
 import type { BootstrapService } from './modules/bootstrap/bootstrapService.js';
+import type { UploadIntakeService } from './modules/upload/uploadIntakeService.js';
 
 export interface ServerContext {
   config: AppConfig;
@@ -21,6 +22,7 @@ export interface ServerContext {
   accounts: AccountRepository;
   sessions: SessionService;
   userSync: UserSyncService;
+  uploadIntake: UploadIntakeService;
   bootstrap?: BootstrapService;
 }
 

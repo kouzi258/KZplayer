@@ -154,7 +154,7 @@ git commit -m "feat(server): add durable upload moderation state"
 - Consumes: `UploadRepository`, `InboxService.createPrivate()`, authenticated `request.requestIdentity`.
 - Produces: `UploadIntakeService.accept(input): Promise<UploadReceipt>`.
 
-- [ ] **Step 1: Write failing intake tests**
+- [x] **Step 1: Write failing intake tests**
 
 Cover account-required authentication, 200 MiB default, configurable 5/day quota, extension validation, partial-file cleanup, and no whole-file buffering. Use a `Readable` that emits multiple chunks and assert the final byte count and quarantine file contents.
 
@@ -166,13 +166,13 @@ await assert.rejects(
 assert.equal((await intake.accept(authenticatedInput)).status, 'pending_review');
 ```
 
-- [ ] **Step 2: Run the focused test and confirm failure**
+- [x] **Step 2: Run the focused test and confirm failure**
 
 Run: `pnpm exec tsx --test tests/uploadIntake.test.ts`
 
 Expected: failure because `UploadIntakeService` is missing.
 
-- [ ] **Step 3: Add upload configuration**
+- [x] **Step 3: Add upload configuration**
 
 Extend `AppConfig` with:
 
@@ -188,7 +188,7 @@ Load defaults from `QTMUSIC_UPLOAD_MAX_BYTES=209715200`,
 `QTMUSIC_UPLOADS_PER_DAY=5`, and
 `QTMUSIC_UPLOAD_EXTENSIONS=.mp3,.flac,.wav,.m4a,.ogg,.aac,.wma`.
 
-- [ ] **Step 4: Implement streamed acceptance**
+- [x] **Step 4: Implement streamed acceptance**
 
 Create a durable `receiving` record before consuming the stream. Write to
 `<uploadDir>/<uploadId>.part` through `pipeline()`, count bytes while streaming,
@@ -198,17 +198,17 @@ failure occurs after the record exists, delete partial bytes, transition it to
 `upload_failed`, and create one `upload_failed` private message. Failures before an
 authenticated record exists return synchronously without a mailbox message.
 
-- [ ] **Step 5: Replace legacy identity parsing**
+- [x] **Step 5: Replace legacy identity parsing**
 
 Remove `AuthService`, `X-User-Id`, form `user_id`, and form `username` trust from `/upload`. Derive `userId` and username from `request.requestIdentity`; keep the response envelope keys `upload_id`, `size`, and `status` for old-client compatibility.
 
-- [ ] **Step 6: Run tests and build**
+- [x] **Step 6: Run tests and build**
 
 Run: `pnpm exec tsx --test tests/uploadIntake.test.ts && pnpm test && pnpm run build`
 
 Expected: all commands pass.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add QtMusicServerFastify/src/core/config.ts QtMusicServerFastify/src/app.ts QtMusicServerFastify/src/modules/upload QtMusicServerFastify/tests/uploadIntake.test.ts

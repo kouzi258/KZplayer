@@ -21,6 +21,14 @@ export interface UploadRepository {
   findById(uploadId: string): Promise<UploadRecord | null>;
   listPending(limit: number, offset: number): Promise<UploadRecord[]>;
   countAcceptedSince(userId: string, sinceIso: string): Promise<number>;
+  completeIntake(
+    uploadId: string,
+    size: number,
+    storedName: string,
+    state: 'pending_review' | 'upload_failed',
+    detail: string,
+    completedAt: string
+  ): Promise<void>;
   reserveTransition(
     uploadId: string,
     operationId: string,

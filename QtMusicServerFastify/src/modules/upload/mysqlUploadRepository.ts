@@ -83,6 +83,23 @@ export class MySqlUploadRepository implements UploadRepository {
     return Number((rows as SqlRow[])[0]?.count ?? 0);
   }
 
+  async completeIntake(
+    uploadId: string,
+    size: number,
+    storedName: string,
+    state: 'pending_review' | 'upload_failed',
+    detail: string,
+    completedAt: string
+  ): Promise<void> {
+    const [result] = await this.pool.execute(
+      `UPDATE uploads SET size = ?, stored_name = ?, status = ?,
+       review_detail = ?, updated_at = ?
+       WHERE upload_id = ? AND status = 'receiving'`,
+      [size, storedName, state, detail, completedAt, uploadId.trim()]
+    );
+    if (affectedRows(result) !== 1) throw new Error('upload intake is not active');
+  }
+
   async reserveTransition(
     uploadId: string,
     operationId: string,
