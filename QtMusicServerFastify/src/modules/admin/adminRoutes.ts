@@ -1,5 +1,6 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { ok } from '../../core/envelope.js';
+import { UploadModerationError } from '../upload/uploadModerationService.js';
 
 function isAdministrator(request: { requestIdentity: unknown }): boolean {
   const identity = request.requestIdentity as { kind?: string; roles?: string[] } | null;
@@ -8,6 +9,23 @@ function isAdministrator(request: { requestIdentity: unknown }): boolean {
 }
 
 export const adminRoutes: FastifyPluginAsync = async (app) => {
+  function denied(reply: FastifyReply) {
+    return reply.code(403).send({ code: 403, message: 'administrator role required', payload: {} });
+  }
+
+  async function moderationReply<T extends object>(reply: FastifyReply, action: () => Promise<T>) {
+    try {
+      return ok(await action());
+    } catch (error) {
+      if (error instanceof UploadModerationError) {
+        return reply.code(error.httpStatus).send({
+          code: error.httpStatus, message: error.message, payload: { error_code: error.code }
+        });
+      }
+      throw error;
+    }
+  }
+
   app.get('/v1/admin/status', async (request, reply) => {
     const identity = request.requestIdentity;
     if (!isAdministrator(request)) {
@@ -16,7 +34,10 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     return ok({
       initialized: (await app.qt.bootstrap?.status())?.initialized ?? true,
       roles: identity?.kind === 'account' ? identity.roles : [],
-      capabilities: ['status', 'users', 'devices', 'device-revoke']
+      capabilities: [
+        'status', 'users', 'devices', 'device-revoke',
+        'upload-review', 'upload-preview', 'inbox-send'
+      ]
     });
   });
 
@@ -61,5 +82,75 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     return revoked
       ? ok({ deviceId, revoked: true })
       : reply.code(404).send({ code: 404, message: 'active device not found', payload: {} });
+  });
+
+  app.get('/v1/admin/uploads', async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const query = request.query as { limit?: unknown; offset?: unknown };
+    const limit = Number(query.limit ?? 100);
+    const offset = Number(query.offset ?? 0);
+    const uploads = await app.qt.uploadModeration.list(
+      Number.isSafeInteger(limit) ? limit : 100,
+      Number.isSafeInteger(offset) ? offset : 0
+    );
+    return ok({ uploads });
+  });
+
+  app.post('/v1/admin/uploads/:uploadId/preview-grant', async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const { uploadId } = request.params as { uploadId: string };
+    return moderationReply(reply, () => app.qt.uploadModeration.createPreviewGrant(uploadId));
+  });
+
+  app.get('/v1/admin/uploads/:uploadId/preview', async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const { uploadId } = request.params as { uploadId: string };
+    const { grant } = request.query as { grant?: unknown };
+    try {
+      const preview = await app.qt.uploadModeration.openPreview(uploadId, String(grant ?? ''));
+      reply.header('Content-Type', preview.contentType);
+      reply.header('Content-Length', String(preview.size));
+      return reply.send(preview.stream);
+    } catch (error) {
+      if (error instanceof UploadModerationError) {
+        return reply.code(error.httpStatus).send({
+          code: error.httpStatus, message: error.message, payload: { error_code: error.code }
+        });
+      }
+      throw error;
+    }
+  });
+
+  app.post('/v1/admin/uploads/:uploadId/approve', async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const identity = request.requestIdentity;
+    const { uploadId } = request.params as { uploadId: string };
+    const { operationId } = request.body as { operationId?: unknown };
+    return moderationReply(reply, () => app.qt.uploadModeration.approve(
+      uploadId, String(operationId ?? ''),
+      identity?.kind === 'account' ? identity.userId : ''
+    ));
+  });
+
+  app.post('/v1/admin/uploads/:uploadId/reject', async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const identity = request.requestIdentity;
+    const { uploadId } = request.params as { uploadId: string };
+    const body = request.body as { operationId?: unknown; reason?: unknown };
+    return moderationReply(reply, () => app.qt.uploadModeration.reject(
+      uploadId, String(body.operationId ?? ''),
+      identity?.kind === 'account' ? identity.userId : '', String(body.reason ?? '')
+    ));
+  });
+
+  app.post('/v1/admin/uploads/:uploadId/retry', async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const identity = request.requestIdentity;
+    const { uploadId } = request.params as { uploadId: string };
+    const body = request.body as { operationId?: unknown; reason?: unknown };
+    return moderationReply(reply, () => app.qt.uploadModeration.retry(
+      uploadId, String(body.operationId ?? ''),
+      identity?.kind === 'account' ? identity.userId : '', String(body.reason ?? '')
+    ));
   });
 };

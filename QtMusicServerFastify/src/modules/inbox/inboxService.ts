@@ -29,6 +29,36 @@ export class InboxService {
     });
   }
 
+  async createPrivateOnce(
+    userId: string,
+    subject: string,
+    body: string,
+    category: string,
+    dedupeKey: string,
+    payload: Record<string, unknown> = {}
+  ): Promise<void> {
+    await this.store.update((data) => {
+      const duplicate = data.inbox.some((message) =>
+        message.recipientScope === 'private'
+        && message.recipientUserId === userId
+        && message.category === category
+        && message.payload?.dedupeKey === dedupeKey);
+      if (duplicate) return;
+      data.inbox.push({
+        messageId: id('msg_'),
+        sender: 'system',
+        subject,
+        body,
+        category,
+        recipientScope: 'private',
+        recipientUserId: userId,
+        payload: { ...payload, dedupeKey },
+        expireAt: '',
+        createdAt: nowIso()
+      });
+    });
+  }
+
   async pull(userId: string, limit: number): Promise<InboxMessage[]> {
     return (await this.store.inbox())
       .filter((item) => item.recipientScope === 'broadcast' || item.recipientUserId === userId)

@@ -51,7 +51,8 @@ export class LegacyUploadRepository implements UploadRepository {
   async listPending(limit: number, offset: number): Promise<UploadRecord[]> {
     return (await this.store.uploads())
       .map(normalizeStoredUpload)
-      .filter((row) => row.status === 'pending_review')
+      .filter((row) => ['pending_review', 'publishing_failed', 'rejecting_failed']
+        .includes(row.status))
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt)
         || left.uploadId.localeCompare(right.uploadId))
       .slice(Math.max(0, offset), Math.max(0, offset) + Math.max(0, limit));

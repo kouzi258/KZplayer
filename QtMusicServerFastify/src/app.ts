@@ -49,6 +49,7 @@ import { adminRoutes } from './modules/admin/adminRoutes.js';
 import { LegacyUploadRepository } from './modules/upload/legacyUploadRepository.js';
 import { MySqlUploadRepository } from './modules/upload/mysqlUploadRepository.js';
 import { UploadIntakeService } from './modules/upload/uploadIntakeService.js';
+import { UploadModerationService } from './modules/upload/uploadModerationService.js';
 import { InboxService } from './modules/inbox/inboxService.js';
 import { id } from './core/ids.js';
 
@@ -93,9 +94,10 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   const uploadRepository = store instanceof MySqlStore
     ? new MySqlUploadRepository(store.connectionPool())
     : new LegacyUploadRepository(store);
+  const inbox = new InboxService(store);
   const uploadIntake = new UploadIntakeService(
     uploadRepository,
-    new InboxService(store),
+    inbox,
     { uploadDir: config.uploadDir, ...config.uploads },
     { now: () => new Date(), nextId: () => id('upl_') }
   );
@@ -120,6 +122,13 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   if (!initialCatalog) {
     app.log.warn({ status: catalog.status() }, 'initial media catalog scan failed; serving last snapshot');
   }
+  const uploadModeration = new UploadModerationService(
+    uploadRepository,
+    catalog,
+    inbox,
+    { uploadDir: config.uploadDir, musicDir: config.musicDir },
+    { now: () => new Date(), nextGrant: () => id('prv_') }
+  );
   const representations = new MediaRepresentation(
     new CatalogMediaFileLocator(catalog, config),
     new SqliteRepresentationRepository(config.representations.databasePath),
@@ -143,6 +152,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     sessions,
     userSync,
     uploadIntake,
+    uploadModeration,
     bootstrap
   }));
   app.addHook('onClose', async () => {
@@ -180,6 +190,6 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
 
   return {
     app, config, identity, devices, pairing, representations, accounts, sessions,
-    userSync, uploadIntake, bootstrap
+    userSync, uploadIntake, uploadModeration, bootstrap
   };
 }

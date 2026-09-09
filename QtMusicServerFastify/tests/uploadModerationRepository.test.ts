@@ -108,7 +108,7 @@ class MemoryUploadSqlPool {
       const row = this.uploads.get(String(values[0]));
       return [row ? [this.row(row)] : [], []];
     }
-    if (normalized.includes('from uploads where status =')) {
+    if (normalized.includes('from uploads where status')) {
       const rows = [...this.uploads.values()]
         .filter((row) => row.status === 'pending_review')
         .sort((left, right) => left.createdAt.localeCompare(right.createdAt))

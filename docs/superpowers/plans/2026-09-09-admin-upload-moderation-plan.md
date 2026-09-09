@@ -228,7 +228,7 @@ git commit -m "feat(server): stream uploads into quarantine"
 - Consumes: `UploadRepository`, `MediaCatalog.reconcile()`, `InboxService.createPrivate()`, `AppConfig.musicDir`.
 - Produces: list, preview grant, approve, reject, and retry administrator routes.
 
-- [ ] **Step 1: Write authorization and transition tests**
+- [x] **Step 1: Write authorization and transition tests**
 
 Assert ordinary accounts receive 403; owner/admin can list; concurrent approve/reject yields one winner; approval moves the file then reconciles; rejection deletes it; failures use `publishing_failed` or `rejecting_failed`; final messages are unique.
 
@@ -241,17 +241,17 @@ const approved = await ownerRequest('POST', '/v1/admin/uploads/upl_1/approve', {
 assert.equal(approved.json().payload.status, 'approved');
 ```
 
-- [ ] **Step 2: Run the focused test and confirm failure**
+- [x] **Step 2: Run the focused test and confirm failure**
 
 Run: `pnpm exec tsx --test tests/uploadModerationRoutes.test.ts`
 
 Expected: 404 for moderation routes.
 
-- [ ] **Step 3: Implement publication and deletion ordering**
+- [x] **Step 3: Implement publication and deletion ordering**
 
 Approval reserves `publishing`, computes SHA-256, moves to a canonical hash-based path inside `musicDir`, calls `catalog.reconcile()`, verifies the resulting media ID, completes `approved`, and creates one `upload_approved` message. Rejection requires a nonblank reason, reserves `rejecting`, deletes the canonical quarantine path, completes `rejected`, and creates one `upload_rejected` message.
 
-- [ ] **Step 4: Add administrator routes and capabilities**
+- [x] **Step 4: Add administrator routes and capabilities**
 
 Add:
 
@@ -265,17 +265,17 @@ POST /v1/admin/uploads/:uploadId/retry
 
 Advertise `upload-review`, `upload-preview`, and `inbox-send` only when their implementations are registered. Reuse the existing owner/admin role check.
 
-- [ ] **Step 5: Add short-lived preview grants**
+- [x] **Step 5: Add short-lived preview grants**
 
 Generate an opaque random grant scoped to one upload and five minutes. A preview route validates the grant, streams only that quarantine file, and never returns its filesystem path.
 
-- [ ] **Step 6: Run tests and build**
+- [x] **Step 6: Run tests and build**
 
 Run: `pnpm exec tsx --test tests/uploadModerationRoutes.test.ts && pnpm test && pnpm run build`
 
 Expected: all commands pass.
 
-- [ ] **Step 7: Commit and stop at Checkpoint 1 server gate**
+- [x] **Step 7: Commit and stop at Checkpoint 1 server gate**
 
 ```bash
 git add QtMusicServerFastify/src/modules/upload QtMusicServerFastify/src/modules/admin QtMusicServerFastify/src/serverContext.ts QtMusicServerFastify/src/app.ts QtMusicServerFastify/tests/uploadModerationRoutes.test.ts

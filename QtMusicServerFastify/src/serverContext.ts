@@ -10,6 +10,7 @@ import type { SessionService } from './modules/session/sessionService.js';
 import type { UserSyncService } from './modules/sync/userSyncService.js';
 import type { BootstrapService } from './modules/bootstrap/bootstrapService.js';
 import type { UploadIntakeService } from './modules/upload/uploadIntakeService.js';
+import type { UploadModerationService } from './modules/upload/uploadModerationService.js';
 
 export interface ServerContext {
   config: AppConfig;
@@ -23,6 +24,7 @@ export interface ServerContext {
   sessions: SessionService;
   userSync: UserSyncService;
   uploadIntake: UploadIntakeService;
+  uploadModeration: UploadModerationService;
   bootstrap?: BootstrapService;
 }
 

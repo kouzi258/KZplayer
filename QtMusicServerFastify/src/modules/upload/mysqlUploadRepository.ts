@@ -66,7 +66,7 @@ export class MySqlUploadRepository implements UploadRepository {
 
   async listPending(limit: number, offset: number): Promise<UploadRecord[]> {
     const [rows] = await this.pool.execute(
-      `${selectUpload} WHERE status = 'pending_review'
+      `${selectUpload} WHERE status IN ('pending_review', 'publishing_failed', 'rejecting_failed')
        ORDER BY created_at, upload_id LIMIT ? OFFSET ?`,
       [Math.max(0, limit), Math.max(0, offset)]
     );
