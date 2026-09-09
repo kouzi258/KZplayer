@@ -22,6 +22,8 @@ inline const QString AccountSession =
     QStringLiteral("network.account-session");
 inline const QString UserDataSync =
     QStringLiteral("user-data.sync");
+inline const QString ServerAdministration =
+    QStringLiteral("server.administration");
 
 }
 

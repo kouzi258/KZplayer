@@ -24,6 +24,7 @@
 #include "account_sync/accountcredentialstore.h"
 #include "account_sync/accountsessionruntime.h"
 #include "account_sync/userdatasyncruntime.h"
+#include "account_sync/serveradministrationruntime.h"
 #include "task_core/usertaskruntime.h"
 #include "user_data/userdataruntimecontext.h"
 
@@ -57,6 +58,7 @@ QtMusic::QtMusic(
     , libraryUserDataCoordinator(nullptr)
     , accountSessionRuntime(nullptr)
     , userDataSyncRuntime(nullptr)
+    , serverAdministrationRuntime(nullptr)
     , userTaskRuntime(nullptr)
     , lanConnectionService(lanConnectionService)
     , lanLibraryService(lanLibraryService)
@@ -227,6 +229,10 @@ QtMusic::QtMusic(
             accountSessionRuntime,
             libraryUserDataCoordinator,
             this);
+        serverAdministrationRuntime = new ServerAdministrationRuntime(
+            lanConnectionService,
+            accountSessionRuntime,
+            this);
     }
 
     hostMediaActions = new HostMediaActionsAdapter(
@@ -334,6 +340,8 @@ QtMusic::~QtMusic()
             PluginCapabilities::UserDataSync);
         corePluginAdapter->unregisterHostCapability(
             PluginCapabilities::AccountSession);
+        corePluginAdapter->unregisterHostCapability(
+            PluginCapabilities::ServerAdministration);
     }
     if (audioOutputController)
     {
@@ -341,6 +349,8 @@ QtMusic::~QtMusic()
     }
     delete userDataSyncRuntime;
     userDataSyncRuntime = nullptr;
+    delete serverAdministrationRuntime;
+    serverAdministrationRuntime = nullptr;
     delete accountSessionRuntime;
     accountSessionRuntime = nullptr;
     delete libraryUserDataCoordinator;
@@ -454,6 +464,12 @@ void QtMusic::initPluginSystem()
         corePluginAdapter->registerHostCapability(
             PluginCapabilities::UserDataSync,
             userDataSyncRuntime);
+    }
+    if (serverAdministrationRuntime)
+    {
+        corePluginAdapter->registerHostCapability(
+            PluginCapabilities::ServerAdministration,
+            serverAdministrationRuntime);
     }
     if (corePluginAdapter->configManager())
     {

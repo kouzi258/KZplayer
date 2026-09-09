@@ -96,9 +96,12 @@ add_library(QtMusicAccountSyncCore STATIC
     account_sync/accountsessionruntime.h
     account_sync/userdatasyncruntime.cpp
     account_sync/userdatasyncruntime.h
+    account_sync/serveradministrationruntime.cpp
+    account_sync/serveradministrationruntime.h
     interface/AccountSyncTypes.h
     interface/IAccountSessionService.h
     interface/IUserDataSyncService.h
+    interface/IServerAdministrationService.h
 )
 
 target_link_libraries(QtMusicAccountSyncCore
@@ -1478,6 +1481,25 @@ target_include_directories(QtMusicOnlineMusicPlugin PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/online_music"
 )
 
+set(QTMUSIC_ADMIN_PLUGIN_SOURCES
+    plugins/admin/adminplugin.cpp
+    plugins/admin/adminplugin.h
+    plugins/admin/adminplugin.json
+    plugins/admin/adminpage.cpp
+    plugins/admin/adminpage.h
+    interface/IServerAdministrationService.h
+    interface/IHostCapabilityProvider.h
+    interface/IPluginWidget.h
+    interface/IPluginWidgetPresentation.h
+    interface/PluginCapabilities.h
+)
+add_library(QtMusicAdminPlugin SHARED ${QTMUSIC_ADMIN_PLUGIN_SOURCES})
+target_link_libraries(QtMusicAdminPlugin
+    PRIVATE Qt::Core Qt::Gui Qt::Widgets)
+target_include_directories(QtMusicAdminPlugin PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/plugins/admin")
+
 if(BUILD_TESTING AND TARGET Qt6::Test)
     qt_add_executable(QtMusicOnlineBridgeTest
         tests/plugin_runtime/tst_onlinebridge.cpp
@@ -1493,6 +1515,14 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     target_link_libraries(QtMusicFavoritePresentationTest PRIVATE Qt::Core Qt::Test)
     target_include_directories(QtMusicFavoritePresentationTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicFavoritePresentationTest COMMAND QtMusicFavoritePresentationTest)
+
+    qt_add_executable(QtMusicAdminPluginTest
+        tests/plugin_runtime/tst_adminplugin.cpp
+        ${QTMUSIC_ADMIN_PLUGIN_SOURCES})
+    target_link_libraries(QtMusicAdminPluginTest PRIVATE Qt::Widgets Qt::Test)
+    target_include_directories(QtMusicAdminPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicAdminPluginTest COMMAND QtMusicAdminPluginTest)
+    set_tests_properties(QtMusicAdminPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 add_library(QtMusicLanLibraryPlugin SHARED
@@ -1537,6 +1567,7 @@ set_target_properties(
     QtMusicUploadPlugin
     QtMusicMailboxPlugin
     QtMusicOnlineMusicPlugin
+    QtMusicAdminPlugin
     QtMusicLanLibraryPlugin
     PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/app_plugins"
@@ -1574,6 +1605,12 @@ add_custom_command(TARGET QtMusicOnlineMusicPlugin POST_BUILD
     COMMENT "Copying online music plugin to QtMusic app_plugins directory"
 )
 
+add_custom_command(TARGET QtMusicAdminPlugin POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:QtMusicAdminPlugin>" "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMENT "Copying administrator plugin to QtMusic app_plugins directory"
+)
+
 add_custom_command(TARGET QtMusicLanLibraryPlugin POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:QtMusicLanLibraryPlugin>" "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
@@ -1587,6 +1624,7 @@ add_dependencies(
     QtMusicUploadPlugin
     QtMusicMailboxPlugin
     QtMusicOnlineMusicPlugin
+    QtMusicAdminPlugin
     QtMusicLanLibraryPlugin
 )
 
@@ -1693,6 +1731,11 @@ install(TARGETS QtMusicUploadPlugin QtMusicMailboxPlugin
 )
 
 install(TARGETS QtMusicOnlineMusicPlugin
+    RUNTIME DESTINATION app_plugins
+    LIBRARY DESTINATION app_plugins
+)
+
+install(TARGETS QtMusicAdminPlugin
     RUNTIME DESTINATION app_plugins
     LIBRARY DESTINATION app_plugins
 )

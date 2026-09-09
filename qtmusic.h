@@ -48,6 +48,7 @@ class ILanConnectionService;
 class ILanLibraryService;
 class AccountSessionRuntime;
 class UserDataSyncRuntime;
+class ServerAdministrationRuntime;
 namespace AudioAnalysis
 {
 class AudioAnalysisRuntime;
@@ -206,6 +207,7 @@ private:
     LibraryUserDataCoordinator* libraryUserDataCoordinator;
     AccountSessionRuntime* accountSessionRuntime;
     UserDataSyncRuntime* userDataSyncRuntime;
+    ServerAdministrationRuntime* serverAdministrationRuntime;
     UserTaskRuntime* userTaskRuntime;
     ILanConnectionService* lanConnectionService;
     ILanLibraryService* lanLibraryService;

@@ -1,0 +1,14 @@
+{
+  "id": "qt_music.admin",
+  "name": "服务器管理",
+  "version": "0.1.0",
+  "description": "Initialize and administer a paired self-hosted QtMusic server.",
+  "author": "QtMusic",
+  "capabilities": ["server.administration.ui"],
+  "requires": [
+    {"capability": "server.administration", "version": ">=1.0.0 <2.0.0"}
+  ],
+  "defaultEnabled": false,
+  "navigationPlacement": "my_music",
+  "requiresSession": false
+}

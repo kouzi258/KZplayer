@@ -3,6 +3,9 @@
 #include "interface/IPluginWidget.h"
 #include "interface/IHostCapabilityProvider.h"
 #include "interface/ILanLibraryService.h"
+#include "interface/IAccountSessionService.h"
+#include "interface/IUserDataSyncService.h"
+#include "interface/IServerAdministrationService.h"
 #include "interface/PluginCapabilities.h"
 #include "plugincorepaths.h"
 #include "plugindependencyresolver.h"
@@ -90,6 +93,15 @@ void PluginManager::setCorePlugin(IBasePlugin* core)
     auto* provider = dynamic_cast<IHostCapabilityProvider*>(core);
     if (provider && qobject_cast<ILanLibraryService*>(provider->hostCapability(PluginCapabilities::LanLibrary)))
         provisions.append({PluginCapabilities::LanLibrary, QVersionNumber(2, 0, 0)});
+    if (provider && qobject_cast<IAccountSessionService*>(
+            provider->hostCapability(PluginCapabilities::AccountSession)))
+        provisions.append({PluginCapabilities::AccountSession, QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IUserDataSyncService*>(
+            provider->hostCapability(PluginCapabilities::UserDataSync)))
+        provisions.append({PluginCapabilities::UserDataSync, QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IServerAdministrationService*>(
+            provider->hostCapability(PluginCapabilities::ServerAdministration)))
+        provisions.append({PluginCapabilities::ServerAdministration, QVersionNumber(1, 0, 0)});
     if (!provisions.isEmpty()) {
         m_capabilityRegistry.stageGeneration(hostId, 0, provisions);
         m_capabilityRegistry.commitGeneration(hostId, 0);
