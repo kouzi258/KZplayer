@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -42,5 +43,31 @@ test('failed scan keeps the last successful catalog intact', async () => {
   } finally {
     await catalog.close();
     await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test('scanner hashes exact bytes even when metadata, size, and modified time match', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qtmusic-catalog-hash-'));
+  const path = join(root, 'Artist - Song.mp3');
+  const modifiedAt = new Date('2026-01-02T03:04:05.000Z');
+  try {
+    await writeFile(path, Buffer.from('aaaa'));
+    await utimes(path, modifiedAt, modifiedAt);
+    const scanner = new MediaCatalogScanner(root);
+    const first = (await scanner.scan())[0];
+
+    await writeFile(path, Buffer.from('bbbb'));
+    await utimes(path, modifiedAt, modifiedAt);
+    const second = (await scanner.scan())[0];
+
+    assert.equal(first.title, second.title);
+    assert.equal(first.artist, second.artist);
+    assert.equal(first.fileSize, second.fileSize);
+    assert.equal(first.modifiedMs, second.modifiedMs);
+    assert.equal(first.contentHash, createHash('sha256').update('aaaa').digest('hex'));
+    assert.equal(second.contentHash, createHash('sha256').update('bbbb').digest('hex'));
+    assert.notEqual(first.contentHash, second.contentHash);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

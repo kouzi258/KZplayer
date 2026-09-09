@@ -1,3 +1,5 @@
+import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { sha256 } from '../core/ids.js';
 
@@ -28,4 +30,10 @@ export function catalogVersionTag(
   return sha256(
     `qtmusic-catalog-version-v1\0${relativePath}\0${fileSize}\0${modifiedMs}`
   );
+}
+
+export async function catalogContentHash(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest('hex');
 }

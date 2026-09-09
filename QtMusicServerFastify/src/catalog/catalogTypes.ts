@@ -12,6 +12,7 @@ export interface CatalogObservation {
   modifiedMs: number;
   lastModified: string;
   versionTag: string;
+  contentHash: string;
   quality: string;
 }
 

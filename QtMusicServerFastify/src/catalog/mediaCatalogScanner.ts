@@ -1,6 +1,11 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { extname, parse, relative, resolve, sep } from 'node:path';
-import { catalogContentType, catalogMediaId, catalogVersionTag } from './catalogIdentity.js';
+import {
+  catalogContentHash,
+  catalogContentType,
+  catalogMediaId,
+  catalogVersionTag
+} from './catalogIdentity.js';
 import type { CatalogObservation } from './catalogTypes.js';
 
 function normalizedRelativePath(root: string, absolutePath: string): string {
@@ -53,6 +58,7 @@ export class MediaCatalogScanner {
       const modifiedMs = Math.trunc(info.mtimeMs);
       const mediaId = catalogMediaId(relativePath);
       const versionTag = catalogVersionTag(relativePath, info.size, modifiedMs);
+      const contentHash = await catalogContentHash(absolutePath);
       observations.push({
         mediaId,
         relativePath,
@@ -63,6 +69,7 @@ export class MediaCatalogScanner {
         modifiedMs,
         lastModified: info.mtime.toISOString(),
         versionTag,
+        contentHash,
         quality: extension.slice(1) || 'local'
       });
     }

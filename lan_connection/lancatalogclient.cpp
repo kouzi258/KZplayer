@@ -83,6 +83,8 @@ bool decodeEntry(
 {
     entry->mediaId = object.value(QStringLiteral("music_id")).toString().trimmed();
     entry->versionTag = object.value(QStringLiteral("version_tag")).toString().trimmed();
+    entry->contentHash = object.value(QStringLiteral("content_hash"))
+                             .toString().trimmed().toLower();
     entry->title = object.value(QStringLiteral("title")).toString().trimmed();
     entry->artist = object.value(QStringLiteral("artist")).toString();
     entry->album = object.value(QStringLiteral("album")).toString();

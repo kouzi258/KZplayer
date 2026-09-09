@@ -122,6 +122,7 @@ private slots:
     void cancelledScanKeepsLastProjection();
     void migratesLegacyDatabaseOnceWithoutModifyingSource();
     void storesPlaylistAgainstStableLibraryIdentity();
+    void linksRemoteAndLocalTracksOnlyByFullHash();
 };
 
 void LibraryCoreTest::createsSchemaAndDeduplicatesAssets()
@@ -263,6 +264,61 @@ void LibraryCoreTest::cancelledScanKeepsLastProjection()
     const QList<LibraryTrack> tracks = library.tracks(LibraryView::Local);
     QCOMPARE(tracks.size(), 1);
     QCOMPARE(tracks.constFirst().entryId, original.entryId);
+}
+
+void LibraryCoreTest::linksRemoteAndLocalTracksOnlyByFullHash()
+{
+    QTemporaryDir temporary;
+    const QString root = QDir(temporary.path()).filePath(QStringLiteral("music"));
+    QVERIFY(QDir().mkpath(root));
+    const QString path = QDir(root).filePath(QStringLiteral("Artist - Song.mp3"));
+    QVERIFY(writeFile(path, "exact-audio-bytes"));
+
+    LibraryCore library;
+    QVERIFY(library.open(optionsFor(
+        QDir(temporary.path()).filePath(QStringLiteral("library.db")), root)).isReady());
+    QVERIFY(library.reconcileRoot(QStringLiteral("test-root")).succeeded());
+    const LibraryTrack local = library.tracks(LibraryView::Local).constFirst();
+    QVERIFY(!local.contentHash.isEmpty());
+
+    RemoteCatalogEntry metadataOnly;
+    metadataOnly.mediaId = QStringLiteral("remote-metadata-only");
+    metadataOnly.versionTag = QStringLiteral("v1");
+    metadataOnly.title = local.title;
+    metadataOnly.artist = local.artist;
+    metadataOnly.album = local.album;
+    metadataOnly.streamUrl = QUrl(QStringLiteral("https://example.test/metadata"));
+
+    RemoteCatalogEntry exactMatch = metadataOnly;
+    exactMatch.mediaId = QStringLiteral("remote-exact-match");
+    exactMatch.streamUrl = QUrl(QStringLiteral("https://example.test/exact"));
+    exactMatch.contentHash = local.contentHash;
+
+    RemoteCatalogSnapshot snapshot;
+    snapshot.serverId = QStringLiteral("server-1");
+    snapshot.protocolVersion = 1;
+    snapshot.revision = 1;
+    snapshot.entries = {metadataOnly, exactMatch};
+    QVERIFY(library.applyRemoteSnapshot(snapshot));
+
+    const QList<LibraryTrack> remote = library.tracks(LibraryView::Remote);
+    QCOMPARE(remote.size(), 2);
+    QString metadataAssetId;
+    QString exactAssetId;
+    for (const LibraryTrack& track : remote)
+    {
+        if (track.sourceUrl == metadataOnly.streamUrl)
+        {
+            metadataAssetId = track.assetId;
+        }
+        else if (track.sourceUrl == exactMatch.streamUrl)
+        {
+            exactAssetId = track.assetId;
+        }
+    }
+    QVERIFY(!metadataAssetId.isEmpty());
+    QCOMPARE(exactAssetId, local.assetId);
+    QVERIFY(metadataAssetId != local.assetId);
 }
 
 void LibraryCoreTest::migratesLegacyDatabaseOnceWithoutModifyingSource()

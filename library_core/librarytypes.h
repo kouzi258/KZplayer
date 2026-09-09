@@ -67,6 +67,7 @@ struct LibraryTrack
     QString etag;
     QString lastModified;
     QString versionTag;
+    QString contentHash;
     QString requestContextId;
     qint64 durationMs = 0;
     qint64 fileSize = -1;
