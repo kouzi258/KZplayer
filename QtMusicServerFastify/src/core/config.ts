@@ -31,6 +31,10 @@ export interface AppConfig {
   publicBaseUrl: string;
   serverIdentity: ServerIdentityConfig;
   mysql: MySqlConfig;
+  bootstrap: {
+    maxAttempts: number;
+    blockMs: number;
+  };
   representations: {
     enabled: boolean;
     databasePath: string;
@@ -104,6 +108,10 @@ export function loadConfig(): AppConfig {
       database: env('QTMUSIC_MYSQL_DATABASE', 'qtmusic'),
       connectionLimit: numberEnv('QTMUSIC_MYSQL_CONNECTION_LIMIT', 10),
       repairDanglingLinks: boolEnv('QTMUSIC_MYSQL_REPAIR_DANGLING_LINKS', true)
+    },
+    bootstrap: {
+      maxAttempts: Math.max(1, numberEnv('QTMUSIC_BOOTSTRAP_MAX_ATTEMPTS', 5)),
+      blockMs: Math.max(1_000, numberEnv('QTMUSIC_BOOTSTRAP_BLOCK_SECONDS', 60) * 1_000)
     },
     representations: {
       enabled: boolEnv('QTMUSIC_TRANSCODING_ENABLED', false),

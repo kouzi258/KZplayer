@@ -34,22 +34,6 @@ export const wsRoutes: FastifyPluginAsync = async (app) => {
           socket.send(JSON.stringify(wsResult(request, 'hello_ack', { server: 'qtmusic-fastify' })));
         } else if (type === 'health') {
           socket.send(JSON.stringify(wsResult(request, 'health_ack', { status: 'alive' })));
-        } else if (type === 'user.register') {
-          const result = await auth.register({
-            username: String(payload.username ?? ''),
-            password: String(payload.password ?? ''),
-            nickname: String(payload.nickname ?? ''),
-            email: String(payload.email ?? ''),
-            phone: String(payload.phone ?? '')
-          });
-          if (!result.ok) {
-            socket.send(JSON.stringify(wsResult(request, 'user.register.result', {}, 4001, result.message)));
-          } else {
-            socket.send(JSON.stringify(wsResult(request, 'user.register.result', {
-              user_id: result.user.userId,
-              username: result.user.username
-            })));
-          }
         } else if (type === 'user.login') {
           const result = await auth.login(String(payload.username ?? ''), String(payload.password ?? ''));
           if (!result.ok) {

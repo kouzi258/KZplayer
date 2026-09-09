@@ -24,6 +24,26 @@ export const schemaStatements = [
     INDEX idx_account_roles_role (role)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  `CREATE TABLE IF NOT EXISTS server_bootstrap (
+    singleton_id TINYINT PRIMARY KEY,
+    initialized TINYINT(1) NOT NULL DEFAULT 0,
+    code_digest VARCHAR(255) NULL,
+    failed_attempts INT NOT NULL DEFAULT 0,
+    blocked_until_ms BIGINT NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL,
+    consumed_at DATETIME(3) NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS audit_events (
+    audit_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    event_type VARCHAR(96) NOT NULL,
+    actor_user_id VARCHAR(64) NOT NULL DEFAULT '',
+    details JSON NOT NULL,
+    created_at_ms BIGINT NOT NULL,
+    INDEX idx_audit_events_created (created_at_ms),
+    INDEX idx_audit_events_type (event_type)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   `CREATE TABLE IF NOT EXISTS account_device_sessions (
     session_id VARCHAR(64) PRIMARY KEY,
     family_id VARCHAR(64) NOT NULL,

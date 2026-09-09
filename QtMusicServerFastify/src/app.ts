@@ -42,6 +42,10 @@ import { LegacyUserSyncRepository } from './modules/sync/legacyUserSyncRepositor
 import { MySqlUserSyncRepository } from './modules/sync/mysqlUserSyncRepository.js';
 import { UserSyncService } from './modules/sync/userSyncService.js';
 import { syncRoutes } from './modules/sync/syncRoutes.js';
+import { MySqlBootstrapRepository } from './modules/bootstrap/mysqlBootstrapRepository.js';
+import { BootstrapService } from './modules/bootstrap/bootstrapService.js';
+import { bootstrapRoutes } from './modules/bootstrap/bootstrapRoutes.js';
+import { adminRoutes } from './modules/admin/adminRoutes.js';
 
 export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter } = {}) {
   const config = loadConfig();
@@ -81,6 +85,18 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     ? new MySqlUserSyncRepository(store.connectionPool())
     : new LegacyUserSyncRepository(store);
   const userSync = new UserSyncService(userSyncRepository);
+  const bootstrap = store instanceof MySqlStore
+    ? new BootstrapService(
+        new MySqlBootstrapRepository(store.connectionPool()),
+        config.bootstrap
+      )
+    : undefined;
+  if (bootstrap) {
+    const bootstrapCode = await bootstrap.prepare();
+    if (bootstrapCode) {
+      app.log.warn({ bootstrapCode }, 'owner bootstrap code generated; this code is shown once');
+    }
+  }
   const catalog = new DefaultMediaCatalog(
     new SqliteMediaCatalogRepository(config.catalogDatabasePath),
     new MediaCatalogScanner(config.musicDir),
@@ -111,7 +127,8 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     representations,
     accounts,
     sessions,
-    userSync
+    userSync,
+    bootstrap
   }));
   app.addHook('onClose', async () => {
     await representations.close();
@@ -123,6 +140,8 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(websocket);
 
   await app.register(requestAuthPlugin(sessions, devices));
+  if (bootstrap) await app.register(bootstrapRoutes(bootstrap));
+  await app.register(adminRoutes);
   app.get('/health', {
     config: { publicConnectionRoute: true }
   }, async () => ok({ status: 'alive' }));
@@ -141,6 +160,6 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(wsRoutes);
 
   return {
-    app, config, identity, devices, pairing, representations, accounts, sessions, userSync
+    app, config, identity, devices, pairing, representations, accounts, sessions, userSync, bootstrap
   };
 }
