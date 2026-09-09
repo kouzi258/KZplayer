@@ -102,8 +102,9 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
     return moderationReply(reply, () => app.qt.uploadModeration.createPreviewGrant(uploadId));
   });
 
-  app.get('/v1/admin/uploads/:uploadId/preview', async (request, reply) => {
-    if (!isAdministrator(request)) return denied(reply);
+  app.get('/v1/admin/uploads/:uploadId/preview', {
+    config: { publicConnectionRoute: true }
+  }, async (request, reply) => {
     const { uploadId } = request.params as { uploadId: string };
     const { grant } = request.query as { grant?: unknown };
     try {

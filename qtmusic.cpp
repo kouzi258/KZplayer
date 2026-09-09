@@ -240,6 +240,8 @@ QtMusic::QtMusic(
         downloadRuntime,
         libraryUserDataCoordinator,
         this);
+    if (serverAdministrationRuntime)
+        serverAdministrationRuntime->setMediaActions(hostMediaActions);
     downloadRuntime->setDownloadDirectory(
         localMusicImportDir());
     connect(

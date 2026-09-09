@@ -4,12 +4,31 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QStyle>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QVBoxLayout>
+#include <QUuid>
+
+namespace
+{
+QString operationId()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+QString fileSizeText(qint64 bytes)
+{
+    if (bytes < 1024) return QObject::tr("%1 B").arg(bytes);
+    if (bytes < 1024 * 1024)
+        return QObject::tr("%1 KiB").arg(bytes / 1024.0, 0, 'f', 1);
+    return QObject::tr("%1 MiB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
+}
+}
 
 AdminPage::AdminPage(QWidget* parent)
     : QWidget(parent)
@@ -47,6 +66,46 @@ AdminPage::AdminPage(QWidget* parent)
 
     m_managementGroup = new QGroupBox(tr("管理控制台"), this);
     auto* management = new QVBoxLayout(m_managementGroup);
+
+    m_uploadReviewGroup = new QGroupBox(tr("音乐上传审核"), m_managementGroup);
+    m_uploadReviewGroup->setObjectName(QStringLiteral("adminUploadReviewGroup"));
+    auto* uploadLayout = new QVBoxLayout(m_uploadReviewGroup);
+    auto* uploadActions = new QHBoxLayout;
+    m_uploadRefreshButton = new QPushButton(tr("刷新"), m_uploadReviewGroup);
+    m_uploadPreviewButton = new QPushButton(tr("试听"), m_uploadReviewGroup);
+    m_uploadApproveButton = new QPushButton(tr("通过"), m_uploadReviewGroup);
+    m_uploadRejectButton = new QPushButton(tr("拒绝"), m_uploadReviewGroup);
+    m_uploadRetryButton = new QPushButton(tr("重试"), m_uploadReviewGroup);
+    m_uploadRefreshButton->setObjectName(QStringLiteral("adminUploadRefreshButton"));
+    m_uploadPreviewButton->setObjectName(QStringLiteral("adminUploadPreviewButton"));
+    m_uploadApproveButton->setObjectName(QStringLiteral("adminUploadApproveButton"));
+    m_uploadRejectButton->setObjectName(QStringLiteral("adminUploadRejectButton"));
+    m_uploadRetryButton->setObjectName(QStringLiteral("adminUploadRetryButton"));
+    m_uploadRefreshButton->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    m_uploadPreviewButton->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+    m_uploadApproveButton->setIcon(style()->standardIcon(QStyle::SP_DialogApplyButton));
+    m_uploadRejectButton->setIcon(style()->standardIcon(QStyle::SP_DialogCancelButton));
+    m_uploadRetryButton->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    uploadActions->addWidget(m_uploadRefreshButton);
+    uploadActions->addWidget(m_uploadPreviewButton);
+    uploadActions->addWidget(m_uploadApproveButton);
+    uploadActions->addWidget(m_uploadRejectButton);
+    uploadActions->addWidget(m_uploadRetryButton);
+    uploadActions->addStretch();
+    uploadLayout->addLayout(uploadActions);
+    m_uploads = new QTableWidget(0, 6, m_uploadReviewGroup);
+    m_uploads->setObjectName(QStringLiteral("adminUploadTable"));
+    m_uploads->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_uploads->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_uploads->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_uploads->setHorizontalHeaderLabels({tr("上传者"), tr("文件"), tr("大小"),
+                                          tr("提交时间"), tr("状态"), tr("详情")});
+    m_uploads->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_uploads->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_uploads->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
+    uploadLayout->addWidget(m_uploads);
+    management->addWidget(m_uploadReviewGroup, 2);
+
     auto* actions = new QHBoxLayout;
     m_usersButton = new QPushButton(tr("刷新用户"), m_managementGroup);
     m_devicesButton = new QPushButton(tr("刷新设备"), m_managementGroup);
@@ -68,6 +127,7 @@ AdminPage::AdminPage(QWidget* parent)
 
     m_bootstrapGroup->hide();
     m_managementGroup->hide();
+    m_uploadReviewGroup->hide();
     connect(statusButton, &QPushButton::clicked, this,
             [this]() { emit statusRequested(m_serverId->text().trimmed()); });
     connect(initializeButton, &QPushButton::clicked, this, [this]() {
@@ -87,10 +147,43 @@ AdminPage::AdminPage(QWidget* parent)
         if (row >= 0 && m_devices->item(row, 0))
             emit revokeDeviceRequested(m_devices->item(row, 0)->text());
     });
+    connect(m_uploadRefreshButton, &QPushButton::clicked,
+            this, &AdminPage::uploadsRequested);
+    connect(m_uploadPreviewButton, &QPushButton::clicked, this, [this]() {
+        const QString uploadId = selectedUploadId();
+        if (!uploadId.isEmpty()) emit previewUploadRequested(uploadId);
+    });
+    connect(m_uploadApproveButton, &QPushButton::clicked, this, [this]() {
+        const QString uploadId = selectedUploadId();
+        if (!uploadId.isEmpty()) emit approveUploadRequested(uploadId, operationId());
+    });
+    connect(m_uploadRejectButton, &QPushButton::clicked, this, [this]() {
+        bool accepted = false;
+        const QString reason = QInputDialog::getMultiLineText(
+            this, tr("拒绝上传"), tr("拒绝原因"), {}, &accepted).trimmed();
+        if (accepted) requestRejectForCurrent(reason);
+    });
+    connect(m_uploadRetryButton, &QPushButton::clicked, this, [this]() {
+        const QString uploadId = selectedUploadId();
+        if (uploadId.isEmpty()) return;
+        QString reason;
+        if (selectedUploadState() == QStringLiteral("rejecting_failed"))
+        {
+            bool accepted = false;
+            reason = QInputDialog::getMultiLineText(
+                this, tr("重试拒绝"), tr("拒绝原因"), {}, &accepted).trimmed();
+            if (!accepted || reason.isEmpty()) return;
+        }
+        emit retryUploadRequested(uploadId, operationId(), reason);
+    });
+    connect(m_uploads, &QTableWidget::itemSelectionChanged, this, [this]() {
+        updateUploadActions(m_busy);
+    });
 }
 
 void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
 {
+    m_busy = snapshot.busy;
     if (m_serverId->text().isEmpty() && !snapshot.serverId.isEmpty())
         m_serverId->setText(snapshot.serverId);
     m_status->setText(!snapshot.errorMessage.isEmpty()
@@ -98,12 +191,31 @@ void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
         : snapshot.statusMessage);
     m_bootstrapGroup->setVisible(snapshot.statusKnown && !snapshot.initialized);
     m_managementGroup->setVisible(snapshot.initialized && snapshot.authorized);
+    m_uploadReviewAvailable = snapshot.initialized && snapshot.authorized
+        && snapshot.capabilities.contains(QStringLiteral("upload-review"));
+    m_uploadReviewGroup->setVisible(m_uploadReviewAvailable);
     m_usersButton->setEnabled(!snapshot.busy
         && snapshot.capabilities.contains(QStringLiteral("users")));
     m_devicesButton->setEnabled(!snapshot.busy
         && snapshot.capabilities.contains(QStringLiteral("devices")));
     m_revokeDeviceButton->setEnabled(!snapshot.busy
         && snapshot.capabilities.contains(QStringLiteral("device-revoke")));
+
+    m_uploads->setRowCount(snapshot.uploads.size());
+    for (int row = 0; row < snapshot.uploads.size(); ++row)
+    {
+        const ServerAdminUpload& upload = snapshot.uploads.at(row);
+        auto* uploader = new QTableWidgetItem(upload.uploader);
+        uploader->setData(Qt::UserRole, upload.uploadId);
+        uploader->setData(Qt::UserRole + 1, upload.state);
+        m_uploads->setItem(row, 0, uploader);
+        m_uploads->setItem(row, 1, new QTableWidgetItem(upload.originalName));
+        m_uploads->setItem(row, 2, new QTableWidgetItem(fileSizeText(upload.size)));
+        m_uploads->setItem(row, 3, new QTableWidgetItem(upload.submittedAt));
+        m_uploads->setItem(row, 4, new QTableWidgetItem(upload.state));
+        m_uploads->setItem(row, 5, new QTableWidgetItem(upload.failureDetail));
+    }
+    updateUploadActions(snapshot.busy);
 
     m_users->setRowCount(snapshot.users.size());
     for (int row = 0; row < snapshot.users.size(); ++row)
@@ -126,4 +238,46 @@ void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
 bool AdminPage::managementControlsVisible() const
 {
     return !m_managementGroup->isHidden();
+}
+
+bool AdminPage::reviewControlsVisible() const
+{
+    return !m_uploadReviewGroup->isHidden();
+}
+
+bool AdminPage::requestRejectForCurrent(const QString& reason)
+{
+    const QString uploadId = selectedUploadId();
+    const QString normalizedReason = reason.trimmed();
+    if (uploadId.isEmpty() || normalizedReason.isEmpty()) return false;
+    emit rejectUploadRequested(uploadId, operationId(), normalizedReason);
+    return true;
+}
+
+QString AdminPage::selectedUploadId() const
+{
+    const int row = m_uploads->currentRow();
+    const QTableWidgetItem* item = row >= 0 ? m_uploads->item(row, 0) : nullptr;
+    return item ? item->data(Qt::UserRole).toString() : QString{};
+}
+
+QString AdminPage::selectedUploadState() const
+{
+    const int row = m_uploads->currentRow();
+    const QTableWidgetItem* item = row >= 0 ? m_uploads->item(row, 0) : nullptr;
+    return item ? item->data(Qt::UserRole + 1).toString() : QString{};
+}
+
+void AdminPage::updateUploadActions(bool busy)
+{
+    const QString state = selectedUploadState();
+    const bool selected = !selectedUploadId().isEmpty();
+    const bool pending = state == QStringLiteral("pending_review");
+    const bool retryable = state == QStringLiteral("publishing_failed")
+        || state == QStringLiteral("rejecting_failed");
+    m_uploadRefreshButton->setEnabled(m_uploadReviewAvailable && !busy);
+    m_uploadPreviewButton->setEnabled(m_uploadReviewAvailable && !busy && selected);
+    m_uploadApproveButton->setEnabled(m_uploadReviewAvailable && !busy && selected && pending);
+    m_uploadRejectButton->setEnabled(m_uploadReviewAvailable && !busy && selected && pending);
+    m_uploadRetryButton->setEnabled(m_uploadReviewAvailable && !busy && selected && retryable);
 }

@@ -11,7 +11,7 @@ namespace { const QString PluginId = QStringLiteral("qt_music.admin"); }
 AdminPlugin::AdminPlugin(QObject* parent) : QObject(parent) {}
 AdminPlugin::~AdminPlugin() { cleanup(); }
 QString AdminPlugin::name() const { return QStringLiteral("服务器管理"); }
-QString AdminPlugin::version() const { return QStringLiteral("0.1.0"); }
+QString AdminPlugin::version() const { return QStringLiteral("0.2.0"); }
 QString AdminPlugin::description() const { return QStringLiteral("管理自托管 QtMusic 服务器"); }
 QString AdminPlugin::author() const { return QStringLiteral("QtMusic"); }
 void AdminPlugin::setCore(IBasePlugin* core) { m_core = core; }
@@ -51,6 +51,26 @@ bool AdminPlugin::initialize()
     connect(m_page, &AdminPage::revokeDeviceRequested,
             this, [this](const QString& deviceId) {
         if (m_started) m_service->revokeDevice(deviceId);
+    });
+    connect(m_page, &AdminPage::uploadsRequested,
+            this, [this]() { if (m_started) m_service->loadPendingUploads(); });
+    connect(m_page, &AdminPage::previewUploadRequested,
+            this, [this](const QString& uploadId) {
+        if (m_started) m_service->previewUpload(uploadId);
+    });
+    connect(m_page, &AdminPage::approveUploadRequested,
+            this, [this](const QString& uploadId, const QString& operationId) {
+        if (m_started) m_service->approveUpload(uploadId, operationId);
+    });
+    connect(m_page, &AdminPage::rejectUploadRequested,
+            this, [this](const QString& uploadId, const QString& operationId,
+                         const QString& reason) {
+        if (m_started) m_service->rejectUpload(uploadId, operationId, reason);
+    });
+    connect(m_page, &AdminPage::retryUploadRequested,
+            this, [this](const QString& uploadId, const QString& operationId,
+                         const QString& reason) {
+        if (m_started) m_service->retryUpload(uploadId, operationId, reason);
     });
     m_service->observe(this, [this]() { if (m_started) render(); });
     render();

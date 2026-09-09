@@ -298,17 +298,17 @@ git commit -m "feat(server): add administrator upload review"
 - Consumes: administrator routes from Task 3 and host playback action for preview.
 - Produces: `loadPendingUploads()`, `previewUpload()`, `approveUpload()`, `rejectUpload()`, and `retryUpload()` semantic commands.
 
-- [ ] **Step 1: Extend the fake administration service and write failing UI tests**
+- [x] **Step 1: Extend the fake administration service and write failing UI tests**
 
 Add rows for `pending_review`, verify review controls are invisible for ordinary accounts, visible for owner/admin when `upload-review` is advertised, and that approve/reject signals carry upload ID plus a fresh operation ID.
 
-- [ ] **Step 2: Run the Qt test and confirm failure**
+- [x] **Step 2: Run the Qt test and confirm failure**
 
 Run: `cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release --target QtMusicAdminPluginTest && ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R QtMusicAdminPluginTest --output-on-failure`
 
 Expected: compile failure until the review DTOs and methods exist.
 
-- [ ] **Step 3: Add typed review DTOs**
+- [x] **Step 3: Add typed review DTOs**
 
 ```cpp
 struct ServerAdminUpload {
@@ -324,15 +324,15 @@ struct ServerAdminUpload {
 
 Append `QList<ServerAdminUpload> uploads` to `ServerAdministrationSnapshot` and semantic methods to the interface. No method accepts headers or tokens.
 
-- [ ] **Step 4: Implement runtime requests and host-controlled preview**
+- [x] **Step 4: Implement runtime requests and host-controlled preview**
 
 Parse upload envelopes into DTOs. Resolve preview grants inside the host runtime and invoke the existing host playback action with a nonpersistent playable source. Never return the grant or URL to the plugin page.
 
-- [ ] **Step 5: Add the review table and actions**
+- [x] **Step 5: Add the review table and actions**
 
 Add a tab/section with uploader, file, size, submitted time, and state. Add icon actions for refresh, preview, approve, and reject. Use a modal text input for a mandatory rejection reason; disable actions while the snapshot is busy.
 
-- [ ] **Step 6: Build and run plugin tests**
+- [x] **Step 6: Build and run plugin tests**
 
 Run the Qt build inside the configured MSVC environment, then:
 
@@ -340,7 +340,7 @@ Run the Qt build inside the configured MSVC environment, then:
 
 Expected: all selected tests pass.
 
-- [ ] **Step 7: Commit and stop for Checkpoint 1 review**
+- [x] **Step 7: Commit and stop for Checkpoint 1 review**
 
 ```bash
 git add interface/IServerAdministrationService.h account_sync/serveradministrationruntime.* plugins/admin tests/plugin_runtime/tst_adminplugin.cpp CMakeLists.txt

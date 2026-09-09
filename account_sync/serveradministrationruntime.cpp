@@ -1,6 +1,8 @@
 #include "serveradministrationruntime.h"
 
 #include "accountsessionruntime.h"
+#include "interface/HostMediaTrack.h"
+#include "interface/IHostMediaActions.h"
 #include "interface/ILanConnectionService.h"
 #include "lan_connection/pinnedrequestpolicy.h"
 
@@ -10,7 +12,9 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QUrl>
+#include <QUrlQuery>
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -191,6 +195,105 @@ void ServerAdministrationRuntime::sendInboxMessage(const AdminInboxDraft& draft)
     });
 }
 
+void ServerAdministrationRuntime::loadPendingUploads()
+{
+    request(QStringLiteral("/v1/admin/uploads?limit=100&offset=0"),
+            nullptr, true,
+            [this](const QJsonObject& payload) { applyUploads(payload); });
+}
+
+void ServerAdministrationRuntime::previewUpload(const QString& uploadId)
+{
+    const QString normalized = uploadId.trimmed();
+    if (normalized.isEmpty())
+    {
+        fail(QStringLiteral("请选择待审核音乐"));
+        return;
+    }
+    const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(normalized));
+    const QJsonObject body;
+    request(QStringLiteral("/v1/admin/uploads/%1/preview-grant").arg(encoded),
+            &body, true,
+            [this, normalized, encoded](const QJsonObject& payload) {
+        if (!m_mediaActions || !m_accountSession)
+        {
+            fail(QStringLiteral("宿主播放器不可用"));
+            return;
+        }
+        QUrl preview = m_accountSession->serverBaseUrl().resolved(
+            QUrl(QStringLiteral("/v1/admin/uploads/%1/preview").arg(encoded)));
+        QUrlQuery query;
+        query.addQueryItem(QStringLiteral("grant"),
+                           payload.value(QStringLiteral("grant")).toString());
+        preview.setQuery(query);
+        const auto it = std::find_if(
+            m_snapshot.uploads.cbegin(), m_snapshot.uploads.cend(),
+            [&normalized](const ServerAdminUpload& upload) {
+                return upload.uploadId == normalized;
+            });
+        HostMediaTrack track;
+        track.mediaId = QStringLiteral("upload-preview:%1").arg(normalized);
+        track.title = it == m_snapshot.uploads.cend()
+            ? QStringLiteral("待审核音乐") : it->originalName;
+        track.artist = it == m_snapshot.uploads.cend() ? QString() : it->uploader;
+        track.streamUrl = preview;
+        track.requestContextId = m_accountSession->snapshot().serverId;
+        track.quality = QStringLiteral("preview");
+        QString error;
+        if (!m_mediaActions->playQueue({track}, 0, &error))
+        {
+            fail(error.isEmpty() ? QStringLiteral("无法播放待审核音乐") : error);
+            return;
+        }
+        m_snapshot.statusMessage = QStringLiteral("正在试听：%1").arg(track.title);
+    });
+}
+
+void ServerAdministrationRuntime::approveUpload(
+    const QString& uploadId,
+    const QString& operationId)
+{
+    QJsonObject body{{QStringLiteral("operationId"), operationId}};
+    const QString encoded = QString::fromLatin1(
+        QUrl::toPercentEncoding(uploadId.trimmed()));
+    request(QStringLiteral("/v1/admin/uploads/%1/approve").arg(encoded),
+            &body, true,
+            [this](const QJsonObject& payload) { completeUploadCommand(payload); });
+}
+
+void ServerAdministrationRuntime::rejectUpload(
+    const QString& uploadId,
+    const QString& operationId,
+    const QString& reason)
+{
+    QJsonObject body{{QStringLiteral("operationId"), operationId},
+                     {QStringLiteral("reason"), reason.trimmed()}};
+    const QString encoded = QString::fromLatin1(
+        QUrl::toPercentEncoding(uploadId.trimmed()));
+    request(QStringLiteral("/v1/admin/uploads/%1/reject").arg(encoded),
+            &body, true,
+            [this](const QJsonObject& payload) { completeUploadCommand(payload); });
+}
+
+void ServerAdministrationRuntime::retryUpload(
+    const QString& uploadId,
+    const QString& operationId,
+    const QString& reason)
+{
+    QJsonObject body{{QStringLiteral("operationId"), operationId},
+                     {QStringLiteral("reason"), reason.trimmed()}};
+    const QString encoded = QString::fromLatin1(
+        QUrl::toPercentEncoding(uploadId.trimmed()));
+    request(QStringLiteral("/v1/admin/uploads/%1/retry").arg(encoded),
+            &body, true,
+            [this](const QJsonObject& payload) { completeUploadCommand(payload); });
+}
+
+void ServerAdministrationRuntime::setMediaActions(IHostMediaActions* mediaActions)
+{
+    m_mediaActions = mediaActions;
+}
+
 void ServerAdministrationRuntime::observe(
     QObject* context,
     std::function<void()> observer)
@@ -289,6 +392,38 @@ void ServerAdministrationRuntime::applyAdminStatus(const QJsonObject& payload)
     for (const QJsonValue& value : payload.value(QStringLiteral("capabilities")).toArray())
         m_snapshot.capabilities.append(value.toString());
     m_snapshot.statusMessage = QStringLiteral("管理员会话已连接");
+    if (m_snapshot.capabilities.contains(QStringLiteral("upload-review")))
+        loadPendingUploads();
+}
+
+void ServerAdministrationRuntime::applyUploads(const QJsonObject& payload)
+{
+    QList<ServerAdminUpload> uploads;
+    for (const QJsonValue& value : payload.value(QStringLiteral("uploads")).toArray())
+    {
+        const QJsonObject row = value.toObject();
+        ServerAdminUpload upload;
+        upload.uploadId = row.value(QStringLiteral("uploadId")).toString();
+        upload.uploader = row.value(QStringLiteral("username")).toString();
+        upload.originalName = row.value(QStringLiteral("originalName")).toString();
+        upload.size = row.value(QStringLiteral("size")).toVariant().toLongLong();
+        upload.submittedAt = row.value(QStringLiteral("createdAt")).toString();
+        upload.state = row.value(QStringLiteral("status")).toString();
+        upload.failureDetail = row.value(QStringLiteral("reviewDetail")).toString();
+        uploads.append(upload);
+    }
+    m_snapshot.uploads = uploads;
+    m_snapshot.statusMessage = QStringLiteral("待处理上传：%1 项").arg(uploads.size());
+}
+
+void ServerAdministrationRuntime::completeUploadCommand(const QJsonObject& payload)
+{
+    const QString state = payload.value(QStringLiteral("status")).toString();
+    const QString detail = payload.value(QStringLiteral("detail")).toString();
+    m_snapshot.statusMessage = detail.isEmpty()
+        ? QStringLiteral("审核状态：%1").arg(state)
+        : QStringLiteral("审核状态：%1（%2）").arg(state, detail);
+    loadPendingUploads();
 }
 
 void ServerAdministrationRuntime::fail(const QString& message)

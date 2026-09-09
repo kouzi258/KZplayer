@@ -107,8 +107,7 @@ test('preview grants are scoped, expire, and never expose a filesystem path', as
     assert.equal(JSON.stringify(payload).includes(context.root), false);
     const preview = await context.app.inject({
       method: 'GET',
-      url: `/v1/admin/uploads/upl-preview/preview?grant=${payload.grant}`,
-      headers: { 'x-test-role': 'owner' }
+      url: `/v1/admin/uploads/upl-preview/preview?grant=${payload.grant}`
     });
     assert.equal(preview.statusCode, 200);
     assert.deepEqual(preview.rawPayload, bytes);

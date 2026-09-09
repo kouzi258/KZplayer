@@ -33,6 +33,17 @@ struct AdminInboxDraft
     QString body;
 };
 
+struct ServerAdminUpload
+{
+    QString uploadId;
+    QString uploader;
+    QString originalName;
+    qint64 size = 0;
+    QString submittedAt;
+    QString state;
+    QString failureDetail;
+};
+
 struct ServerAdministrationSnapshot
 {
     QString serverId;
@@ -43,6 +54,7 @@ struct ServerAdministrationSnapshot
     QStringList capabilities;
     QList<ServerAdminUser> users;
     QList<ServerAdminDevice> devices;
+    QList<ServerAdminUpload> uploads;
     QStringList auditSummaries;
     QString statusMessage;
     QString errorMessage;
@@ -62,11 +74,21 @@ public:
     virtual void setAdministrator(const QString& userId, bool enabled) = 0;
     virtual void createInvitation() = 0;
     virtual void sendInboxMessage(const AdminInboxDraft& draft) = 0;
+    virtual void loadPendingUploads() = 0;
+    virtual void previewUpload(const QString& uploadId) = 0;
+    virtual void approveUpload(const QString& uploadId,
+                               const QString& operationId) = 0;
+    virtual void rejectUpload(const QString& uploadId,
+                              const QString& operationId,
+                              const QString& reason) = 0;
+    virtual void retryUpload(const QString& uploadId,
+                             const QString& operationId,
+                             const QString& reason = {}) = 0;
     virtual void observe(QObject* context, std::function<void()> observer) = 0;
 };
 
 #define ISERVERADMINISTRATIONSERVICE_IID \
-    "com.qtmusic.IServerAdministrationService/1.0"
+    "com.qtmusic.IServerAdministrationService/1.1"
 Q_DECLARE_INTERFACE(IServerAdministrationService,
                     ISERVERADMINISTRATIONSERVICE_IID)
 

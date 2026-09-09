@@ -4,6 +4,8 @@
 #include "interface/PluginCapabilities.h"
 
 #include <QPointer>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QTest>
 
 class FakeAdministration final
@@ -15,6 +17,13 @@ class FakeAdministration final
 public:
     ServerAdministrationSnapshot value;
     int statusRequests = 0;
+    int uploadRequests = 0;
+    QString previewedUploadId;
+    QString approvedUploadId;
+    QString approvedOperationId;
+    QString rejectedUploadId;
+    QString rejectedOperationId;
+    QString rejectedReason;
     ServerAdministrationSnapshot snapshot() const override { return value; }
     void loadBootstrapStatus(const QString&) override { ++statusRequests; }
     void initializeOwner(const QString&, const QString&, const QString&, const QString&) override {}
@@ -24,6 +33,15 @@ public:
     void setAdministrator(const QString&, bool) override {}
     void createInvitation() override {}
     void sendInboxMessage(const AdminInboxDraft&) override {}
+    void loadPendingUploads() override { ++uploadRequests; }
+    void previewUpload(const QString& uploadId) override
+    { previewedUploadId = uploadId; }
+    void approveUpload(const QString& uploadId, const QString& operationId) override
+    { approvedUploadId = uploadId; approvedOperationId = operationId; }
+    void rejectUpload(const QString& uploadId, const QString& operationId,
+                      const QString& reason) override
+    { rejectedUploadId = uploadId; rejectedOperationId = operationId; rejectedReason = reason; }
+    void retryUpload(const QString&, const QString&, const QString&) override {}
     void observe(QObject* context, std::function<void()> observer) override
     { observers.append({context, std::move(observer)}); }
     void publish()
@@ -89,6 +107,54 @@ private slots:
         QVERIFY(page->managementControlsVisible());
         plugin.cleanup();
         QVERIFY(!plugin.widget());
+    }
+
+    void exposesUploadReviewOnlyForAuthorizedCapability()
+    {
+        FakeAdministration service;
+        service.value.statusKnown = true;
+        service.value.initialized = true;
+        service.value.uploads.append({QStringLiteral("upl-1"),
+                                      QStringLiteral("alice"),
+                                      QStringLiteral("Alice - Blue.mp3"),
+                                      4096,
+                                      QStringLiteral("2026-09-09T10:00:00Z"),
+                                      QStringLiteral("pending_review"), {}});
+        AdminHost host;
+        host.service = &service;
+        AdminPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.initialize());
+        QVERIFY(plugin.startPlugin());
+        auto* page = qobject_cast<AdminPage*>(plugin.widget());
+        QVERIFY(page);
+        QVERIFY(!page->reviewControlsVisible());
+
+        service.value.authorized = true;
+        service.publish();
+        QVERIFY(!page->reviewControlsVisible());
+        service.value.capabilities.append(QStringLiteral("upload-review"));
+        service.publish();
+        QVERIFY(page->reviewControlsVisible());
+
+        auto* table = page->findChild<QTableWidget*>(QStringLiteral("adminUploadTable"));
+        auto* preview = page->findChild<QPushButton*>(QStringLiteral("adminUploadPreviewButton"));
+        auto* approve = page->findChild<QPushButton*>(QStringLiteral("adminUploadApproveButton"));
+        QVERIFY(table);
+        QVERIFY(preview);
+        QVERIFY(approve);
+        table->setCurrentCell(0, 0);
+        preview->click();
+        approve->click();
+        QCOMPARE(service.previewedUploadId, QStringLiteral("upl-1"));
+        QCOMPARE(service.approvedUploadId, QStringLiteral("upl-1"));
+        QVERIFY(!service.approvedOperationId.isEmpty());
+
+        QVERIFY(page->requestRejectForCurrent(QStringLiteral("metadata mismatch")));
+        QCOMPARE(service.rejectedUploadId, QStringLiteral("upl-1"));
+        QCOMPARE(service.rejectedReason, QStringLiteral("metadata mismatch"));
+        QVERIFY(!service.rejectedOperationId.isEmpty());
+        QVERIFY(service.rejectedOperationId != service.approvedOperationId);
     }
 };
 
