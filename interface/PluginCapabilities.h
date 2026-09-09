@@ -18,6 +18,8 @@ inline const QString PlaylistLibrary =
     QStringLiteral("library.playlists");
 inline const QString LanLibrary =
     QStringLiteral("network.lan-connection");
+inline const QString AccountSession =
+    QStringLiteral("network.account-session");
 
 }
 

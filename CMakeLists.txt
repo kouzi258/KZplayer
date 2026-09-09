@@ -89,6 +89,24 @@ endif()
 target_include_directories(QtMusicLanConnectionCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(QtMusicLanConnectionCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+add_library(QtMusicAccountSyncCore STATIC
+    account_sync/accountcredentialstore.cpp
+    account_sync/accountcredentialstore.h
+    account_sync/accountsessionruntime.cpp
+    account_sync/accountsessionruntime.h
+    interface/AccountSyncTypes.h
+    interface/IAccountSessionService.h
+)
+
+target_link_libraries(QtMusicAccountSyncCore
+    PUBLIC Qt::Core Qt::Network QtMusicLanConnectionCore
+)
+if(WIN32)
+    target_link_libraries(QtMusicAccountSyncCore PRIVATE Crypt32)
+endif()
+target_include_directories(QtMusicAccountSyncCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+set_target_properties(QtMusicAccountSyncCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_library(QtMusicLibraryCore STATIC
     library_core/librarycore.cpp
     library_core/librarycore.h
@@ -859,6 +877,24 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_qtmusic_lan_test(
         QtMusicLanCatalogTest
         tests/lan_connection/tst_lancatalogclient.cpp)
+
+    qt_add_executable(QtMusicAccountCredentialStoreTest
+        tests/account_sync/tst_accountcredentialstore.cpp)
+    target_link_libraries(QtMusicAccountCredentialStoreTest
+        PRIVATE Qt::Core Qt::Test QtMusicAccountSyncCore)
+    target_include_directories(QtMusicAccountCredentialStoreTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicAccountCredentialStoreTest
+        COMMAND QtMusicAccountCredentialStoreTest)
+
+    qt_add_executable(QtMusicAccountSessionRuntimeTest
+        tests/account_sync/tst_accountsessionruntime.cpp)
+    target_link_libraries(QtMusicAccountSessionRuntimeTest
+        PRIVATE Qt::Core Qt::Network Qt::Test QtMusicAccountSyncCore)
+    target_include_directories(QtMusicAccountSessionRuntimeTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicAccountSessionRuntimeTest
+        COMMAND QtMusicAccountSessionRuntimeTest)
 
     qt_add_executable(
         QtMusicLanRepresentationResolutionTest
