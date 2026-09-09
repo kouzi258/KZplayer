@@ -1678,6 +1678,10 @@ LibraryTrack trackFromQuery(const QSqlQuery& query)
     track.versionTag = query.value(20).toString();
     track.contentHash = query.value(21).toString();
     track.requestContextId = query.value(22).toString();
+    track.hasLocalSource = query.value(23).toBool();
+    track.hasServerSource = query.value(24).toBool();
+    track.downloadComplete = query.value(25).toBool();
+    track.favoriteSyncState = query.value(26).toString();
     return track;
 }
 }
@@ -1849,7 +1853,11 @@ QList<LibraryTrack> LibraryCore::tracks(
             "COALESCE(e.state,'offline'), EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), "
             "h.played_at, COALESCE(e.download_url,''), e.file_size, COALESCE(e.content_type,''), "
             "COALESCE(e.accepts_ranges,0), COALESCE(e.etag,''), COALESCE(e.last_modified,''), "
-            "a.version_tag, COALESCE(a.full_content_hash,''), COALESCE(r.server_id,'') "
+            "a.version_tag, COALESCE(a.full_content_hash,''), COALESCE(r.server_id,''), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='local' AND s.state='available'), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='remote' AND s.state<>'removed'), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='local' AND s.state='available'), "
+            "COALESCE((SELECT f.sync_state FROM favorites f WHERE f.asset_id=a.asset_id),'local_only') "
             "FROM playback_history h JOIN media_assets a ON a.asset_id=h.asset_id "
             "LEFT JOIN library_entries e ON e.entry_id=h.entry_id AND e.asset_id=h.asset_id "
             "LEFT JOIN library_roots r ON r.root_id=e.root_id "
@@ -1863,7 +1871,11 @@ QList<LibraryTrack> LibraryCore::tracks(
             "EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), '', "
             "COALESCE(e.download_url,''), e.file_size, COALESCE(e.content_type,''), "
             "e.accepts_ranges, COALESCE(e.etag,''), COALESCE(e.last_modified,''), "
-            "a.version_tag, COALESCE(a.full_content_hash,''), COALESCE(r.server_id,'') "
+            "a.version_tag, COALESCE(a.full_content_hash,''), COALESCE(r.server_id,''), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='local' AND s.state='available'), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='remote' AND s.state<>'removed'), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='local' AND s.state='available'), "
+            "COALESCE((SELECT f.sync_state FROM favorites f WHERE f.asset_id=a.asset_id),'local_only') "
             "FROM library_entries e JOIN media_assets a ON a.asset_id=e.asset_id "
             "LEFT JOIN library_roots r ON r.root_id=e.root_id ");
         if (view == LibraryView::Local)
@@ -1883,7 +1895,9 @@ QList<LibraryTrack> LibraryCore::tracks(
         {
             sql += QStringLiteral(
                 "WHERE EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id) "
-                "ORDER BY e.state='available' DESC, a.title COLLATE NOCASE");
+                "AND NOT EXISTS(SELECT 1 FROM local_visibility_overrides v "
+                "WHERE v.entity_type='favorite' AND v.entity_id=a.asset_id AND v.visible=0) "
+                "ORDER BY e.source_kind='local' DESC,e.state='available' DESC,a.title COLLATE NOCASE");
         }
     }
 

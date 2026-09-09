@@ -19,6 +19,12 @@ public:
         const HostMediaTrack& track,
         bool liked,
         QString* errorMessage = nullptr) = 0;
+    virtual bool keepFavoriteOnDevice(
+        const QString& mediaId,
+        QString* errorMessage = nullptr) = 0;
+    virtual bool hideFavoriteOnDevice(
+        const QString& mediaId,
+        QString* errorMessage = nullptr) = 0;
     virtual QList<SyncedInboxMessage> inbox() const = 0;
     virtual bool markInboxRead(
         const QString& messageId,

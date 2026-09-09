@@ -86,7 +86,25 @@ void Music::setIsHistory(bool isHistory)
 void Music::setMusicUrl(QUrl musicUrl)
 {
     this->musicUrl = musicUrl;
+    if (musicUrl.isLocalFile())
+    {
+        localSource = true;
+        downloadComplete = true;
+    }
+    else if (!musicUrl.isEmpty())
+    {
+        serverSource = true;
+    }
 }
+
+void Music::setSourcePresence(bool local, bool server)
+{ localSource = local; serverSource = server; }
+void Music::setDownloadComplete(bool complete) { downloadComplete = complete; }
+void Music::setFavoriteSyncState(const QString& state) { favoriteSyncState = state; }
+bool Music::hasLocalSource() const { return localSource; }
+bool Music::hasServerSource() const { return serverSource; }
+bool Music::isDownloadComplete() const { return downloadComplete; }
+QString Music::getFavoriteSyncState() const { return favoriteSyncState; }
 
 QString Music::getMusicName()const
 {

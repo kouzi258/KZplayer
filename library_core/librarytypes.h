@@ -104,6 +104,10 @@ struct LibraryTrack
     bool acceptsRanges = false;
     bool favorite = false;
     bool available = false;
+    bool hasLocalSource = false;
+    bool hasServerSource = false;
+    bool downloadComplete = false;
+    QString favoriteSyncState = QStringLiteral("local_only");
     QDateTime playedAt;
 };
 

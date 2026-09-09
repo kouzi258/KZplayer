@@ -2,8 +2,11 @@
 
 #include "duotoneiconrenderer.h"
 #include "themediconbutton.h"
+#include "interface/FavoritePresentation.h"
 
 #include <QEnterEvent>
+#include <QContextMenuEvent>
+#include <QMenu>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
@@ -50,7 +53,7 @@ ListItemBox::ListItemBox(QWidget* parent)
     m_singerLabel->setFixedWidth(180);
     m_albumLabel->setMinimumWidth(120);
     m_albumLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    m_sourceLabel->setFixedWidth(34);
+    m_sourceLabel->setFixedWidth(150);
     m_sourceLabel->setAlignment(Qt::AlignCenter);
     m_sourceLabel->hide();
     m_downloadButton->hide();
@@ -137,6 +140,50 @@ void ListItemBox::setSourceTag(bool isOnline)
 {
     m_sourceLabel->setText(isOnline ? QStringLiteral("云") : QStringLiteral("本地"));
     m_sourceLabel->setToolTip(isOnline ? QStringLiteral("在线音乐") : QStringLiteral("本地音乐"));
+}
+
+void ListItemBox::setFavoritePresentation(
+    bool favorite,
+    bool hasLocalSource,
+    bool hasServerSource,
+    bool downloadComplete,
+    const QString& syncState)
+{
+    FavoriteSyncState state = FavoriteSyncState::DeviceOnly;
+    if (syncState == QStringLiteral("pending")) state = FavoriteSyncState::Pending;
+    else if (syncState == QStringLiteral("failed")) state = FavoriteSyncState::Failed;
+    else if (syncState == QStringLiteral("synced")) state = FavoriteSyncState::Synced;
+    const FavoritePresentationState presentation = presentFavorite(
+        favorite, hasLocalSource, hasServerSource, downloadComplete, state);
+    QStringList labels;
+    if (presentation.sourceIcons.contains(QStringLiteral("source-local")))
+        labels.append(QStringLiteral("本地"));
+    if (presentation.sourceIcons.contains(QStringLiteral("source-server")))
+        labels.append(QStringLiteral("云端"));
+    if (!presentation.availabilityIcon.isEmpty() && !hasLocalSource)
+        labels.append(QStringLiteral("已下载"));
+    if (state == FavoriteSyncState::Pending) labels.append(QStringLiteral("待同步"));
+    else if (state == FavoriteSyncState::Failed) labels.append(QStringLiteral("同步失败"));
+    else if (state == FavoriteSyncState::DeviceOnly) labels.append(QStringLiteral("仅本机"));
+    m_sourceLabel->setText(labels.join(QStringLiteral(" · ")));
+    m_sourceLabel->setToolTip(labels.join(QStringLiteral("，")));
+    m_sourceLabel->setVisible(!labels.isEmpty());
+    m_hasFavoriteContext = favorite;
+}
+
+void ListItemBox::contextMenuEvent(QContextMenuEvent* event)
+{
+    if (!m_hasFavoriteContext)
+    {
+        QWidget::contextMenuEvent(event);
+        return;
+    }
+    QMenu menu(this);
+    QAction* keep = menu.addAction(QStringLiteral("仅保留在此设备"));
+    QAction* hide = menu.addAction(QStringLiteral("在此设备隐藏"));
+    QAction* selected = menu.exec(event->globalPos());
+    if (selected == keep) emit keepFavoriteOnDeviceRequested();
+    else if (selected == hide) emit hideFavoriteOnDeviceRequested();
 }
 
 void ListItemBox::setDownloadUrl(const QUrl& url)

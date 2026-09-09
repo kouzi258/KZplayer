@@ -1448,6 +1448,8 @@ add_library(QtMusicMailboxPlugin SHARED
 )
 
 set(QTMUSIC_ONLINE_PLUGIN_SOURCES
+    plugins/online_music/accountpanel.cpp
+    plugins/online_music/accountpanel.h
     plugins/online_music/onlinemusicplugin.cpp
     plugins/online_music/onlinemusicplugin.h
     plugins/online_music/onlinemusicplugin.json
@@ -1457,7 +1459,10 @@ set(QTMUSIC_ONLINE_PLUGIN_SOURCES
     interface/IHostMediaActions.h
     interface/IHostCapabilityProvider.h
     interface/ILanLibraryService.h
+    interface/IAccountSessionService.h
+    interface/IUserDataSyncService.h
     interface/PluginCapabilities.h
+    interface/FavoritePresentation.h
 )
 add_library(QtMusicOnlineMusicPlugin SHARED ${QTMUSIC_ONLINE_PLUGIN_SOURCES})
 
@@ -1481,6 +1486,13 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     target_include_directories(QtMusicOnlineBridgeTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicOnlineBridgeTest COMMAND QtMusicOnlineBridgeTest)
     set_tests_properties(QtMusicOnlineBridgeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(QtMusicFavoritePresentationTest
+        tests/ui/tst_favoritepresentation.cpp
+        interface/FavoritePresentation.h)
+    target_link_libraries(QtMusicFavoritePresentationTest PRIVATE Qt::Core Qt::Test)
+    target_include_directories(QtMusicFavoritePresentationTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicFavoritePresentationTest COMMAND QtMusicFavoritePresentationTest)
 endif()
 
 add_library(QtMusicLanLibraryPlugin SHARED

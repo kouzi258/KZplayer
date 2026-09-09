@@ -34,6 +34,12 @@ public:
         const HostMediaTrack& track,
         bool liked,
         QString* errorMessage = nullptr) override;
+    bool keepFavoriteOnDevice(
+        const QString& mediaId,
+        QString* errorMessage = nullptr) override;
+    bool hideFavoriteOnDevice(
+        const QString& mediaId,
+        QString* errorMessage = nullptr) override;
     QList<SyncedInboxMessage> inbox() const override;
     bool markInboxRead(
         const QString& messageId,

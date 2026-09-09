@@ -37,6 +37,22 @@ bool LibraryUserDataCoordinator::setFavorite(
     return m_store.setFavorite(track.mediaId, liked, m_accountId, 0, errorMessage);
 }
 
+bool LibraryUserDataCoordinator::keepFavoriteOnDevice(
+    const QString& mediaId,
+    QString* errorMessage)
+{
+    return m_store.setFavoriteDeviceOverride(
+        mediaId, m_accountId, true, true, errorMessage);
+}
+
+bool LibraryUserDataCoordinator::hideFavoriteOnDevice(
+    const QString& mediaId,
+    QString* errorMessage)
+{
+    return m_store.setFavoriteDeviceOverride(
+        mediaId, m_accountId, false, false, errorMessage);
+}
+
 bool LibraryUserDataCoordinator::createOrUpdatePlaylist(
     const LibraryPlaylist& playlist,
     QString* errorMessage)

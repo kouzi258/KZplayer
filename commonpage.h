@@ -8,6 +8,7 @@ class QLabel;
 class QListWidget;
 class QPushButton;
 class ThemedIconButton;
+class QComboBox;
 
 enum PageType
 {
@@ -29,6 +30,7 @@ public:
     void setCommonPageUI(const QString& text, const QString& imagePath);
     void addMusicToMusicPage(MusicList& musicList);
     void reFresh(MusicList& musicList);
+    MusicList visibleMusicList();
 
     // 将歌曲添加到播放列表中
     void setMusicImage(QPixmap pixmap);
@@ -41,6 +43,8 @@ signals:
     void playMusicByIndex(CommonPage*, int);
     void downloadRequested(const QUrl& url, const QString& musicId);
     void addToPlaylistRequested(const QString& musicId);
+    void keepFavoriteOnDeviceRequested(const QString& musicId);
+    void hideFavoriteOnDeviceRequested(const QString& musicId);
     void localAudioExtracted(const QString& filePath);
 
 private slots:
@@ -52,6 +56,8 @@ private:
     ThemedIconButton* m_playAllButton;
     QPushButton* m_extractAudioButton;
     QListWidget* m_musicListWidget;
+    QComboBox* m_favoriteFilter;
+    MusicList m_currentMusicList;
 
     PageType pageType;   // 保存该页面的类别说明
     QVector<QString> musicOfPage;  // 保存pageType对应页面的歌曲ID

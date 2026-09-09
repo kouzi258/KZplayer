@@ -39,6 +39,13 @@ public:
     QString getLyricUrl()const;
     QString getDownloadUrl()const;
     QString getQuality()const;
+    void setSourcePresence(bool localSource, bool serverSource);
+    void setDownloadComplete(bool complete);
+    void setFavoriteSyncState(const QString& state);
+    bool hasLocalSource() const;
+    bool hasServerSource() const;
+    bool isDownloadComplete() const;
+    QString getFavoriteSyncState() const;
 
     QString getLrcFilePath()const;
     void InsertMusicToDB();
@@ -62,6 +69,10 @@ private:
     QString lyricUrl;
     QString downloadUrl;
     QString quality;
+    bool localSource = false;
+    bool serverSource = false;
+    bool downloadComplete = false;
+    QString favoriteSyncState = QStringLiteral("local_only");
 };
 
 #endif // MUSIC_H

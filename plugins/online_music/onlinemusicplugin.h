@@ -5,11 +5,16 @@
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
 #include "interface/ILanLibraryService.h"
+#include "interface/IAccountSessionService.h"
+#include "interface/IUserDataSyncService.h"
 
 #include <QPointer>
+#include <QSet>
+#include <QHash>
 #include <QVariantMap>
 
 class OnlineMusicPage;
+class AccountPanel;
 
 class OnlineMusicPlugin final
     : public QObject,
@@ -56,13 +61,22 @@ private:
     void applySearch(const QString& keyword);
     void publishSearchAccepted();
     void reportActionError(const QString& error);
+    void refreshAccountPresentation();
 
     IBasePlugin* m_core = nullptr;
     QPointer<OnlineMusicPage> m_page;
+    QPointer<AccountPanel> m_accountPanel;
     QPointer<QObject> m_serviceObject;
+    QPointer<QObject> m_accountObject;
+    QPointer<QObject> m_syncObject;
     ILanLibraryService* m_service = nullptr;
+    IAccountSessionService* m_account = nullptr;
+    IUserDataSyncService* m_sync = nullptr;
     QMetaObject::Connection m_observation;
     LanLibrarySnapshot m_snapshot;
+    QSet<QString> m_pendingFavoriteIds;
+    QHash<QString, bool> m_optimisticFavorites;
+    QSet<QString> m_deviceOnlyFavoriteIds;
     bool m_started = false;
 };
 

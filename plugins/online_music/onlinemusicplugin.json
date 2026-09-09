@@ -1,13 +1,15 @@
 {
   "id": "qt_music.online_music",
   "name": "音乐馆",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Browse paired servers through host-owned playback, cache and download capabilities.",
   "author": "QtMusic",
   "capabilities": ["music.online-source"],
   "requires": [
     {"capability": "network.lan-connection", "version": ">=2.0.0 <3.0.0"},
-    {"capability": "host.media-actions", "version": ">=1.0.0 <2.0.0"}
+    {"capability": "host.media-actions", "version": ">=1.0.0 <2.0.0"},
+    {"capability": "network.account-session", "version": ">=1.0.0 <2.0.0"},
+    {"capability": "user-data.sync", "version": ">=1.0.0 <2.0.0"}
   ],
   "defaultEnabled": false,
   "navigationPlacement": "online_music",

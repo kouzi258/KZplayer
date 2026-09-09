@@ -347,6 +347,11 @@ void QtMusic::onPlayAll(PageType pageType)
     {
     case PageType::LIKE_PAGE:
         page = ui->likePage;
+        {
+            MusicList visible = page->visibleMusicList();
+            playAllMusicOfCommonPage(page, visible, 0);
+        }
+        return;
         break;
     case PageType::LOCAL_PAGE:
         page = ui->localPage;
@@ -382,6 +387,12 @@ void QtMusic::playAllMusicOfCommonPage(CommonPage *page, MusicList& sourceList, 
 
 void QtMusic::playMusicByIndex(CommonPage *page, int index)
 {
+    if (page == ui->likePage)
+    {
+        MusicList visible = page->visibleMusicList();
+        playAllMusicOfCommonPage(page, visible, index);
+        return;
+    }
     if (page == ui->recentPage)
     {
         playAllMusicOfCommonPage(page, recentMusicList, index);

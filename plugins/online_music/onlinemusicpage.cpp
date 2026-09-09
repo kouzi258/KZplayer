@@ -1,7 +1,9 @@
 #include "onlinemusicpage.h"
+#include "accountpanel.h"
 
 #include <QAbstractItemView>
 #include <QHeaderView>
+#include <QMenu>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -22,14 +24,14 @@ OnlineMusicPage::OnlineMusicPage(
     , m_refreshButton(new QPushButton(tr("刷新"), this))
     , m_playAllButton(new QPushButton(tr("播放全部"), this))
     , m_table(new QTableWidget(this))
+    , m_rootLayout(new QVBoxLayout(this))
 {
     setObjectName(QStringLiteral("onlineMusicPage"));
     setProperty("pluginPage", true);
     setProperty("surfaceRole", QStringLiteral("page"));
 
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(30, 26, 30, 24);
-    root->setSpacing(14);
+    m_rootLayout->setContentsMargins(30, 26, 30, 24);
+    m_rootLayout->setSpacing(14);
 
     m_title->setObjectName(
         QStringLiteral("onlineMusicTitle"));
@@ -51,19 +53,21 @@ OnlineMusicPage::OnlineMusicPage(
     header->addWidget(m_searchButton);
     header->addWidget(m_refreshButton);
     header->addWidget(m_playAllButton);
-    root->addLayout(header);
+    m_rootLayout->addLayout(header);
 
     m_status->setProperty(
         "textRole",
         QStringLiteral("secondary"));
-    root->addWidget(m_status);
+    m_rootLayout->addWidget(m_status);
 
-    m_table->setColumnCount(7);
+    m_table->setColumnCount(9);
     m_table->setHorizontalHeaderLabels({
         tr("歌曲"),
         tr("歌手"),
         tr("专辑"),
         tr("音质"),
+        tr("来源"),
+        tr("同步"),
         QString(),
         QString(),
         QString()});
@@ -86,18 +90,26 @@ OnlineMusicPage::OnlineMusicPage(
     m_table->horizontalHeader()
         ->setSectionResizeMode(
             4,
-            QHeaderView::Fixed);
+            QHeaderView::ResizeToContents);
     m_table->horizontalHeader()
         ->setSectionResizeMode(
             5,
-            QHeaderView::Fixed);
+            QHeaderView::ResizeToContents);
     m_table->horizontalHeader()
         ->setSectionResizeMode(
             6,
             QHeaderView::Fixed);
-    m_table->setColumnWidth(4, 48);
-    m_table->setColumnWidth(5, 48);
+    m_table->horizontalHeader()
+        ->setSectionResizeMode(
+            7,
+            QHeaderView::Fixed);
+    m_table->horizontalHeader()
+        ->setSectionResizeMode(
+            8,
+            QHeaderView::Fixed);
     m_table->setColumnWidth(6, 48);
+    m_table->setColumnWidth(7, 48);
+    m_table->setColumnWidth(8, 48);
     m_table->verticalHeader()->setVisible(false);
     m_table->setSelectionBehavior(
         QAbstractItemView::SelectRows);
@@ -106,7 +118,21 @@ OnlineMusicPage::OnlineMusicPage(
     m_table->setEditTriggers(
         QAbstractItemView::NoEditTriggers);
     m_table->setShowGrid(false);
-    root->addWidget(m_table, 1);
+    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_rootLayout->addWidget(m_table, 1);
+
+    connect(m_table, &QWidget::customContextMenuRequested,
+            this, [this](const QPoint& position) {
+        const int row = m_table->rowAt(position.y());
+        if (row < 0 || row >= m_tracks.size()
+            || !m_favoriteIds.contains(m_tracks.at(row).mediaId)) return;
+        QMenu menu(m_table);
+        QAction* keep = menu.addAction(tr("仅保留在此设备"));
+        QAction* hide = menu.addAction(tr("在此设备隐藏"));
+        QAction* selected = menu.exec(m_table->viewport()->mapToGlobal(position));
+        if (selected == keep) emit keepFavoriteOnDeviceRequested(m_tracks.at(row));
+        else if (selected == hide) emit hideFavoriteOnDeviceRequested(m_tracks.at(row));
+    });
 
     connect(
         m_search,
@@ -194,6 +220,34 @@ QString OnlineMusicPage::searchText() const
     return m_search->text().trimmed();
 }
 
+void OnlineMusicPage::setAccountPanel(AccountPanel* panel)
+{
+    if (!panel || m_accountPanel == panel) return;
+    m_accountPanel = panel;
+    panel->setParent(this);
+    m_rootLayout->insertWidget(1, panel);
+}
+
+void OnlineMusicPage::setPendingFavoriteIds(
+    const QSet<QString>& mediaIds,
+    bool syncFailed)
+{
+    m_pendingFavoriteIds = mediaIds;
+    m_syncFailed = syncFailed;
+    rebuildRows();
+}
+
+void OnlineMusicPage::setTrackIndicators(
+    const QSet<QString>& localSourceIds,
+    const QSet<QString>& downloadedIds,
+    const QHash<QString, QString>& syncStates)
+{
+    m_localSourceIds = localSourceIds;
+    m_downloadedIds = downloadedIds;
+    m_syncStates = syncStates;
+    rebuildRows();
+}
+
 void OnlineMusicPage::rebuildRows()
 {
     m_table->setRowCount(0);
@@ -219,6 +273,18 @@ void OnlineMusicPage::rebuildRows()
             row,
             3,
             new QTableWidgetItem(track.quality));
+        QStringList sources{tr("云端")};
+        if (m_localSourceIds.contains(track.mediaId)) sources.prepend(tr("本地"));
+        if (m_downloadedIds.contains(track.mediaId)
+            && !m_localSourceIds.contains(track.mediaId)) sources.append(tr("已下载"));
+        m_table->setItem(row, 4, new QTableWidgetItem(sources.join(QStringLiteral(" · "))));
+        QString syncText;
+        const QString syncState = m_syncStates.value(track.mediaId);
+        if (m_pendingFavoriteIds.contains(track.mediaId))
+            syncText = m_syncFailed ? tr("同步失败") : tr("待同步");
+        else if (syncState == QStringLiteral("synced")) syncText = tr("已同步");
+        else if (m_favoriteIds.contains(track.mediaId)) syncText = tr("仅本机");
+        m_table->setItem(row, 5, new QTableWidgetItem(syncText));
 
         auto* favorite = new QToolButton(m_table);
         const bool liked =
@@ -229,6 +295,15 @@ void OnlineMusicPage::rebuildRows()
                 : QStringLiteral("♡"));
         favorite->setToolTip(
             liked ? tr("取消收藏") : tr("收藏"));
+        if (m_pendingFavoriteIds.contains(track.mediaId))
+        {
+            favorite->setText(liked
+                ? QStringLiteral("♥ ·")
+                : QStringLiteral("♡ ·"));
+            favorite->setToolTip(m_syncFailed
+                ? tr("收藏同步失败，点击账户栏重试")
+                : tr("收藏等待同步"));
+        }
         favorite->setProperty(
             "iconOnlyAction",
             true);
@@ -243,7 +318,7 @@ void OnlineMusicPage::rebuildRows()
         });
         m_table->setCellWidget(
             row,
-            4,
+            6,
             favorite);
 
         auto* addToPlaylist =
@@ -264,7 +339,7 @@ void OnlineMusicPage::rebuildRows()
         });
         m_table->setCellWidget(
             row,
-            5,
+            7,
             addToPlaylist);
 
         auto* download = new QToolButton(m_table);
@@ -282,7 +357,7 @@ void OnlineMusicPage::rebuildRows()
         });
         m_table->setCellWidget(
             row,
-            6,
+            8,
             download);
     }
 }

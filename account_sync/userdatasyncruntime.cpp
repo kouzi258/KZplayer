@@ -203,6 +203,28 @@ bool UserDataSyncRuntime::setFavorite(
     return changed;
 }
 
+bool UserDataSyncRuntime::keepFavoriteOnDevice(
+    const QString& mediaId,
+    QString* errorMessage)
+{
+    const bool changed = m_coordinator
+        && m_coordinator->keepFavoriteOnDevice(mediaId, errorMessage);
+    refreshSnapshot();
+    notifyObservers();
+    return changed;
+}
+
+bool UserDataSyncRuntime::hideFavoriteOnDevice(
+    const QString& mediaId,
+    QString* errorMessage)
+{
+    const bool changed = m_coordinator
+        && m_coordinator->hideFavoriteOnDevice(mediaId, errorMessage);
+    refreshSnapshot();
+    notifyObservers();
+    return changed;
+}
+
 QList<SyncedInboxMessage> UserDataSyncRuntime::inbox() const
 {
     return m_coordinator ? m_coordinator->inbox() : QList<SyncedInboxMessage>{};

@@ -10,11 +10,19 @@ class LanTestHost final : public IBasePlugin, public IHostCapabilityProvider,
 {
 public:
     QObject* service = nullptr;
+    QObject* accountService = nullptr;
+    QObject* syncService = nullptr;
     int plays = 0;
     int downloads = 0;
+    int favoriteChanges = 0;
     HostMediaTrack lastTrack;
     QObject* hostCapability(const QString& id) const override
-    { return id == PluginCapabilities::LanLibrary ? service : nullptr; }
+    {
+        if (id == PluginCapabilities::LanLibrary) return service;
+        if (id == PluginCapabilities::AccountSession) return accountService;
+        if (id == PluginCapabilities::UserDataSync) return syncService;
+        return nullptr;
+    }
     QString name() const override { return {}; }
     QString version() const override { return {}; }
     QString description() const override { return {}; }
@@ -35,7 +43,8 @@ public:
     void cleanup() override {}
     bool playQueue(const QList<HostMediaTrack>&, int, QString*) override { ++plays; return true; }
     bool download(const HostMediaTrack& track, QString*) override { ++downloads; lastTrack = track; return true; }
-    bool setFavoriteProjection(const HostMediaTrack&, bool, QString*) override { return true; }
+    bool setFavoriteProjection(const HostMediaTrack&, bool, QString*) override
+    { ++favoriteChanges; return true; }
 };
 
 #endif

@@ -12,6 +12,7 @@
 #include "playlistpluginmessages.h"
 #include "recbox.h"
 #include "immersiveplaybackpage.h"
+#include "library_core/libraryuserdatacoordinator.h"
 
 #include <QDebug>
 #include <QDesktopServices>
@@ -176,6 +177,22 @@ void QtMusic::connectSignalAndSlots()
     connect(ui->likePage, &CommonPage::addToPlaylistRequested, this, &QtMusic::onAddToPlaylistRequested);
     connect(ui->localPage, &CommonPage::addToPlaylistRequested, this, &QtMusic::onAddToPlaylistRequested);
     connect(ui->recentPage, &CommonPage::addToPlaylistRequested, this, &QtMusic::onAddToPlaylistRequested);
+    connect(ui->likePage, &CommonPage::keepFavoriteOnDeviceRequested,
+            this, [this](const QString& musicId) {
+        QString error;
+        if (!libraryUserDataCoordinator
+            || !libraryUserDataCoordinator->keepFavoriteOnDevice(musicId, &error))
+            qWarning() << "Unable to keep favorite on device:" << error;
+        refreshLikePage();
+    });
+    connect(ui->likePage, &CommonPage::hideFavoriteOnDeviceRequested,
+            this, [this](const QString& musicId) {
+        QString error;
+        if (!libraryUserDataCoordinator
+            || !libraryUserDataCoordinator->hideFavoriteOnDevice(musicId, &error))
+            qWarning() << "Unable to hide favorite on device:" << error;
+        refreshLikePage();
+    });
     connect(ui->likePage, &CommonPage::localAudioExtracted, this, [this](const QString& filePath) {
         appendImportedLocalMusic(QStringList{filePath});
     });

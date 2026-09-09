@@ -442,6 +442,18 @@ bool LibraryUserSyncStore::applyRemoteChanges(
             }
             if (!resolve.next()) continue;
             const QString assetId = resolve.value(0).toString();
+            QSqlQuery localOverride(database);
+            localOverride.prepare(QStringLiteral(
+                "SELECT visible FROM local_visibility_overrides "
+                "WHERE account_id=? AND entity_type='favorite' AND entity_id=? LIMIT 1"));
+            localOverride.addBindValue(accountId);
+            localOverride.addBindValue(assetId);
+            if (!localOverride.exec())
+            {
+                database.rollback();
+                return setError(localOverride, errorMessage);
+            }
+            if (localOverride.next() && localOverride.value(0).toBool()) continue;
             if (change.payload.value(QStringLiteral("liked")).toBool())
             {
                 query.prepare(QStringLiteral(
@@ -706,6 +718,17 @@ bool LibraryUserSyncStore::setFavorite(
         return false;
     }
     const QString resolvedAssetId = resolve.value(0).toString();
+    QSqlQuery clearOverride(database);
+    clearOverride.prepare(QStringLiteral(
+        "DELETE FROM local_visibility_overrides "
+        "WHERE account_id=? AND entity_type='favorite' AND entity_id=?"));
+    clearOverride.addBindValue(accountId.trimmed());
+    clearOverride.addBindValue(resolvedAssetId);
+    if (!clearOverride.exec())
+    {
+        database.rollback();
+        return setError(clearOverride, errorMessage);
+    }
     QSqlQuery projection(database);
     if (liked)
     {
@@ -738,6 +761,73 @@ bool LibraryUserSyncStore::setFavorite(
         return projection.lastError().isValid() ? setError(projection, errorMessage) : false;
     }
     return true;
+}
+
+bool LibraryUserSyncStore::setFavoriteDeviceOverride(
+    const QString& assetId,
+    const QString& accountId,
+    bool visible,
+    bool keepLocalFavorite,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlDatabase& database = connection.get();
+    if (!database.isOpen() || !database.transaction()) return false;
+
+    QSqlQuery resolve(database);
+    resolve.prepare(QStringLiteral(
+        "SELECT asset_id FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
+    resolve.addBindValue(assetId);
+    resolve.addBindValue(assetId);
+    if (!resolve.exec() || !resolve.next())
+    {
+        database.rollback();
+        if (errorMessage) *errorMessage = QStringLiteral("收藏资产不存在");
+        return false;
+    }
+    const QString resolvedAssetId = resolve.value(0).toString();
+
+    QSqlQuery overrideQuery(database);
+    overrideQuery.prepare(QStringLiteral(
+        "INSERT INTO local_visibility_overrides(account_id,entity_type,entity_id,visible,updated_at) "
+        "VALUES(?,'favorite',?,?,?) ON CONFLICT(account_id,entity_type,entity_id) "
+        "DO UPDATE SET visible=excluded.visible,updated_at=excluded.updated_at"));
+    overrideQuery.addBindValue(accountId.trimmed());
+    overrideQuery.addBindValue(resolvedAssetId);
+    overrideQuery.addBindValue(visible);
+    overrideQuery.addBindValue(nowUtc());
+    if (!overrideQuery.exec())
+    {
+        database.rollback();
+        return setError(overrideQuery, errorMessage);
+    }
+
+    if (keepLocalFavorite)
+    {
+        QSqlQuery favorite(database);
+        favorite.prepare(QStringLiteral(
+            "INSERT INTO favorites(asset_id,created_at,account_id,sync_state,sync_revision) "
+            "VALUES(?,?,'','local_only',0) ON CONFLICT(asset_id) DO UPDATE SET "
+            "account_id='',sync_state='local_only',sync_revision=0"));
+        favorite.addBindValue(resolvedAssetId);
+        favorite.addBindValue(nowUtc());
+        if (!favorite.exec())
+        {
+            database.rollback();
+            return setError(favorite, errorMessage);
+        }
+        QSqlQuery discardPending(database);
+        discardPending.prepare(QStringLiteral(
+            "DELETE FROM sync_outbox WHERE account_id=? AND entity_type='favorite' AND entity_id=?"));
+        discardPending.addBindValue(accountId.trimmed());
+        discardPending.addBindValue(resolvedAssetId);
+        if (!discardPending.exec())
+        {
+            database.rollback();
+            return setError(discardPending, errorMessage);
+        }
+    }
+    return database.commit();
 }
 
 bool LibraryUserSyncStore::createOrUpdatePlaylist(

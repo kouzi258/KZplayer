@@ -144,6 +144,10 @@ LanLibrarySnapshot LanLibraryRuntime::lanLibrarySnapshot() const
         item.media = hostTrack(track, m_preferredQualityProfile);
         item.available = track.available;
         item.favorite = track.favorite;
+        item.hasLocalSource = track.hasLocalSource;
+        item.hasServerSource = track.hasServerSource;
+        item.downloadComplete = track.downloadComplete;
+        item.favoriteSyncState = track.favoriteSyncState;
         snapshot.tracks.append(item);
         ++trackCounts[track.requestContextId];
     }

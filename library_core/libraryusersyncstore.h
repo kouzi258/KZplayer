@@ -46,6 +46,12 @@ public:
         const QString& accountId,
         qint64 baseRevision,
         QString* errorMessage = nullptr) const;
+    bool setFavoriteDeviceOverride(
+        const QString& assetId,
+        const QString& accountId,
+        bool visible,
+        bool keepLocalFavorite,
+        QString* errorMessage = nullptr) const;
     bool createOrUpdatePlaylist(
         const LibraryPlaylist& playlist,
         const QString& accountId,

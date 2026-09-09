@@ -4,8 +4,11 @@
 #include "interface/PluginCapabilities.h"
 #include "interface/PluginEvents.h"
 #include "onlinemusicpage.h"
+#include "accountpanel.h"
 
 #include <QIcon>
+
+#include <utility>
 
 namespace {
 const QString PluginId = QStringLiteral("qt_music.online_music");
@@ -14,7 +17,7 @@ const QString PluginId = QStringLiteral("qt_music.online_music");
 OnlineMusicPlugin::OnlineMusicPlugin(QObject* parent) : QObject(parent) {}
 OnlineMusicPlugin::~OnlineMusicPlugin() { cleanup(); }
 QString OnlineMusicPlugin::name() const { return QStringLiteral("音乐馆"); }
-QString OnlineMusicPlugin::version() const { return QStringLiteral("0.2.0"); }
+QString OnlineMusicPlugin::version() const { return QStringLiteral("0.3.0"); }
 QString OnlineMusicPlugin::description() const
 { return QStringLiteral("浏览已配对服务器的曲库，并使用宿主播放、缓存与下载能力"); }
 QString OnlineMusicPlugin::author() const { return QStringLiteral("QtMusic"); }
@@ -47,9 +50,19 @@ bool OnlineMusicPlugin::initialize()
         : nullptr;
     m_service = qobject_cast<ILanLibraryService*>(capability);
     m_serviceObject = capability;
-    if (!m_service || !hostMediaActions()) return false;
+    m_accountObject = provider
+        ? provider->hostCapability(PluginCapabilities::AccountSession)
+        : nullptr;
+    m_syncObject = provider
+        ? provider->hostCapability(PluginCapabilities::UserDataSync)
+        : nullptr;
+    m_account = qobject_cast<IAccountSessionService*>(m_accountObject.data());
+    m_sync = qobject_cast<IUserDataSyncService*>(m_syncObject.data());
+    if (!m_service || !m_account || !m_sync || !hostMediaActions()) return false;
 
     m_page = new OnlineMusicPage;
+    m_accountPanel = new AccountPanel(m_page);
+    m_page->setAccountPanel(m_accountPanel);
     if (themeManager()) themeManager()->registerWidget(PluginId, m_page);
     connect(m_page, &OnlineMusicPage::refreshRequested, this, [this]() {
         if (!m_started || !m_serviceObject) return;
@@ -77,7 +90,23 @@ bool OnlineMusicPlugin::initialize()
         QString error;
         if (!hostMediaActions()->setFavoriteProjection(track, liked, &error)) {
             reportActionError(error);
+            return;
         }
+        m_pendingFavoriteIds.insert(track.mediaId);
+        m_optimisticFavorites.insert(track.mediaId, liked);
+        QSet<QString> ids;
+        for (const LanLibraryTrack& row : m_snapshot.tracks)
+            if (row.favorite) ids.insert(row.media.mediaId);
+        for (auto it = m_optimisticFavorites.cbegin();
+             it != m_optimisticFavorites.cend(); ++it)
+        {
+            if (it.value()) ids.insert(it.key());
+            else ids.remove(it.key());
+        }
+        m_page->setFavoriteIds(ids);
+        m_page->setPendingFavoriteIds(m_pendingFavoriteIds, false);
+        if (m_account->snapshot().state == AccountSessionState::SignedIn)
+            m_sync->synchronize();
     });
     connect(m_page, &OnlineMusicPage::addToPlaylistRequested, this,
             [this](const HostMediaTrack& track) {
@@ -95,6 +124,55 @@ bool OnlineMusicPlugin::initialize()
             {QStringLiteral("downloadUrl"), track.downloadUrl.toString()},
             {QStringLiteral("quality"), track.quality}});
     });
+    connect(m_page, &OnlineMusicPage::keepFavoriteOnDeviceRequested,
+            this, [this](const HostMediaTrack& track) {
+        QString error;
+        if (!m_sync->keepFavoriteOnDevice(track.mediaId, &error))
+        {
+            reportActionError(error);
+            return;
+        }
+        m_pendingFavoriteIds.remove(track.mediaId);
+        m_optimisticFavorites.insert(track.mediaId, true);
+        m_deviceOnlyFavoriteIds.insert(track.mediaId);
+        applySearch(m_page->searchText());
+    });
+    connect(m_page, &OnlineMusicPage::hideFavoriteOnDeviceRequested,
+            this, [this](const HostMediaTrack& track) {
+        QString error;
+        if (!m_sync->hideFavoriteOnDevice(track.mediaId, &error))
+        {
+            reportActionError(error);
+            return;
+        }
+        m_pendingFavoriteIds.remove(track.mediaId);
+        m_optimisticFavorites.insert(track.mediaId, false);
+        m_deviceOnlyFavoriteIds.remove(track.mediaId);
+        applySearch(m_page->searchText());
+    });
+    connect(m_accountPanel, &AccountPanel::loginRequested,
+            this, [this](const QString& serverId, const QString& username,
+                         const QString& password, bool remember) {
+        if (m_started) m_account->login(serverId, username, password, remember);
+    });
+    connect(m_accountPanel, &AccountPanel::logoutRequested,
+            this, [this]() { if (m_started) m_account->logout(); });
+    connect(m_accountPanel, &AccountPanel::retrySyncRequested,
+            this, [this]() { if (m_started) m_sync->synchronize(); });
+    m_account->observe(this, [this]() {
+        if (m_started) refreshAccountPresentation();
+    });
+    m_sync->observe(this, [this]() {
+        if (!m_started) return;
+        const UserDataSyncSnapshot state = m_sync->snapshot();
+        if (!state.synchronizing && state.pendingCount == 0
+            && state.errorMessage.isEmpty())
+        {
+            m_pendingFavoriteIds.clear();
+            m_optimisticFavorites.clear();
+        }
+        refreshAccountPresentation();
+    });
     return true;
 }
 
@@ -109,6 +187,7 @@ bool OnlineMusicPlugin::startPlugin()
     m_observation = m_service->observeLanLibrary(this,
         [this](const LanLibrarySnapshot& snapshot) { refreshFromHost(snapshot); });
     refreshFromHost(m_service->lanLibrarySnapshot());
+    refreshAccountPresentation();
     m_service->startDiscovery();
     return true;
 }
@@ -129,8 +208,15 @@ void OnlineMusicPlugin::cleanup()
     delete m_page;
     m_page = nullptr;
     m_service = nullptr;
+    m_account = nullptr;
+    m_sync = nullptr;
     m_serviceObject = nullptr;
+    m_accountObject = nullptr;
+    m_syncObject = nullptr;
     m_snapshot = {};
+    m_pendingFavoriteIds.clear();
+    m_optimisticFavorites.clear();
+    m_deviceOnlyFavoriteIds.clear();
 }
 
 QWidget* OnlineMusicPlugin::widget() const { return m_page; }
@@ -151,7 +237,18 @@ void OnlineMusicPlugin::refreshFromHost(const LanLibrarySnapshot& snapshot)
 {
     if (!m_started || !m_page) return;
     m_snapshot = snapshot;
+    if (m_accountPanel) m_accountPanel->setServerId(snapshot.activeServerId);
     applySearch(m_page->searchText());
+}
+
+void OnlineMusicPlugin::refreshAccountPresentation()
+{
+    if (!m_accountPanel || !m_account || !m_sync) return;
+    const UserDataSyncSnapshot sync = m_sync->snapshot();
+    m_accountPanel->render(m_account->snapshot(), sync);
+    m_page->setPendingFavoriteIds(
+        m_pendingFavoriteIds,
+        !sync.errorMessage.isEmpty());
 }
 
 void OnlineMusicPlugin::applySearch(const QString& keyword)
@@ -160,6 +257,9 @@ void OnlineMusicPlugin::applySearch(const QString& keyword)
     const QString needle = keyword.trimmed().toCaseFolded();
     QList<HostMediaTrack> tracks;
     QSet<QString> favorites;
+    QSet<QString> localSources;
+    QSet<QString> downloads;
+    QHash<QString, QString> syncStates;
     for (const LanLibraryTrack& row : m_snapshot.tracks) {
         if (!m_snapshot.activeServerId.isEmpty()
             && row.media.requestContextId != m_snapshot.activeServerId) continue;
@@ -168,10 +268,22 @@ void OnlineMusicPlugin::applySearch(const QString& keyword)
         if (!needle.isEmpty() && !text.contains(needle)) continue;
         tracks.append(row.media);
         if (row.favorite) favorites.insert(row.media.mediaId);
+        if (row.hasLocalSource) localSources.insert(row.media.mediaId);
+        if (row.downloadComplete) downloads.insert(row.media.mediaId);
+        syncStates.insert(row.media.mediaId, row.favoriteSyncState);
     }
+    for (auto it = m_optimisticFavorites.cbegin();
+         it != m_optimisticFavorites.cend(); ++it)
+    {
+        if (it.value()) favorites.insert(it.key());
+        else favorites.remove(it.key());
+    }
+    for (const QString& mediaId : std::as_const(m_deviceOnlyFavoriteIds))
+        syncStates.insert(mediaId, QStringLiteral("local_only"));
     m_page->setPageTitle(needle.isEmpty() ? tr("音乐馆") : tr("搜索：%1").arg(keyword.trimmed()));
     m_page->setTracks(tracks);
     m_page->setFavoriteIds(favorites);
+    m_page->setTrackIndicators(localSources, downloads, syncStates);
     if (!m_snapshot.enabled) m_page->setError(tr("局域网服务未启用"));
     else if (m_snapshot.activeServerId.isEmpty()) m_page->setError(tr("请先在局域网音乐中连接服务器"));
     else if (m_snapshot.syncing) m_page->setLoading(tr("正在同步服务器曲库…"));

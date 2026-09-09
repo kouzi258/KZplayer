@@ -46,6 +46,10 @@ struct LanLibraryTrack
     HostMediaTrack media;
     bool available = false;
     bool favorite = false;
+    bool hasLocalSource = false;
+    bool hasServerSource = true;
+    bool downloadComplete = false;
+    QString favoriteSyncState = QStringLiteral("local_only");
 };
 
 struct LanLibrarySnapshot
