@@ -10,6 +10,7 @@ const empty: DatabaseShape = {
   favorites: [],
   inbox: [],
   uploads: [],
+  uploadOperations: [],
   themes: [],
   musicThemes: [],
   tags: [],

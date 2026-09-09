@@ -1,0 +1,40 @@
+import type { ExecuteValues } from 'mysql2/promise';
+import type { UploadOperationResult, UploadRecord, UploadState } from './uploadTypes.js';
+
+export type { UploadOperationResult, UploadRecord, UploadState } from './uploadTypes.js';
+
+export interface UploadSqlConnection {
+  execute(sql: string, values?: ExecuteValues): Promise<[unknown, unknown]>;
+  beginTransaction(): Promise<void>;
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+  release(): void;
+}
+
+export interface UploadSqlPool {
+  execute(sql: string, values?: ExecuteValues): Promise<[unknown, unknown]>;
+  getConnection(): Promise<UploadSqlConnection>;
+}
+
+export interface UploadRepository {
+  create(record: UploadRecord): Promise<UploadRecord>;
+  findById(uploadId: string): Promise<UploadRecord | null>;
+  listPending(limit: number, offset: number): Promise<UploadRecord[]>;
+  countAcceptedSince(userId: string, sinceIso: string): Promise<number>;
+  reserveTransition(
+    uploadId: string,
+    operationId: string,
+    from: UploadState,
+    to: UploadState
+  ): Promise<boolean>;
+  completeTransition(
+    uploadId: string,
+    operationId: string,
+    state: UploadState,
+    detail: string,
+    completedAt: string,
+    reviewerUserId: string,
+    publishedMediaId?: string
+  ): Promise<void>;
+  operationResult(operationId: string): Promise<UploadOperationResult | null>;
+}

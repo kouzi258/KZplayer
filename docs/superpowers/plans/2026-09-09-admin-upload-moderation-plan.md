@@ -81,7 +81,7 @@
 - Consumes: existing `Store.update()` and MySQL connection pool.
 - Produces: `UploadRepository.create()`, `listPending()`, `findById()`, `reserveTransition()`, `completeTransition()`, `countAcceptedSince()`, and `operationResult()`.
 
-- [ ] **Step 1: Write repository contract tests**
+- [x] **Step 1: Write repository contract tests**
 
 Define a shared suite that runs against `LegacyUploadRepository` and the fake MySQL executor. Assert creation, account/day counting, ordered pending rows, compare-and-set transitions, and operation-ID replay:
 
@@ -97,13 +97,13 @@ assert.equal(await repository.reserveTransition('upl_1', 'op_1', 'pending_review
 assert.equal(await repository.reserveTransition('upl_1', 'op_2', 'pending_review', 'rejecting'), false);
 ```
 
-- [ ] **Step 2: Run the repository test and confirm failure**
+- [x] **Step 2: Run the repository test and confirm failure**
 
 Run: `pnpm exec tsx --test tests/uploadModerationRepository.test.ts`
 
 Expected: failure because the repository modules do not exist.
 
-- [ ] **Step 3: Add explicit states and repository interface**
+- [x] **Step 3: Add explicit states and repository interface**
 
 ```ts
 export type UploadState =
@@ -124,17 +124,17 @@ export interface UploadRepository {
 }
 ```
 
-- [ ] **Step 4: Implement JSON and MySQL adapters**
+- [x] **Step 4: Implement JSON and MySQL adapters**
 
 Add schema columns for `reviewer_user_id`, `review_reason`, `operation_id`, `updated_at`, and `published_media_id`, plus a unique operation table/index. Use conditional SQL updates containing `WHERE upload_id = ? AND status = ?` so concurrent reviewers cannot both reserve an upload.
 
-- [ ] **Step 5: Run focused and full server tests**
+- [x] **Step 5: Run focused and full server tests**
 
 Run: `pnpm exec tsx --test tests/uploadModerationRepository.test.ts && pnpm test`
 
 Expected: repository suite passes and the existing 43-test suite remains green.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add QtMusicServerFastify/src/modules/upload QtMusicServerFastify/src/storage/mysql/schema.ts QtMusicServerFastify/tests/uploadModerationRepository.test.ts

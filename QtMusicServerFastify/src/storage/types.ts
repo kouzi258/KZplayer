@@ -73,6 +73,19 @@ export interface UploadRecord {
   size: number;
   status: string;
   createdAt: string;
+  updatedAt?: string;
+  reviewerUserId?: string;
+  reviewDetail?: string;
+  publishedMediaId?: string;
+  currentOperationId?: string;
+}
+
+export interface UploadOperationRecord {
+  operationId: string;
+  uploadId: string;
+  state: string;
+  detail: string;
+  completedAt: string;
 }
 
 export interface ThemeRecord {
@@ -119,6 +132,7 @@ export interface DatabaseShape {
   favorites: FavoriteRecord[];
   inbox: InboxMessage[];
   uploads: UploadRecord[];
+  uploadOperations?: UploadOperationRecord[];
   themes: ThemeRecord[];
   musicThemes: MusicThemeRecord[];
   tags: TagRecord[];

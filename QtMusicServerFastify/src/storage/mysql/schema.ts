@@ -263,8 +263,31 @@ export const schemaStatements = [
     size BIGINT NOT NULL DEFAULT 0,
     status VARCHAR(64) NOT NULL DEFAULT '',
     created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    reviewer_user_id VARCHAR(64) NOT NULL DEFAULT '',
+    review_detail TEXT NOT NULL,
+    published_media_id VARCHAR(128) NOT NULL DEFAULT '',
+    current_operation_id VARCHAR(128) NULL,
     INDEX idx_uploads_user_id (user_id),
-    INDEX idx_uploads_created_at (created_at)
+    INDEX idx_uploads_created_at (created_at),
+    INDEX idx_uploads_review_queue (status, created_at),
+    INDEX idx_uploads_operation (current_operation_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `ALTER TABLE uploads ADD COLUMN IF NOT EXISTS updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)`,
+  `ALTER TABLE uploads ADD COLUMN IF NOT EXISTS reviewer_user_id VARCHAR(64) NOT NULL DEFAULT ''`,
+  `ALTER TABLE uploads ADD COLUMN IF NOT EXISTS review_detail TEXT NOT NULL`,
+  `ALTER TABLE uploads ADD COLUMN IF NOT EXISTS published_media_id VARCHAR(128) NOT NULL DEFAULT ''`,
+  `ALTER TABLE uploads ADD COLUMN IF NOT EXISTS current_operation_id VARCHAR(128) NULL`,
+
+  `CREATE TABLE IF NOT EXISTS upload_operations (
+    operation_id VARCHAR(128) NOT NULL,
+    upload_id VARCHAR(64) NOT NULL,
+    state VARCHAR(64) NOT NULL,
+    detail TEXT NOT NULL,
+    completed_at DATETIME(3) NOT NULL,
+    UNIQUE KEY uq_upload_operation (operation_id),
+    INDEX idx_upload_operations_upload (upload_id, completed_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS themes (

@@ -13,6 +13,7 @@ import type {
   TagRecord,
   ThemeRecord,
   Token,
+  UploadOperationRecord,
   UploadRecord,
   User
 } from '../types.js';
@@ -27,6 +28,7 @@ const empty: DatabaseShape = {
   favorites: [],
   inbox: [],
   uploads: [],
+  uploadOperations: [],
   themes: [],
   musicThemes: [],
   tags: [],
@@ -84,6 +86,7 @@ export class MySqlStore implements Store {
       favorites,
       inbox,
       uploads,
+      uploadOperations,
       themes,
       musicThemes,
       tags,
@@ -97,6 +100,7 @@ export class MySqlStore implements Store {
       pool.query<AnyRow[]>('SELECT * FROM user_favorites'),
       pool.query<AnyRow[]>('SELECT * FROM inbox_messages'),
       pool.query<AnyRow[]>('SELECT * FROM uploads'),
+      pool.query<AnyRow[]>('SELECT * FROM upload_operations'),
       pool.query<AnyRow[]>('SELECT * FROM themes'),
       pool.query<AnyRow[]>('SELECT * FROM music_themes'),
       pool.query<AnyRow[]>('SELECT * FROM tags'),
@@ -112,6 +116,7 @@ export class MySqlStore implements Store {
       favorites: favorites[0].map((row) => this.mapFavorite(row)),
       inbox: inbox[0].map((row) => this.mapInboxMessage(row)),
       uploads: uploads[0].map((row) => this.mapUpload(row)),
+      uploadOperations: uploadOperations[0].map((row) => this.mapUploadOperation(row)),
       themes: themes[0].map((row) => this.mapTheme(row)),
       musicThemes: musicThemes[0].map((row) => this.mapMusicTheme(row)),
       tags: tags[0].map((row) => this.mapTag(row)),
@@ -138,6 +143,7 @@ export class MySqlStore implements Store {
       await this.insertPlaylistSongs(connection, clean.playlistSongs);
       await this.insertInbox(connection, clean.inbox);
       await this.insertUploads(connection, clean.uploads);
+      await this.insertUploadOperations(connection, clean.uploadOperations ?? []);
       await this.insertThemes(connection, clean.themes);
       await this.insertMusicThemes(connection, clean.musicThemes);
       await connection.commit();
@@ -246,6 +252,7 @@ export class MySqlStore implements Store {
       'user_favorites',
       'user_tokens',
       'inbox_messages',
+      'upload_operations',
       'uploads',
       'tags',
       'themes',
@@ -401,9 +408,31 @@ export class MySqlStore implements Store {
   private async insertUploads(connection: PoolConnection, rows: UploadRecord[]): Promise<void> {
     for (const row of rows) {
       await connection.execute(
-        `INSERT INTO uploads (upload_id, user_id, username, original_name, stored_name, size, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [row.uploadId, row.userId, row.username, row.originalName, row.storedName, row.size, row.status, mysqlDate(row.createdAt)]
+        `INSERT INTO uploads
+         (upload_id, user_id, username, original_name, stored_name, size, status,
+          created_at, updated_at, reviewer_user_id, review_detail,
+          published_media_id, current_operation_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [row.uploadId, row.userId, row.username, row.originalName, row.storedName,
+         row.size, row.status, mysqlDate(row.createdAt),
+         mysqlDate(row.updatedAt || row.createdAt), row.reviewerUserId ?? '',
+         row.reviewDetail ?? '', row.publishedMediaId ?? '',
+         row.currentOperationId || null]
+      );
+    }
+  }
+
+  private async insertUploadOperations(
+    connection: PoolConnection,
+    rows: UploadOperationRecord[]
+  ): Promise<void> {
+    for (const row of rows) {
+      await connection.execute(
+        `INSERT INTO upload_operations
+         (operation_id, upload_id, state, detail, completed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [row.operationId, row.uploadId, row.state, row.detail,
+         mysqlDate(row.completedAt)]
       );
     }
   }
@@ -493,7 +522,23 @@ export class MySqlStore implements Store {
       storedName: String(row.stored_name),
       size: Number(row.size ?? 0),
       status: String(row.status ?? ''),
-      createdAt: String(row.created_at)
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at ?? row.created_at),
+      reviewerUserId: String(row.reviewer_user_id ?? ''),
+      reviewDetail: String(row.review_detail ?? ''),
+      publishedMediaId: String(row.published_media_id ?? ''),
+      currentOperationId: row.current_operation_id
+        ? String(row.current_operation_id) : undefined
+    };
+  }
+
+  private mapUploadOperation(row: AnyRow): UploadOperationRecord {
+    return {
+      operationId: String(row.operation_id),
+      uploadId: String(row.upload_id),
+      state: String(row.state),
+      detail: String(row.detail ?? ''),
+      completedAt: String(row.completed_at)
     };
   }
 
