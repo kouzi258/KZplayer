@@ -18,7 +18,7 @@
 
 namespace
 {
-constexpr int kSchemaVersion = 2;
+constexpr int kSchemaVersion = 3;
 constexpr int kFingerprintChunkSize = 64 * 1024;
 constexpr int kHistoryLimit = 500;
 
@@ -364,6 +364,8 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS favorites ("
             "asset_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,"
+            "account_id TEXT NOT NULL DEFAULT '', sync_state TEXT NOT NULL DEFAULT 'local_only',"
+            "sync_revision INTEGER NOT NULL DEFAULT 0,"
             "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id))"),
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS playback_history ("
@@ -372,6 +374,8 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
             "snapshot_title TEXT NOT NULL, snapshot_artist TEXT, snapshot_album TEXT,"
             "snapshot_source_url TEXT, snapshot_cover_url TEXT, snapshot_lyric_url TEXT,"
             "duration_ms INTEGER NOT NULL DEFAULT 0,"
+            "account_id TEXT NOT NULL DEFAULT '', sync_state TEXT NOT NULL DEFAULT 'local_only',"
+            "sync_revision INTEGER NOT NULL DEFAULT 0,"
             "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id),"
             "FOREIGN KEY(entry_id) REFERENCES library_entries(entry_id))"),
         QStringLiteral(
@@ -383,20 +387,46 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS playlists ("
             "playlist_id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT,"
-            "cover_path TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+            "cover_path TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,"
+            "account_id TEXT NOT NULL DEFAULT '', sync_state TEXT NOT NULL DEFAULT 'local_only',"
+            "sync_revision INTEGER NOT NULL DEFAULT 0)"),
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS playlist_items ("
             "item_id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL, entry_id TEXT,"
             "asset_id TEXT NOT NULL, position INTEGER NOT NULL, snapshot_title TEXT NOT NULL,"
             "snapshot_artist TEXT, snapshot_album TEXT, snapshot_source_url TEXT,"
-            "added_at TEXT NOT NULL, FOREIGN KEY(playlist_id) REFERENCES playlists(playlist_id)"
+            "added_at TEXT NOT NULL, account_id TEXT NOT NULL DEFAULT '',"
+            "sync_state TEXT NOT NULL DEFAULT 'local_only', sync_revision INTEGER NOT NULL DEFAULT 0,"
+            "FOREIGN KEY(playlist_id) REFERENCES playlists(playlist_id)"
             " ON DELETE CASCADE, FOREIGN KEY(entry_id) REFERENCES library_entries(entry_id),"
             "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id),"
             "UNIQUE(playlist_id, position))"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_entries_asset ON library_entries(asset_id)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_entries_root_state ON library_entries(root_id, state)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_history_played ON playback_history(played_at DESC)"),
-        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_playlist_items_asset ON playlist_items(asset_id)")
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_playlist_items_asset ON playlist_items(asset_id)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS account_sync_state ("
+            "account_id TEXT PRIMARY KEY, cursor_revision INTEGER NOT NULL DEFAULT 0,"
+            "updated_at TEXT NOT NULL)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS sync_outbox ("
+            "mutation_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, entity_type TEXT NOT NULL,"
+            "entity_id TEXT NOT NULL, base_revision INTEGER NOT NULL DEFAULT 0,"
+            "payload_json TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',"
+            "attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,"
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL,"
+            "UNIQUE(account_id, entity_type, entity_id))"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS inbox_projection ("
+            "message_id TEXT NOT NULL, account_id TEXT NOT NULL, title TEXT NOT NULL,"
+            "body TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0,"
+            "updated_at TEXT NOT NULL, PRIMARY KEY(message_id, account_id))"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS local_visibility_overrides ("
+            "account_id TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,"
+            "visible INTEGER NOT NULL, updated_at TEXT NOT NULL,"
+            "PRIMARY KEY(account_id, entity_type, entity_id))")
     };
 
     for (const QString& statement : statements)
@@ -427,7 +457,7 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         *errorMessage = readVersion.lastError().text();
         return false;
     }
-    const int version = readVersion.value(0).toInt();
+    int version = readVersion.value(0).toInt();
     if (version > kSchemaVersion)
     {
         *errorMessage = QStringLiteral("资料库 schema 版本高于当前客户端");
@@ -470,6 +500,62 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
                                   QStringLiteral("accepts_ranges"),
                                   QStringLiteral("INTEGER NOT NULL DEFAULT 0"),
                                   errorMessage);
+        if (!migrated)
+        {
+            return false;
+        }
+        QSqlQuery updateVersion(database);
+        updateVersion.prepare(QStringLiteral(
+            "UPDATE library_schema SET version=?, updated_at=? WHERE singleton_id=1"));
+        updateVersion.addBindValue(2);
+        updateVersion.addBindValue(nowUtc());
+        if (!updateVersion.exec())
+        {
+            *errorMessage = updateVersion.lastError().text();
+            return false;
+        }
+        version = 2;
+    }
+
+    if (version == 2)
+    {
+        const bool migrated =
+            addColumnIfMissing(database, QStringLiteral("favorites"),
+                               QStringLiteral("account_id"),
+                               QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("favorites"),
+                                  QStringLiteral("sync_state"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("favorites"),
+                                  QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlists"),
+                                  QStringLiteral("account_id"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlists"),
+                                  QStringLiteral("sync_state"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlists"),
+                                  QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlist_items"),
+                                  QStringLiteral("account_id"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlist_items"),
+                                  QStringLiteral("sync_state"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlist_items"),
+                                  QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playback_history"),
+                                  QStringLiteral("account_id"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playback_history"),
+                                  QStringLiteral("sync_state"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playback_history"),
+                                  QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage);
         if (!migrated)
         {
             return false;

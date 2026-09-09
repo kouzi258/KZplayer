@@ -92,6 +92,10 @@ set_target_properties(QtMusicLanConnectionCore PROPERTIES POSITION_INDEPENDENT_C
 add_library(QtMusicLibraryCore STATIC
     library_core/librarycore.cpp
     library_core/librarycore.h
+    library_core/libraryuserdatacoordinator.cpp
+    library_core/libraryuserdatacoordinator.h
+    library_core/libraryusersyncstore.cpp
+    library_core/libraryusersyncstore.h
     library_core/libraryprojectionadapter.cpp
     library_core/libraryprojectionadapter.h
     library_core/libraryplaylistbridge.cpp
@@ -1083,6 +1087,28 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_test(
         NAME QtMusicLibraryCoreTest
         COMMAND QtMusicLibraryCoreTest
+    )
+
+    qt_add_executable(
+        QtMusicLibraryUserSyncStoreTest
+        tests/library_core/tst_libraryusersyncstore.cpp
+    )
+    target_link_libraries(
+        QtMusicLibraryUserSyncStoreTest
+        PRIVATE
+            Qt::Core
+            Qt::Sql
+            Qt::Test
+            QtMusicLibraryCore
+    )
+    target_include_directories(
+        QtMusicLibraryUserSyncStoreTest
+        PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(
+        NAME QtMusicLibraryUserSyncStoreTest
+        COMMAND QtMusicLibraryUserSyncStoreTest
     )
 
     qt_add_executable(

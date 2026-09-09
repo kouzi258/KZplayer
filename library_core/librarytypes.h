@@ -3,6 +3,7 @@
 
 #include <QDateTime>
 #include <QList>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -27,6 +28,35 @@ enum class LibraryOpenStatus
 {
     Ready,
     Failed
+};
+
+enum class UserSyncState
+{
+    LocalOnly,
+    Pending,
+    Synced,
+    Conflict,
+    Failed
+};
+
+struct PendingUserMutation
+{
+    QString mutationId;
+    QString accountId;
+    QString entityType;
+    QString entityId;
+    qint64 baseRevision = 0;
+    QJsonObject payload;
+};
+
+struct SyncedInboxMessage
+{
+    QString messageId;
+    QString accountId;
+    QString title;
+    QString body;
+    bool read = false;
+    qint64 revision = 0;
 };
 
 struct LibraryRootSpec
