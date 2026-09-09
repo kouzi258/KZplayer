@@ -20,6 +20,8 @@ inline const QString LanLibrary =
     QStringLiteral("network.lan-connection");
 inline const QString AccountSession =
     QStringLiteral("network.account-session");
+inline const QString UserDataSync =
+    QStringLiteral("user-data.sync");
 
 }
 

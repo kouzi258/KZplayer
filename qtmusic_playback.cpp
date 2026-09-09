@@ -13,6 +13,7 @@
 #include "vlcplaybackbackend.h"
 #include "library_core/librarycore.h"
 #include "library_core/libraryprojectionadapter.h"
+#include "library_core/libraryuserdatacoordinator.h"
 
 #include <QDebug>
 #include <QDir>
@@ -553,7 +554,10 @@ void QtMusic::onPlaybackCurrentItemChanged(
         record.durationMs = item.durationMs;
 
         QString error;
-        if (libraryCore->recordPlayback(record, &error))
+        const bool recorded = libraryUserDataCoordinator
+            ? libraryUserDataCoordinator->recordPlayback(record, &error)
+            : libraryCore->recordPlayback(record, &error);
+        if (recorded)
         {
             QString projectionError;
             recentMusicList = LibraryProjectionAdapter::toMusicList(

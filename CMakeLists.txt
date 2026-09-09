@@ -94,12 +94,15 @@ add_library(QtMusicAccountSyncCore STATIC
     account_sync/accountcredentialstore.h
     account_sync/accountsessionruntime.cpp
     account_sync/accountsessionruntime.h
+    account_sync/userdatasyncruntime.cpp
+    account_sync/userdatasyncruntime.h
     interface/AccountSyncTypes.h
     interface/IAccountSessionService.h
+    interface/IUserDataSyncService.h
 )
 
 target_link_libraries(QtMusicAccountSyncCore
-    PUBLIC Qt::Core Qt::Network QtMusicLanConnectionCore
+    PUBLIC Qt::Core Qt::Network QtMusicLanConnectionCore QtMusicLibraryCore
 )
 if(WIN32)
     target_link_libraries(QtMusicAccountSyncCore PRIVATE Crypt32)
@@ -527,6 +530,7 @@ target_link_libraries(QtMusic
         QtMusicUserTaskCore
         QtMusicLanConnectionCore
         QtMusicLanLibraryCore
+        QtMusicAccountSyncCore
 )
 
 target_include_directories(QtMusic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -895,6 +899,16 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicAccountSessionRuntimeTest
         COMMAND QtMusicAccountSessionRuntimeTest)
+
+    qt_add_executable(QtMusicUserDataSyncRuntimeTest
+        tests/account_sync/tst_userdatasyncruntime.cpp)
+    target_link_libraries(QtMusicUserDataSyncRuntimeTest
+        PRIVATE Qt::Core Qt::Network Qt::Sql Qt::Test
+                QtMusicAccountSyncCore QtMusicLibraryCore)
+    target_include_directories(QtMusicUserDataSyncRuntimeTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicUserDataSyncRuntimeTest
+        COMMAND QtMusicUserDataSyncRuntimeTest)
 
     qt_add_executable(
         QtMusicLanRepresentationResolutionTest

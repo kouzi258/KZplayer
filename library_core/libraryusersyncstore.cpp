@@ -5,6 +5,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSet>
 #include <QUuid>
 #include <QVariant>
 
@@ -87,7 +88,8 @@ bool enqueueOnDatabase(
         "INSERT INTO sync_outbox(mutation_id,account_id,entity_type,entity_id,base_revision,"
         "payload_json,state,created_at,updated_at) VALUES(?,?,?,?,?,?,'pending',?,?) "
         "ON CONFLICT(account_id,entity_type,entity_id) DO UPDATE SET "
-        "base_revision=excluded.base_revision,payload_json=excluded.payload_json,state='pending',"
+        "mutation_id=excluded.mutation_id,base_revision=excluded.base_revision,"
+        "payload_json=excluded.payload_json,state='pending',"
         "attempts=0,last_error=NULL,updated_at=excluded.updated_at"));
     query.addBindValue(mutation.mutationId);
     query.addBindValue(mutation.accountId);
@@ -112,7 +114,7 @@ bool LibraryUserSyncStore::initialize(QString* errorMessage) const
     QSqlQuery query(connection.get());
     if (!query.exec(QStringLiteral(
             "SELECT version FROM library_schema WHERE singleton_id=1"))
-        || !query.next() || query.value(0).toInt() < 3)
+        || !query.next() || query.value(0).toInt() < 4)
     {
         if (errorMessage && errorMessage->isEmpty())
         {
@@ -176,14 +178,59 @@ bool LibraryUserSyncStore::acknowledge(
         return false;
     }
     QSqlQuery read(database);
-    read.prepare(QStringLiteral("SELECT account_id FROM sync_outbox WHERE mutation_id=?"));
+    read.prepare(QStringLiteral(
+        "SELECT account_id,entity_type,entity_id FROM sync_outbox "
+        "WHERE mutation_id=?"));
     read.addBindValue(mutationId);
-    if (!read.exec() || !read.next())
+    if (!read.exec())
     {
         database.rollback();
         return setError(read, errorMessage);
     }
+    if (!read.next())
+    {
+        return database.commit();
+    }
     const QString accountId = read.value(0).toString();
+    const QString entityType = read.value(1).toString();
+    const QString entityId = read.value(2).toString();
+
+    QSqlQuery projection(database);
+    if (entityType == QStringLiteral("favorite"))
+    {
+        projection.prepare(QStringLiteral(
+            "UPDATE favorites SET sync_state='synced',sync_revision=? "
+            "WHERE asset_id=? AND account_id=?"));
+    }
+    else if (entityType == QStringLiteral("playlist"))
+    {
+        projection.prepare(QStringLiteral(
+            "UPDATE playlists SET sync_state='synced',sync_revision=? "
+            "WHERE playlist_id=? AND account_id=?"));
+    }
+    else if (entityType == QStringLiteral("playlistItem"))
+    {
+        projection.prepare(QStringLiteral(
+            "UPDATE playlist_items SET sync_state='synced',sync_revision=? "
+            "WHERE item_id=? AND account_id=?"));
+    }
+    else if (entityType == QStringLiteral("inboxState"))
+    {
+        projection.prepare(QStringLiteral(
+            "UPDATE inbox_projection SET revision=MAX(revision,?) "
+            "WHERE message_id=? AND account_id=?"));
+    }
+    if (!projection.lastQuery().isEmpty())
+    {
+        projection.addBindValue(revision);
+        projection.addBindValue(entityId);
+        projection.addBindValue(accountId);
+        if (!projection.exec())
+        {
+            database.rollback();
+            return setError(projection, errorMessage);
+        }
+    }
     QSqlQuery remove(database);
     remove.prepare(QStringLiteral("DELETE FROM sync_outbox WHERE mutation_id=?"));
     remove.addBindValue(mutationId);
@@ -192,18 +239,442 @@ bool LibraryUserSyncStore::acknowledge(
         database.rollback();
         return setError(remove, errorMessage);
     }
-    QSqlQuery cursor(database);
-    cursor.prepare(QStringLiteral(
-        "INSERT INTO account_sync_state(account_id,cursor_revision,updated_at) VALUES(?,?,?) "
-        "ON CONFLICT(account_id) DO UPDATE SET "
-        "cursor_revision=MAX(cursor_revision,excluded.cursor_revision),updated_at=excluded.updated_at"));
-    cursor.addBindValue(accountId);
-    cursor.addBindValue(revision);
-    cursor.addBindValue(nowUtc());
-    if (!cursor.exec() || !database.commit())
+    if (!database.commit())
     {
         database.rollback();
-        return setError(cursor, errorMessage);
+        if (errorMessage) *errorMessage = database.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+qint64 LibraryUserSyncStore::cursor(
+    const QString& accountId,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlQuery query(connection.get());
+    query.prepare(QStringLiteral(
+        "SELECT cursor_revision FROM account_sync_state WHERE account_id=?"));
+    query.addBindValue(accountId.trimmed());
+    if (!query.exec())
+    {
+        setError(query, errorMessage);
+        return 0;
+    }
+    return query.next() ? query.value(0).toLongLong() : 0;
+}
+
+int LibraryUserSyncStore::pendingCount(
+    const QString& accountId,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlQuery query(connection.get());
+    query.prepare(QStringLiteral(
+        "SELECT COUNT(*) FROM sync_outbox WHERE account_id=? "
+        "AND state IN ('pending','failed')"));
+    query.addBindValue(accountId.trimmed());
+    if (!query.exec() || !query.next())
+    {
+        setError(query, errorMessage);
+        return 0;
+    }
+    return query.value(0).toInt();
+}
+
+QList<SyncedInboxMessage> LibraryUserSyncStore::inbox(
+    const QString& accountId,
+    QString* errorMessage) const
+{
+    QList<SyncedInboxMessage> result;
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlQuery query(connection.get());
+    query.prepare(QStringLiteral(
+        "SELECT message_id,account_id,title,body,is_read,is_archived,is_deleted,revision "
+        "FROM inbox_projection WHERE account_id=? AND is_archived=0 AND is_deleted=0 "
+        "ORDER BY revision DESC,message_id"));
+    query.addBindValue(accountId.trimmed());
+    if (!query.exec())
+    {
+        setError(query, errorMessage);
+        return result;
+    }
+    while (query.next())
+    {
+        result.append(SyncedInboxMessage{
+            query.value(0).toString(), query.value(1).toString(),
+            query.value(2).toString(), query.value(3).toString(),
+            query.value(4).toBool(), query.value(5).toBool(),
+            query.value(6).toBool(), query.value(7).toLongLong()});
+    }
+    return result;
+}
+
+bool LibraryUserSyncStore::applyRemoteChanges(
+    const QString& accountId,
+    const QList<RemoteUserDataChange>& changes,
+    qint64 cursorRevision,
+    bool resetProjection,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlDatabase& database = connection.get();
+    if (!database.isOpen() || !database.transaction()) return false;
+
+    if (resetProjection)
+    {
+        const QChar separator(0x1f);
+        QSet<QString> pendingKeys;
+        QSet<QString> pendingPlaylistParents;
+        QSqlQuery pending(database);
+        pending.prepare(QStringLiteral(
+            "SELECT entity_type,entity_id,payload_json FROM sync_outbox "
+            "WHERE account_id=? AND state IN ('pending','failed')"));
+        pending.addBindValue(accountId);
+        if (!pending.exec())
+        {
+            database.rollback();
+            return setError(pending, errorMessage);
+        }
+        while (pending.next())
+        {
+            const QString type = pending.value(0).toString();
+            const QString id = pending.value(1).toString();
+            pendingKeys.insert(type + separator + id);
+            if (type == QStringLiteral("playlistItem"))
+            {
+                const QJsonObject payload = QJsonDocument::fromJson(
+                    pending.value(2).toByteArray()).object();
+                pendingPlaylistParents.insert(
+                    payload.value(QStringLiteral("playlistId")).toString());
+            }
+        }
+
+        const auto clearRows = [&](const QString& selectStatement,
+                                   const QString& deleteStatement,
+                                   const QString& entityType,
+                                   const QSet<QString>& additionallyProtected = {}) {
+            QSqlQuery select(database);
+            select.prepare(selectStatement);
+            select.addBindValue(accountId);
+            if (!select.exec()) return setError(select, errorMessage);
+            while (select.next())
+            {
+                const QString id = select.value(0).toString();
+                if (pendingKeys.contains(entityType + separator + id)
+                    || additionallyProtected.contains(id))
+                {
+                    continue;
+                }
+                QSqlQuery remove(database);
+                remove.prepare(deleteStatement);
+                remove.addBindValue(id);
+                remove.addBindValue(accountId);
+                if (!remove.exec()) return setError(remove, errorMessage);
+            }
+            return true;
+        };
+
+        const bool cleared =
+            clearRows(
+                QStringLiteral("SELECT asset_id FROM favorites WHERE account_id=? AND sync_state='synced'"),
+                QStringLiteral("DELETE FROM favorites WHERE asset_id=? AND account_id=?"),
+                QStringLiteral("favorite"))
+            && clearRows(
+                QStringLiteral("SELECT item_id FROM playlist_items WHERE account_id=? AND sync_state='synced'"),
+                QStringLiteral("DELETE FROM playlist_items WHERE item_id=? AND account_id=?"),
+                QStringLiteral("playlistItem"))
+            && clearRows(
+                QStringLiteral("SELECT playlist_id FROM playlists WHERE account_id=? AND sync_state='synced'"),
+                QStringLiteral("DELETE FROM playlists WHERE playlist_id=? AND account_id=?"),
+                QStringLiteral("playlist"),
+                pendingPlaylistParents)
+            && clearRows(
+                QStringLiteral("SELECT message_id FROM inbox_projection WHERE account_id=?"),
+                QStringLiteral("DELETE FROM inbox_projection WHERE message_id=? AND account_id=?"),
+                QStringLiteral("inboxState"));
+        if (!cleared)
+        {
+            database.rollback();
+            return false;
+        }
+
+        QSqlQuery clearHistory(database);
+        clearHistory.prepare(QStringLiteral(
+            "DELETE FROM playback_history WHERE account_id=? AND sync_state='synced'"));
+        clearHistory.addBindValue(accountId);
+        if (!clearHistory.exec())
+        {
+            database.rollback();
+            return setError(clearHistory, errorMessage);
+        }
+    }
+
+    for (const RemoteUserDataChange& change : changes)
+    {
+        QSqlQuery pendingQuery(database);
+        pendingQuery.prepare(QStringLiteral(
+            "SELECT 1 FROM sync_outbox WHERE account_id=? AND entity_type=? "
+            "AND entity_id=? AND state IN ('pending','failed') LIMIT 1"));
+        pendingQuery.addBindValue(accountId);
+        pendingQuery.addBindValue(change.entityType);
+        pendingQuery.addBindValue(change.entityId);
+        if (!pendingQuery.exec())
+        {
+            database.rollback();
+            return setError(pendingQuery, errorMessage);
+        }
+        if (pendingQuery.next()) continue;
+
+        QSqlQuery query(database);
+        if (change.entityType == QStringLiteral("favorite"))
+        {
+            QSqlQuery resolve(database);
+            resolve.prepare(QStringLiteral(
+                "SELECT asset_id FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
+            resolve.addBindValue(change.entityId);
+            resolve.addBindValue(change.entityId);
+            if (!resolve.exec())
+            {
+                database.rollback();
+                return setError(resolve, errorMessage);
+            }
+            if (!resolve.next()) continue;
+            const QString assetId = resolve.value(0).toString();
+            if (change.payload.value(QStringLiteral("liked")).toBool())
+            {
+                query.prepare(QStringLiteral(
+                    "INSERT INTO favorites(asset_id,created_at,account_id,sync_state,sync_revision) "
+                    "VALUES(?, ?, ?, 'synced', ?) ON CONFLICT(asset_id) DO UPDATE SET "
+                    "account_id=excluded.account_id,sync_state='synced',"
+                    "sync_revision=excluded.sync_revision"));
+                query.addBindValue(assetId);
+                query.addBindValue(nowUtc());
+                query.addBindValue(accountId);
+                query.addBindValue(change.revision);
+            }
+            else
+            {
+                query.prepare(QStringLiteral("DELETE FROM favorites WHERE asset_id=?"));
+                query.addBindValue(assetId);
+            }
+        }
+        else if (change.entityType == QStringLiteral("playlist"))
+        {
+            if (change.payload.value(QStringLiteral("deleted")).toBool())
+            {
+                query.prepare(QStringLiteral("DELETE FROM playlists WHERE playlist_id=?"));
+                query.addBindValue(change.entityId);
+            }
+            else
+            {
+                query.prepare(QStringLiteral(
+                    "INSERT INTO playlists(playlist_id,name,description,cover_path,created_at,updated_at,"
+                    "account_id,sync_state,sync_revision) VALUES(?,?,?,?,?,?,?,'synced',?) "
+                    "ON CONFLICT(playlist_id) DO UPDATE SET name=excluded.name,"
+                    "description=excluded.description,cover_path=excluded.cover_path,"
+                    "updated_at=excluded.updated_at,account_id=excluded.account_id,"
+                    "sync_state='synced',sync_revision=excluded.sync_revision"));
+                query.addBindValue(change.entityId);
+                query.addBindValue(change.payload.value(QStringLiteral("title")).toString());
+                query.addBindValue(change.payload.value(QStringLiteral("description")).toString());
+                query.addBindValue(change.payload.value(QStringLiteral("coverUrl")).toString());
+                query.addBindValue(nowUtc());
+                query.addBindValue(nowUtc());
+                query.addBindValue(accountId);
+                query.addBindValue(change.revision);
+            }
+        }
+        else if (change.entityType == QStringLiteral("playlistItem"))
+        {
+            if (change.payload.value(QStringLiteral("deleted")).toBool())
+            {
+                query.prepare(QStringLiteral("DELETE FROM playlist_items WHERE item_id=?"));
+                query.addBindValue(change.entityId);
+            }
+            else
+            {
+                QSqlQuery resolve(database);
+                resolve.prepare(QStringLiteral(
+                    "SELECT asset_id FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
+                const QString mediaId = change.payload.value(QStringLiteral("mediaId")).toString();
+                resolve.addBindValue(mediaId);
+                resolve.addBindValue(mediaId);
+                if (!resolve.exec())
+                {
+                    database.rollback();
+                    return setError(resolve, errorMessage);
+                }
+                if (!resolve.next()) continue;
+                query.prepare(QStringLiteral(
+                    "INSERT INTO playlist_items(item_id,playlist_id,asset_id,position,snapshot_title,"
+                    "added_at,account_id,sync_state,sync_revision) VALUES(?,?,?,?,?,?,?,'synced',?) "
+                    "ON CONFLICT(item_id) DO UPDATE SET playlist_id=excluded.playlist_id,"
+                    "asset_id=excluded.asset_id,position=excluded.position,account_id=excluded.account_id,"
+                    "sync_state='synced',sync_revision=excluded.sync_revision"));
+                query.addBindValue(change.entityId);
+                query.addBindValue(change.payload.value(QStringLiteral("playlistId")).toString());
+                query.addBindValue(resolve.value(0).toString());
+                query.addBindValue(change.payload.value(QStringLiteral("position")).toInt());
+                query.addBindValue(QString());
+                query.addBindValue(nowUtc());
+                query.addBindValue(accountId);
+                query.addBindValue(change.revision);
+            }
+        }
+        else if (change.entityType == QStringLiteral("history"))
+        {
+            QSqlQuery resolve(database);
+            resolve.prepare(QStringLiteral(
+                "SELECT asset_id FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
+            const QString mediaId = change.payload.value(QStringLiteral("mediaId")).toString();
+            resolve.addBindValue(mediaId);
+            resolve.addBindValue(mediaId);
+            if (!resolve.exec())
+            {
+                database.rollback();
+                return setError(resolve, errorMessage);
+            }
+            if (!resolve.next()) continue;
+            query.prepare(QStringLiteral(
+                "INSERT INTO playback_history(asset_id,played_at,position_ms,snapshot_title,"
+                "duration_ms,account_id,sync_state,sync_revision) "
+                "VALUES(?,?,?,?,0,?,'synced',?)"));
+            query.addBindValue(resolve.value(0).toString());
+            query.addBindValue(QDateTime::fromMSecsSinceEpoch(
+                static_cast<qint64>(change.payload.value(QStringLiteral("playedAtMs")).toDouble()),
+                Qt::UTC).toString(Qt::ISODateWithMs));
+            query.addBindValue(static_cast<qint64>(
+                change.payload.value(QStringLiteral("positionMs")).toDouble()));
+            query.addBindValue(QString());
+            query.addBindValue(accountId);
+            query.addBindValue(change.revision);
+        }
+        else if (change.entityType == QStringLiteral("inboxState"))
+        {
+            const bool deleted = !change.payload.value(QStringLiteral("deletedAtMs")).isNull()
+                && !change.payload.value(QStringLiteral("deletedAtMs")).isUndefined();
+            query.prepare(QStringLiteral(
+                "INSERT INTO inbox_projection(message_id,account_id,title,body,is_read,is_archived,"
+                "is_deleted,revision,updated_at) VALUES(?,?, '', '',?,?,?,?,?) "
+                "ON CONFLICT(message_id,account_id) DO UPDATE SET "
+                "is_read=excluded.is_read,is_archived=excluded.is_archived,"
+                "is_deleted=excluded.is_deleted,revision=excluded.revision,updated_at=excluded.updated_at"));
+            query.addBindValue(change.entityId);
+            query.addBindValue(accountId);
+            query.addBindValue(!change.payload.value(QStringLiteral("readAtMs")).isNull()
+                               && !change.payload.value(QStringLiteral("readAtMs")).isUndefined());
+            query.addBindValue(!change.payload.value(QStringLiteral("archivedAtMs")).isNull()
+                               && !change.payload.value(QStringLiteral("archivedAtMs")).isUndefined());
+            query.addBindValue(deleted);
+            query.addBindValue(change.revision);
+            query.addBindValue(nowUtc());
+        }
+        else
+        {
+            continue;
+        }
+        if (!query.exec())
+        {
+            database.rollback();
+            return setError(query, errorMessage);
+        }
+    }
+
+    QSqlQuery cursorQuery(database);
+    cursorQuery.prepare(QStringLiteral(
+        "INSERT INTO account_sync_state(account_id,cursor_revision,updated_at) VALUES(?,?,?) "
+        "ON CONFLICT(account_id) DO UPDATE SET cursor_revision=excluded.cursor_revision,"
+        "updated_at=excluded.updated_at"));
+    cursorQuery.addBindValue(accountId);
+    cursorQuery.addBindValue(cursorRevision);
+    cursorQuery.addBindValue(nowUtc());
+    if (!cursorQuery.exec() || !database.commit())
+    {
+        database.rollback();
+        return setError(cursorQuery, errorMessage);
+    }
+    return true;
+}
+
+bool LibraryUserSyncStore::replaceInboxMessages(
+    const QString& accountId,
+    const QList<SyncedInboxMessage>& messages,
+    qint64 revision,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlDatabase& database = connection.get();
+    if (!database.isOpen() || !database.transaction()) return false;
+    for (const SyncedInboxMessage& message : messages)
+    {
+        QSqlQuery query(database);
+        query.prepare(QStringLiteral(
+            "INSERT INTO inbox_projection(message_id,account_id,title,body,is_read,is_archived,"
+            "is_deleted,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(message_id,account_id) DO UPDATE SET title=excluded.title,"
+            "body=excluded.body,is_read=excluded.is_read,is_archived=excluded.is_archived,"
+            "is_deleted=excluded.is_deleted,revision=MAX(revision,excluded.revision),"
+            "updated_at=excluded.updated_at"));
+        query.addBindValue(message.messageId);
+        query.addBindValue(accountId);
+        query.addBindValue(message.title);
+        query.addBindValue(message.body);
+        query.addBindValue(message.read);
+        query.addBindValue(message.archived);
+        query.addBindValue(message.deleted);
+        query.addBindValue(qMax(revision, message.revision));
+        query.addBindValue(nowUtc());
+        if (!query.exec())
+        {
+            database.rollback();
+            return setError(query, errorMessage);
+        }
+    }
+    return database.commit();
+}
+
+bool LibraryUserSyncStore::setInboxState(
+    const SyncedInboxMessage& message,
+    const QString& accountId,
+    qint64 baseRevision,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlDatabase& database = connection.get();
+    if (!database.isOpen() || !database.transaction()) return false;
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+        "INSERT INTO inbox_projection(message_id,account_id,title,body,is_read,is_archived,"
+        "is_deleted,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(message_id,account_id) DO UPDATE SET is_read=excluded.is_read,"
+        "is_archived=excluded.is_archived,is_deleted=excluded.is_deleted,updated_at=excluded.updated_at"));
+    query.addBindValue(message.messageId);
+    query.addBindValue(accountId);
+    query.addBindValue(message.title);
+    query.addBindValue(message.body);
+    query.addBindValue(message.read);
+    query.addBindValue(message.archived);
+    query.addBindValue(message.deleted);
+    query.addBindValue(baseRevision);
+    query.addBindValue(nowUtc());
+    PendingUserMutation mutation;
+    mutation.accountId = accountId;
+    mutation.entityType = QStringLiteral("inboxState");
+    mutation.entityId = message.messageId;
+    mutation.baseRevision = baseRevision;
+    const qint64 timestamp = QDateTime::currentMSecsSinceEpoch();
+    mutation.payload = {
+        {QStringLiteral("readAtMs"), message.read ? QJsonValue(timestamp) : QJsonValue::Null},
+        {QStringLiteral("archivedAtMs"), message.archived ? QJsonValue(timestamp) : QJsonValue::Null},
+        {QStringLiteral("deletedAtMs"), message.deleted ? QJsonValue(timestamp) : QJsonValue::Null}
+    };
+    if (!query.exec() || !enqueueOnDatabase(database, mutation, errorMessage)
+        || !database.commit())
+    {
+        database.rollback();
+        return query.lastError().isValid() ? setError(query, errorMessage) : false;
     }
     return true;
 }
@@ -300,14 +771,182 @@ bool LibraryUserSyncStore::createOrUpdatePlaylist(
     mutation.entityType = QStringLiteral("playlist");
     mutation.entityId = playlist.playlistId;
     mutation.baseRevision = baseRevision;
-    mutation.payload = {{QStringLiteral("name"), playlist.name},
+    mutation.payload = {{QStringLiteral("title"), playlist.name},
                         {QStringLiteral("description"), playlist.description},
-                        {QStringLiteral("cover_path"), playlist.coverPath}};
+                        {QStringLiteral("coverUrl"), playlist.coverPath}};
     if (!projection.exec() || !enqueueOnDatabase(database, mutation, errorMessage)
         || !database.commit())
     {
         database.rollback();
         return projection.lastError().isValid() ? setError(projection, errorMessage) : false;
+    }
+    return true;
+}
+
+bool LibraryUserSyncStore::deletePlaylist(
+    const QString& playlistId,
+    const QString& accountId,
+    qint64 baseRevision,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlDatabase& database = connection.get();
+    if (!database.isOpen() || !database.transaction()) return false;
+    QSqlQuery remove(database);
+    remove.prepare(QStringLiteral("DELETE FROM playlists WHERE playlist_id=?"));
+    remove.addBindValue(playlistId);
+    PendingUserMutation mutation;
+    mutation.accountId = accountId;
+    mutation.entityType = QStringLiteral("playlist");
+    mutation.entityId = playlistId;
+    mutation.baseRevision = baseRevision;
+    mutation.payload = {
+        {QStringLiteral("title"), QString()},
+        {QStringLiteral("description"), QString()},
+        {QStringLiteral("coverUrl"), QString()},
+        {QStringLiteral("deleted"), true}
+    };
+    if (!remove.exec() || remove.numRowsAffected() <= 0
+        || !enqueueOnDatabase(database, mutation, errorMessage)
+        || !database.commit())
+    {
+        database.rollback();
+        return remove.lastError().isValid() ? setError(remove, errorMessage) : false;
+    }
+    return true;
+}
+
+bool LibraryUserSyncStore::addPlaylistItem(
+    const QString& playlistId,
+    const LibraryPlaylistItem& item,
+    const QString& accountId,
+    qint64 baseRevision,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlDatabase& database = connection.get();
+    if (!database.isOpen() || !database.transaction()) return false;
+    QSqlQuery resolve(database);
+    resolve.prepare(QStringLiteral(
+        "SELECT a.asset_id,e.entry_id FROM media_assets a LEFT JOIN library_entries e "
+        "ON e.asset_id=a.asset_id WHERE a.asset_id=? OR a.legacy_id=? LIMIT 1"));
+    resolve.addBindValue(item.assetId);
+    resolve.addBindValue(item.assetId);
+    if (!resolve.exec() || !resolve.next())
+    {
+        database.rollback();
+        if (errorMessage) *errorMessage = QStringLiteral("歌单歌曲尚未进入 LibraryCore");
+        return false;
+    }
+    QSqlQuery duplicate(database);
+    duplicate.prepare(QStringLiteral(
+        "SELECT 1 FROM playlist_items WHERE playlist_id=? AND asset_id=? LIMIT 1"));
+    duplicate.addBindValue(playlistId);
+    duplicate.addBindValue(resolve.value(0));
+    if (!duplicate.exec())
+    {
+        database.rollback();
+        return setError(duplicate, errorMessage);
+    }
+    if (duplicate.next())
+    {
+        database.rollback();
+        return true;
+    }
+    QSqlQuery next(database);
+    next.prepare(QStringLiteral(
+        "SELECT COALESCE(MAX(position),-1)+1 FROM playlist_items WHERE playlist_id=?"));
+    next.addBindValue(playlistId);
+    if (!next.exec() || !next.next())
+    {
+        database.rollback();
+        return setError(next, errorMessage);
+    }
+    const QString itemId = item.itemId.isEmpty()
+        ? QUuid::createUuid().toString(QUuid::WithoutBraces) : item.itemId;
+    const int position = item.position > 0 ? item.position : next.value(0).toInt();
+    QSqlQuery insert(database);
+    insert.prepare(QStringLiteral(
+        "INSERT INTO playlist_items(item_id,playlist_id,entry_id,asset_id,position,snapshot_title,"
+        "snapshot_artist,snapshot_album,snapshot_source_url,added_at,account_id,sync_state,"
+        "sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"));
+    insert.addBindValue(itemId);
+    insert.addBindValue(playlistId);
+    insert.addBindValue(resolve.value(1).toString().isEmpty() ? QVariant() : resolve.value(1));
+    insert.addBindValue(resolve.value(0));
+    insert.addBindValue(position);
+    insert.addBindValue(item.title);
+    insert.addBindValue(item.artist);
+    insert.addBindValue(item.album);
+    insert.addBindValue(item.sourceUrl);
+    insert.addBindValue(nowUtc());
+    insert.addBindValue(accountId);
+    insert.addBindValue(syncState(accountId));
+    insert.addBindValue(baseRevision);
+    PendingUserMutation mutation;
+    mutation.accountId = accountId;
+    mutation.entityType = QStringLiteral("playlistItem");
+    mutation.entityId = itemId;
+    mutation.baseRevision = baseRevision;
+    mutation.payload = {
+        {QStringLiteral("playlistId"), playlistId},
+        {QStringLiteral("mediaId"), resolve.value(0).toString()},
+        {QStringLiteral("position"), position},
+        {QStringLiteral("deleted"), false}
+    };
+    if (!insert.exec() || !enqueueOnDatabase(database, mutation, errorMessage)
+        || !database.commit())
+    {
+        database.rollback();
+        return insert.lastError().isValid() ? setError(insert, errorMessage) : false;
+    }
+    return true;
+}
+
+bool LibraryUserSyncStore::removePlaylistItem(
+    const QString& playlistId,
+    const QString& assetOrLegacyId,
+    const QString& accountId,
+    qint64 baseRevision,
+    QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlDatabase& database = connection.get();
+    if (!database.isOpen() || !database.transaction()) return false;
+    QSqlQuery find(database);
+    find.prepare(QStringLiteral(
+        "SELECT pi.item_id,pi.asset_id,pi.position FROM playlist_items pi "
+        "JOIN media_assets a ON a.asset_id=pi.asset_id WHERE pi.playlist_id=? "
+        "AND (a.asset_id=? OR a.legacy_id=?) LIMIT 1"));
+    find.addBindValue(playlistId);
+    find.addBindValue(assetOrLegacyId);
+    find.addBindValue(assetOrLegacyId);
+    if (!find.exec() || !find.next())
+    {
+        database.rollback();
+        if (errorMessage) *errorMessage = QStringLiteral("歌单项目不存在");
+        return false;
+    }
+    const QString itemId = find.value(0).toString();
+    QSqlQuery remove(database);
+    remove.prepare(QStringLiteral("DELETE FROM playlist_items WHERE item_id=?"));
+    remove.addBindValue(itemId);
+    PendingUserMutation mutation;
+    mutation.accountId = accountId;
+    mutation.entityType = QStringLiteral("playlistItem");
+    mutation.entityId = itemId;
+    mutation.baseRevision = baseRevision;
+    mutation.payload = {
+        {QStringLiteral("playlistId"), playlistId},
+        {QStringLiteral("mediaId"), find.value(1).toString()},
+        {QStringLiteral("position"), find.value(2).toInt()},
+        {QStringLiteral("deleted"), true}
+    };
+    if (!remove.exec() || !enqueueOnDatabase(database, mutation, errorMessage)
+        || !database.commit())
+    {
+        database.rollback();
+        return remove.lastError().isValid() ? setError(remove, errorMessage) : false;
     }
     return true;
 }
@@ -351,9 +990,9 @@ bool LibraryUserSyncStore::recordPlayback(
     mutation.entityType = QStringLiteral("history");
     mutation.entityId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     mutation.baseRevision = baseRevision;
-    mutation.payload.insert(QStringLiteral("asset_id"), record.assetId);
-    mutation.payload.insert(QStringLiteral("position_ms"), record.positionMs);
-    mutation.payload.insert(QStringLiteral("duration_ms"), record.durationMs);
+    mutation.payload.insert(QStringLiteral("mediaId"), record.assetId);
+    mutation.payload.insert(QStringLiteral("playedAtMs"), QDateTime::currentMSecsSinceEpoch());
+    mutation.payload.insert(QStringLiteral("positionMs"), record.positionMs);
     if (!enqueueOnDatabase(database, mutation, errorMessage))
     {
         database.rollback();
@@ -378,15 +1017,19 @@ bool LibraryUserSyncStore::applyInboxState(
     StoreDatabase connection(m_databasePath, errorMessage);
     QSqlQuery query(connection.get());
     query.prepare(QStringLiteral(
-        "INSERT INTO inbox_projection(message_id,account_id,title,body,is_read,revision,updated_at) "
-        "VALUES(?,?,?,?,?,?,?) ON CONFLICT(message_id,account_id) DO UPDATE SET "
+        "INSERT INTO inbox_projection(message_id,account_id,title,body,is_read,is_archived,"
+        "is_deleted,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(message_id,account_id) DO UPDATE SET "
         "title=excluded.title,body=excluded.body,is_read=excluded.is_read,"
+        "is_archived=excluded.is_archived,is_deleted=excluded.is_deleted,"
         "revision=MAX(revision,excluded.revision),updated_at=excluded.updated_at"));
     query.addBindValue(message.messageId);
     query.addBindValue(message.accountId);
     query.addBindValue(message.title);
     query.addBindValue(message.body);
     query.addBindValue(message.read ? 1 : 0);
+    query.addBindValue(message.archived ? 1 : 0);
+    query.addBindValue(message.deleted ? 1 : 0);
     query.addBindValue(message.revision);
     query.addBindValue(nowUtc());
     return query.exec() || setError(query, errorMessage);

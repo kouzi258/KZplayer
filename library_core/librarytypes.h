@@ -1,6 +1,8 @@
 #ifndef LIBRARYTYPES_H
 #define LIBRARYTYPES_H
 
+#include "interface/AccountSyncTypes.h"
+
 #include <QDateTime>
 #include <QList>
 #include <QJsonObject>
@@ -49,14 +51,12 @@ struct PendingUserMutation
     QJsonObject payload;
 };
 
-struct SyncedInboxMessage
+struct RemoteUserDataChange
 {
-    QString messageId;
-    QString accountId;
-    QString title;
-    QString body;
-    bool read = false;
+    QString entityType;
+    QString entityId;
     qint64 revision = 0;
+    QJsonObject payload;
 };
 
 struct LibraryRootSpec

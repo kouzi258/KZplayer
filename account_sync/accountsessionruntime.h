@@ -15,6 +15,9 @@ class QNetworkReply;
 
 class AccountSessionRuntime final : public QObject, public IAccountSessionService
 {
+    Q_OBJECT
+    Q_INTERFACES(IAccountSessionService)
+
 public:
     AccountSessionRuntime(
         ILanConnectionService* connections,
@@ -34,6 +37,7 @@ public:
 
     void ensureAccessToken();
     LanRequestContext accountRequestContext() const;
+    QUrl serverBaseUrl() const;
     bool restore(const QString& serverId, QString* errorMessage = nullptr);
 
 private:

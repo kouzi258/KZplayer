@@ -1,10 +1,9 @@
 #include "qtmusic.h"
 
-#include "interface/PluginEvents.h"
-#include "plugincore.h"
 #include "qtmusicshell.h"
 #include "library_core/librarycore.h"
 #include "library_core/libraryprojectionadapter.h"
+#include "library_core/libraryuserdatacoordinator.h"
 
 #include <QDebug>
 
@@ -71,7 +70,12 @@ void QtMusic::updateLikeMusicAndPage(
     if (libraryOwnedTrack)
     {
         QString error;
-        if (!libraryCore->setFavorite(musicId, liked, &error))
+        HostMediaTrack track;
+        track.mediaId = musicId;
+        const bool stored = libraryUserDataCoordinator
+            ? libraryUserDataCoordinator->setFavorite(track, liked, &error)
+            : libraryCore->setFavorite(musicId, liked, &error);
+        if (!stored)
         {
             qWarning() << "Unable to update LibraryCore favorite:" << error;
             return;
@@ -96,34 +100,25 @@ void QtMusic::updateLikeMusicAndPage(
     if (external
         != externalFavoriteMusicList.end())
     {
-        QVariantMap payload{
-            {QStringLiteral("mediaId"),
-             external->getMusicId()},
-            {QStringLiteral("title"),
-             external->getMusicName()},
-            {QStringLiteral("artist"),
-             external->getMusicSinger()},
-            {QStringLiteral("album"),
-             external->getMusicAlbum()},
-            {QStringLiteral("streamUrl"),
-             external->getMusicUrl().toString()},
-            {QStringLiteral("downloadUrl"),
-             external->getDownloadUrl()},
-            {QStringLiteral("coverUrl"),
-             external->getCoverUrl()},
-            {QStringLiteral("lyricUrl"),
-             external->getLyricUrl()},
-            {QStringLiteral("quality"),
-             external->getQuality()},
-            {QStringLiteral("durationMs"),
-             external->getMusicDuration()},
-            {QStringLiteral("liked"), liked}};
-        if (corePluginAdapter
-            && corePluginAdapter->eventManager())
+        if (!libraryOwnedTrack && libraryUserDataCoordinator)
         {
-            corePluginAdapter->eventManager()->publish(
-                PluginEvents::OnlineFavoriteRequested,
-                payload);
+            HostMediaTrack track;
+            track.mediaId = external->getMusicId();
+            track.title = external->getMusicName();
+            track.artist = external->getMusicSinger();
+            track.album = external->getMusicAlbum();
+            track.streamUrl = external->getMusicUrl();
+            track.downloadUrl = QUrl(external->getDownloadUrl());
+            track.coverUrl = external->getCoverUrl();
+            track.lyricUrl = external->getLyricUrl();
+            track.quality = external->getQuality();
+            track.durationMs = external->getMusicDuration();
+            QString error;
+            if (!libraryUserDataCoordinator->setFavorite(track, liked, &error))
+            {
+                qWarning() << "Unable to update synchronized favorite:" << error;
+                return;
+            }
         }
         external->setIsLike(liked);
     }

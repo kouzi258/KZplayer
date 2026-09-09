@@ -3,14 +3,25 @@
 #include "downloadruntime.h"
 #include "playbackcoordinator.h"
 #include "playbackqueue.h"
+#include "library_core/libraryuserdatacoordinator.h"
 
 HostMediaActionsAdapter::HostMediaActionsAdapter(
     PlaybackCoordinator* playback,
     DownloadRuntime* downloads,
     QObject* parent)
+    : HostMediaActionsAdapter(playback, downloads, nullptr, parent)
+{
+}
+
+HostMediaActionsAdapter::HostMediaActionsAdapter(
+    PlaybackCoordinator* playback,
+    DownloadRuntime* downloads,
+    LibraryUserDataCoordinator* userData,
+    QObject* parent)
     : QObject(parent)
     , m_playback(playback)
     , m_downloads(downloads)
+    , m_userData(userData)
 {
 }
 
@@ -130,8 +141,10 @@ bool HostMediaActionsAdapter::setFavoriteProjection(
         }
         return false;
     }
-    emit favoriteProjectionChanged(
-        track,
-        liked);
+    if (m_userData && !m_userData->setFavorite(track, liked, errorString))
+    {
+        return false;
+    }
+    emit favoriteProjectionChanged(track, liked);
     return true;
 }

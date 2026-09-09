@@ -20,6 +20,10 @@
 #include "library_core/librarycore.h"
 #include "library_core/libraryscancontroller.h"
 #include "library_core/libraryplaylistbridge.h"
+#include "library_core/libraryuserdatacoordinator.h"
+#include "account_sync/accountcredentialstore.h"
+#include "account_sync/accountsessionruntime.h"
+#include "account_sync/userdatasyncruntime.h"
 #include "task_core/usertaskruntime.h"
 #include "user_data/userdataruntimecontext.h"
 
@@ -39,6 +43,7 @@
 
 #include <cstdlib>
 #include <ctime>
+#include <memory>
 
 using namespace QtMusicInternal;
 
@@ -49,6 +54,9 @@ QtMusic::QtMusic(
     QWidget* parent)
     : QWidget(parent)
     , libraryCore(libraryCore)
+    , libraryUserDataCoordinator(nullptr)
+    , accountSessionRuntime(nullptr)
+    , userDataSyncRuntime(nullptr)
     , userTaskRuntime(nullptr)
     , lanConnectionService(lanConnectionService)
     , lanLibraryService(lanLibraryService)
@@ -112,7 +120,13 @@ QtMusic::QtMusic(
     }
     if (libraryCore && libraryCore->isReady())
     {
-        playlistLibraryBridge = new LibraryPlaylistBridge(libraryCore, this);
+        libraryUserDataCoordinator = new LibraryUserDataCoordinator(
+            libraryCore,
+            libraryCore->databasePath());
+        playlistLibraryBridge = new LibraryPlaylistBridge(
+            libraryCore,
+            libraryUserDataCoordinator,
+            this);
         userTaskRuntime = new UserTaskRuntime(libraryCore, this);
         const QString taskDatabasePath = QDir(
             UserDataRuntimeContext::paths().databaseDirectory)
@@ -181,9 +195,44 @@ QtMusic::QtMusic(
     downloadRuntime->setTaskRuntime(userTaskRuntime);
     downloadRuntime->setLanConnectionService(lanConnectionService);
 
+    if (libraryUserDataCoordinator && lanConnectionService)
+    {
+        std::unique_ptr<IAccountCredentialStore> credentialStore;
+#ifdef Q_OS_WIN
+        QString persistenceError;
+        if (UserDataRuntimeContext::canWrite(&persistenceError))
+        {
+            const QString credentialDirectory = QDir(
+                UserDataRuntimeContext::paths().root)
+                .filePath(QStringLiteral("credentials/account"));
+            credentialStore = std::make_unique<DpapiAccountCredentialStore>(
+                credentialDirectory);
+        }
+        else
+        {
+            qWarning() << "Account credentials are session-only:"
+                       << persistenceError;
+            credentialStore =
+                std::make_unique<EphemeralAccountCredentialStore>();
+        }
+#else
+        credentialStore =
+            std::make_unique<EphemeralAccountCredentialStore>();
+#endif
+        accountSessionRuntime = new AccountSessionRuntime(
+            lanConnectionService,
+            std::move(credentialStore),
+            this);
+        userDataSyncRuntime = new UserDataSyncRuntime(
+            accountSessionRuntime,
+            libraryUserDataCoordinator,
+            this);
+    }
+
     hostMediaActions = new HostMediaActionsAdapter(
         playbackCoordinator,
         downloadRuntime,
+        libraryUserDataCoordinator,
         this);
     downloadRuntime->setDownloadDirectory(
         localMusicImportDir());
@@ -281,11 +330,21 @@ QtMusic::~QtMusic()
             PluginCapabilities::AudioOutput);
         corePluginAdapter->unregisterHostCapability(
             PluginCapabilities::LanLibrary);
+        corePluginAdapter->unregisterHostCapability(
+            PluginCapabilities::UserDataSync);
+        corePluginAdapter->unregisterHostCapability(
+            PluginCapabilities::AccountSession);
     }
     if (audioOutputController)
     {
         audioOutputController->shutdown();
     }
+    delete userDataSyncRuntime;
+    userDataSyncRuntime = nullptr;
+    delete accountSessionRuntime;
+    accountSessionRuntime = nullptr;
+    delete libraryUserDataCoordinator;
+    libraryUserDataCoordinator = nullptr;
 }
 
 PluginManager* QtMusic::pluginManager() const
@@ -383,6 +442,18 @@ void QtMusic::initPluginSystem()
         corePluginAdapter->registerHostCapability(
             PluginCapabilities::LanLibrary,
             dynamic_cast<QObject*>(lanLibraryService));
+    }
+    if (accountSessionRuntime)
+    {
+        corePluginAdapter->registerHostCapability(
+            PluginCapabilities::AccountSession,
+            accountSessionRuntime);
+    }
+    if (userDataSyncRuntime)
+    {
+        corePluginAdapter->registerHostCapability(
+            PluginCapabilities::UserDataSync,
+            userDataSyncRuntime);
     }
     if (corePluginAdapter->configManager())
     {

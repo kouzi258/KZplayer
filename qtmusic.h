@@ -42,9 +42,12 @@ class AudioOutputHotplugMonitor;
 class LibraryCore;
 class LibraryScanController;
 class LibraryPlaylistBridge;
+class LibraryUserDataCoordinator;
 class UserTaskRuntime;
 class ILanConnectionService;
 class ILanLibraryService;
+class AccountSessionRuntime;
+class UserDataSyncRuntime;
 namespace AudioAnalysis
 {
 class AudioAnalysisRuntime;
@@ -200,6 +203,9 @@ private:
 
 private:
     LibraryCore* libraryCore;
+    LibraryUserDataCoordinator* libraryUserDataCoordinator;
+    AccountSessionRuntime* accountSessionRuntime;
+    UserDataSyncRuntime* userDataSyncRuntime;
     UserTaskRuntime* userTaskRuntime;
     ILanConnectionService* lanConnectionService;
     ILanLibraryService* lanLibraryService;

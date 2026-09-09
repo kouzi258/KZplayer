@@ -18,6 +18,27 @@ public:
         const QString& mutationId,
         qint64 revision,
         QString* errorMessage = nullptr) const;
+    qint64 cursor(const QString& accountId, QString* errorMessage = nullptr) const;
+    int pendingCount(const QString& accountId, QString* errorMessage = nullptr) const;
+    QList<SyncedInboxMessage> inbox(
+        const QString& accountId,
+        QString* errorMessage = nullptr) const;
+    bool applyRemoteChanges(
+        const QString& accountId,
+        const QList<RemoteUserDataChange>& changes,
+        qint64 cursor,
+        bool resetProjection,
+        QString* errorMessage = nullptr) const;
+    bool replaceInboxMessages(
+        const QString& accountId,
+        const QList<SyncedInboxMessage>& messages,
+        qint64 revision,
+        QString* errorMessage = nullptr) const;
+    bool setInboxState(
+        const SyncedInboxMessage& message,
+        const QString& accountId,
+        qint64 baseRevision,
+        QString* errorMessage = nullptr) const;
 
     bool setFavorite(
         const QString& assetId,
@@ -27,6 +48,23 @@ public:
         QString* errorMessage = nullptr) const;
     bool createOrUpdatePlaylist(
         const LibraryPlaylist& playlist,
+        const QString& accountId,
+        qint64 baseRevision,
+        QString* errorMessage = nullptr) const;
+    bool deletePlaylist(
+        const QString& playlistId,
+        const QString& accountId,
+        qint64 baseRevision,
+        QString* errorMessage = nullptr) const;
+    bool addPlaylistItem(
+        const QString& playlistId,
+        const LibraryPlaylistItem& item,
+        const QString& accountId,
+        qint64 baseRevision,
+        QString* errorMessage = nullptr) const;
+    bool removePlaylistItem(
+        const QString& playlistId,
+        const QString& assetOrLegacyId,
         const QString& accountId,
         qint64 baseRevision,
         QString* errorMessage = nullptr) const;

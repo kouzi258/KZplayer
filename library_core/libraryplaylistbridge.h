@@ -6,6 +6,8 @@
 #include <QObject>
 
 class LibraryCore;
+class LibraryUserDataCoordinator;
+struct LibraryPlaylist;
 
 class LibraryPlaylistBridge final : public QObject, public IPlaylistLibrary
 {
@@ -14,6 +16,10 @@ class LibraryPlaylistBridge final : public QObject, public IPlaylistLibrary
 
 public:
     explicit LibraryPlaylistBridge(LibraryCore* libraryCore, QObject* parent = nullptr);
+    LibraryPlaylistBridge(
+        LibraryCore* libraryCore,
+        LibraryUserDataCoordinator* coordinator,
+        QObject* parent);
 
     QString lastError() const override;
     QList<PlaylistInfo> allPlaylists() const override;
@@ -30,7 +36,9 @@ public:
 
 private:
     QString id(int playlistId) const;
+    LibraryPlaylist playlist(int playlistId) const;
     LibraryCore* m_libraryCore = nullptr;
+    LibraryUserDataCoordinator* m_coordinator = nullptr;
     mutable QString m_lastError;
 };
 

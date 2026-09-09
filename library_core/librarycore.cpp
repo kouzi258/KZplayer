@@ -18,7 +18,7 @@
 
 namespace
 {
-constexpr int kSchemaVersion = 3;
+constexpr int kSchemaVersion = 4;
 constexpr int kFingerprintChunkSize = 64 * 1024;
 constexpr int kHistoryLimit = 500;
 
@@ -420,7 +420,9 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS inbox_projection ("
             "message_id TEXT NOT NULL, account_id TEXT NOT NULL, title TEXT NOT NULL,"
-            "body TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0,"
+            "body TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0,"
+            "is_archived INTEGER NOT NULL DEFAULT 0,is_deleted INTEGER NOT NULL DEFAULT 0,"
+            "revision INTEGER NOT NULL DEFAULT 0,"
             "updated_at TEXT NOT NULL, PRIMARY KEY(message_id, account_id))"),
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS local_visibility_overrides ("
@@ -555,6 +557,32 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
                                   QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
             && addColumnIfMissing(database, QStringLiteral("playback_history"),
                                   QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage);
+        if (!migrated)
+        {
+            return false;
+        }
+        QSqlQuery updateVersion(database);
+        updateVersion.prepare(QStringLiteral(
+            "UPDATE library_schema SET version=?, updated_at=? WHERE singleton_id=1"));
+        updateVersion.addBindValue(3);
+        updateVersion.addBindValue(nowUtc());
+        if (!updateVersion.exec())
+        {
+            *errorMessage = updateVersion.lastError().text();
+            return false;
+        }
+        version = 3;
+    }
+
+    if (version == 3)
+    {
+        const bool migrated =
+            addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                               QStringLiteral("is_archived"),
+                               QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                                  QStringLiteral("is_deleted"),
                                   QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage);
         if (!migrated)
         {

@@ -160,6 +160,13 @@ LanRequestContext AccountSessionRuntime::accountRequestContext() const
     return context;
 }
 
+QUrl AccountSessionRuntime::serverBaseUrl() const
+{
+    return baseUrl(m_credential.serverId.isEmpty()
+        ? m_snapshot.serverId
+        : m_credential.serverId);
+}
+
 bool AccountSessionRuntime::restore(const QString& serverId, QString* errorMessage)
 {
     if (!m_store)
