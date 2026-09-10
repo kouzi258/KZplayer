@@ -1,9 +1,13 @@
 {
   "id": "qt_music.upload",
   "name": "上传音乐",
-  "version": "0.1.0",
-  "description": "QtMusic music upload plugin.",
+  "version": "0.2.0",
+  "description": "Upload presentation backed by the host music upload capability.",
   "author": "QtMusic",
+  "capabilities": ["music.upload.ui"],
+  "requires": [
+    {"capability": "music.upload", "version": ">=1.0.0 <2.0.0"}
+  ],
   "defaultEnabled": false,
   "navigationPlacement": "hidden",
   "requiresSession": true

@@ -435,31 +435,31 @@ git commit -m "feat(client): add streamed host upload capability"
 - Consumes: `IMusicUploadService` from Task 5.
 - Produces: presentation-only upload selection, progress, cancellation, and result UI.
 
-- [ ] **Step 1: Write a fake-capability plugin test**
+- [x] **Step 1: Write a fake-capability plugin test**
 
 Verify selecting a path invokes `enqueue()`, progress renders from snapshots, cancellation invokes `cancel()`, and source files larger than the policy are rejected before enqueue without consuming quota.
 
-- [ ] **Step 2: Run and confirm the old plugin fails the new contract**
+- [x] **Step 2: Run and confirm the old plugin fails the new contract**
 
 Run: build and execute `QtMusicUploadPluginTest`.
 
 Expected: failure because the plugin still uses `IUserSessionService::token()` and its own network manager.
 
-- [ ] **Step 3: Remove direct transport and quota ownership**
+- [x] **Step 3: Remove direct transport and quota ownership**
 
 Delete token fields, `QNetworkAccessManager`, multipart byte-array construction, local QSettings quota accounting, and `QFile::readAll()`. Resolve only `PluginCapabilities::MusicUpload` from `IHostCapabilityProvider`.
 
-- [ ] **Step 4: Render server policy and host task snapshots**
+- [x] **Step 4: Render server policy and host task snapshots**
 
 Keep file choice, progress cards, cancellation, and local extension/size hints. Treat host snapshots as authoritative for accepted, failed, canceled, and pending-review states.
 
-- [ ] **Step 5: Build and test**
+- [x] **Step 5: Build and test**
 
 Run CTest for upload plugin, upload runtime, metadata, dependency resolver, and widget host.
 
 Expected: all pass; `rg -n "token\(|Authorization|readAll\(" plugins/upload` returns no matches.
 
-- [ ] **Step 6: Commit and stop for Checkpoint 2 review**
+- [x] **Step 6: Commit and stop for Checkpoint 2 review**
 
 ```bash
 git add plugins/upload tests/plugin_runtime/tst_uploadplugin.cpp CMakeLists.txt

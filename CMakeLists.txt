@@ -1430,23 +1430,25 @@ target_link_libraries(QtMusicThemeSwitcherPlugin
 
 target_include_directories(QtMusicThemeSwitcherPlugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
-add_library(QtMusicUploadPlugin SHARED
+set(QTMUSIC_UPLOAD_PLUGIN_SOURCES
     plugins/upload/uploadplugin.cpp
     plugins/upload/uploadplugin.h
     plugins/upload/uploadplugin.json
     plugins/upload/uploadmodulepage.cpp
     plugins/upload/uploadmodulepage.h
-    runtimeconfig.cpp
-    runtimeconfig.h
+    interface/IMusicUploadService.h
+    interface/IHostCapabilityProvider.h
+    interface/IPluginWidget.h
+    interface/IPluginWidgetPresentation.h
+    interface/PluginCapabilities.h
 )
+add_library(QtMusicUploadPlugin SHARED ${QTMUSIC_UPLOAD_PLUGIN_SOURCES})
 
 target_link_libraries(QtMusicUploadPlugin
     PRIVATE
         Qt::Core
         Qt::Gui
         Qt::Widgets
-        Qt::Network
-        QtMusicMediaCacheCore
 )
 
 target_include_directories(QtMusicUploadPlugin PRIVATE
@@ -1535,6 +1537,14 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     target_include_directories(QtMusicAdminPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicAdminPluginTest COMMAND QtMusicAdminPluginTest)
     set_tests_properties(QtMusicAdminPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(QtMusicUploadPluginTest
+        tests/plugin_runtime/tst_uploadplugin.cpp
+        ${QTMUSIC_UPLOAD_PLUGIN_SOURCES})
+    target_link_libraries(QtMusicUploadPluginTest PRIVATE Qt::Widgets Qt::Test)
+    target_include_directories(QtMusicUploadPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicUploadPluginTest COMMAND QtMusicUploadPluginTest)
+    set_tests_properties(QtMusicUploadPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 add_library(QtMusicLanLibraryPlugin SHARED
