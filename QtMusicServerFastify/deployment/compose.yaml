@@ -46,12 +46,15 @@ services:
       QTMUSIC_MYSQL_USER: qtmusic
       QTMUSIC_MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run start.sh or start.ps1 first}
       QTMUSIC_TRANSCODING_ENABLED: ${TRANSCODING_ENABLED:-false}
+      QTMUSIC_UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-209715200}
+      QTMUSIC_UPLOADS_PER_DAY: ${UPLOADS_PER_DAY:-5}
+      QTMUSIC_UPLOAD_EXTENSIONS: ${UPLOAD_EXTENSIONS:-.mp3,.flac,.wav,.m4a,.ogg,.aac,.wma}
     volumes:
       - server-data:/app/data
       - type: bind
         source: ${MUSIC_DIR:-./music}
         target: /app/data/music
-        read_only: true
+        read_only: false
         bind:
           create_host_path: false
     healthcheck:

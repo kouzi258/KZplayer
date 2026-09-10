@@ -42,7 +42,17 @@ Windows 路径使用 `MUSIC_DIR=D:/Music`。目录必须提前存在，文件/�
 UID 1000 读取/遍历。Docker Desktop 还需要允许目录共享；SELinux 主机需管理员设置
 适当的容器访问标签，不要用关闭 SELinux 或 `chmod -R 777` 解决。
 默认目录由 Linux 启动器以 755 创建，后来添加的文件仍需可读。
-音乐挂载为只读，上传进入数据卷中的 uploads，不会直接修改或自动发布到源曲库。
+音乐目录必须可写：上传先进入数据卷中的 `uploads` 隔离区，只有 owner/admin 批准后才会
+移动到音乐目录的 `approved/` 子目录。若只读挂载，批准会进入 `publishing_failed`，修复
+权限后可由管理员重试。不要用 `chmod -R 777`；只授予容器 UID 1000 所需的读写权限。
+
+可在 `.env` 设置服务端上传限制：
+
+```ini
+UPLOAD_MAX_BYTES=209715200
+UPLOADS_PER_DAY=5
+UPLOAD_EXTENSIONS=.mp3,.flac,.wav,.m4a,.ogg,.aac,.wma
+```
 
 `PUBLIC_BASE_URL` 应填写客户端可达的宿主机地址，不能填容器 IP，也不能给其他设备填
 localhost。未设置时的 localhost 默认值仅适合同机访问；外部连接/资源地址需按上面配置。
@@ -61,6 +71,17 @@ docker compose exec server node deployment/admin.mjs pairing-code
 3. 对照服务器证书指纹，再在客户端输入配对码。配对码 5 分钟有效、一次使用；重启失效。
 4. 配对同步完成后，可继续使用“局域网音乐”，或启用“音乐馆”插件浏览、搜索、播放和下载。
    两个页面使用同一份宿主连接状态；Range 分片读取、证书固定和缓存不会重复创建。
+
+## 上传审核
+
+客户端中的上传、站内信和服务器管理插件均默认禁用。普通账户按需启用上传和站内信；
+owner/admin 账户再启用服务器管理。上传成功只表示进入 `pending_review`。管理员批准后
+歌曲进入在线目录并可 Range 播放或下载；驳回会删除隔离文件，并把原因发送给上传者。
+上传接收和最终审核结果各发送一次站内信，客户端标题栏红点表示存在未读消息。
+
+`publishing_failed` 通常表示音乐目录不可写或目录索引失败；`rejecting_failed` 通常表示
+隔离文件无法删除。保留 `server-data` 和音乐目录原状，修复权限/空间后从管理插件重试。
+不要直接删除数据库行，否则会失去幂等操作和结果通知记录。
 
 音乐馆中的收藏按钮目前写入客户端“我喜欢”投影，尚不代表服务器账户级收藏同步完成。
 
@@ -98,7 +119,7 @@ Node 基础镜像更新可使用 `docker compose build --pull server` 后 `docke
 
 - `qtmusic_mysql-data`：账户、喜好、歌单关系等 MySQL 数据。
 - `qtmusic_server-data`：服务器 ID、TLS 私钥、配对设备、SQLite 曲库索引、上传、转码缓存。
-- `MUSIC_DIR`：宿主音乐目录，单独备份。
+- `MUSIC_DIR`：宿主音乐目录及 `approved/` 发布内容，必须可写并单独备份。
 - `.env`：数据库密码和部署设置，单独安全备份。
 
 默认 Compose 项目名为 qtmusic。不要随意改项目名，否则会使用另一组数据卷。

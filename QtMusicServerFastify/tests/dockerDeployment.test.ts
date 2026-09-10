@@ -82,7 +82,8 @@ test('deployment keeps data and administration out of the build and published po
   assert.match(compose, /condition: service_healthy/);
   assert.match(compose, /mysql-data:\/var\/lib\/mysql/);
   assert.match(compose, /server-data:\/app\/data/);
-  assert.match(compose, /read_only: true/);
+  assert.match(compose, /read_only: false/);
+  assert.match(compose, /QTMUSIC_UPLOAD_MAX_BYTES/);
   assert.match(compose, /QTMUSIC_MDNS_ENABLED: "false"/);
   const dockerfile = await source('Dockerfile');
   assert.match(dockerfile, /--frozen-lockfile/);

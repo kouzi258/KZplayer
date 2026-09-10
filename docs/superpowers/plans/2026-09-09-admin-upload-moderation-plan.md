@@ -576,7 +576,7 @@ git commit -m "refactor(plugin): render mailbox from host sync"
 - Consumes: all prior server modules and host capabilities.
 - Produces: verified old-route compatibility and new full workflow acceptance.
 
-- [ ] **Step 1: Write the end-to-end server test**
+- [x] **Step 1: Write the end-to-end server test**
 
 Start a temporary JSON-backed app, pair and sign in an account, upload a chunked MP3 fixture, sign in as owner, approve it, then assert:
 
@@ -592,21 +592,21 @@ uploader inbox contains upload_received and upload_approved exactly once
 
 Add a rejection branch that verifies the quarantine file is absent and one `upload_rejected` message contains the supplied reason.
 
-- [ ] **Step 2: Run and confirm failure before compatibility fixes**
+- [x] **Step 2: Run and confirm failure before compatibility fixes**
 
 Run: `pnpm exec tsx --test tests/uploadPublicationE2E.test.ts`
 
 Expected: at least one old route or publication assertion fails.
 
-- [ ] **Step 3: Make old routes delegate, not duplicate**
+- [x] **Step 3: Make old routes delegate, not duplicate**
 
 Keep `/upload` and `/inbox/pull` response shapes while routing them through authenticated intake and the shared inbox projection. Do not retain `AuthService` token lookup or trust query/header user IDs.
 
-- [ ] **Step 4: Document configuration and operational recovery**
+- [x] **Step 4: Document configuration and operational recovery**
 
 Document upload environment variables, quarantine/music directories, owner/admin review flow, retry states, red indicator, and Docker volume requirements. Mark upload/mailbox/admin plugins disabled by default and explain how an owner enables them.
 
-- [ ] **Step 5: Run complete acceptance**
+- [x] **Step 5: Run complete acceptance**
 
 Run:
 
@@ -620,10 +620,10 @@ git diff --check
 
 Expected: all tests and builds pass; no direct plugin token access remains; no build artifacts are staged.
 
-- [ ] **Step 6: Commit and stop for Checkpoint 3 review**
+- [x] **Step 6: Commit and stop for Checkpoint 3 review**
 
 ```bash
-git add QtMusicServerFastify/tests/uploadPublicationE2E.test.ts QtMusicServerFastify/src/modules/upload/uploadRoutes.ts QtMusicServerFastify/src/modules/inbox/inboxRoutes.ts README.md config.example.ini QtMusicServerFastify/deployment/README.md
+git add QtMusicServerFastify/tests/uploadPublicationE2E.test.ts QtMusicServerFastify/src/modules/inbox/inboxRoutes.ts QtMusicServerFastify/.env.example QtMusicServerFastify/deployment/.env.example QtMusicServerFastify/deployment/compose.yaml QtMusicServerFastify/tests/dockerDeployment.test.ts README.md config.example.ini QtMusicServerFastify/deployment/README.md
 git commit -m "test(upload): verify reviewed media publication"
 ```
 

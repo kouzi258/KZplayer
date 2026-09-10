@@ -17,7 +17,7 @@ QtMusic 是一个基于 Qt 6 Widgets 和 LibVLC 的本地优先音乐播放器�
 | HTTP 分片缓存、离线回退、下一首预取 | 可用 | 由宿主统一持有，插件不会创建第二套缓存 |
 | 局域网目录、配对、证书固定、Range 流媒体 | 自动验收通过 | `qt_music.lan_library` 默认启用；宿主持有连接、曲库、播放和缓存 |
 | 局域网 AAC 音质表征 | 可用 | 服务端按需生成 256/96 kbps M4A；未就绪时明确回退原文件 |
-| 上传、站内信 | 延期 | DLL 仍可构建，但默认禁用且不进入主导航 |
+| 上传、审核、站内信 | 可用 | 宿主负责流式上传与同步；三个 UI 插件默认禁用 |
 | 公网生产部署 | 实验性 | 可部署测试服务，不建议直接对公众开放 |
 
 架构范围和实施顺序以 [执行基线](docs/execution-baseline.md) 为准。
@@ -393,10 +393,28 @@ MailboxBaseUrl=https://music.example.com
 
 详细响应结构见 [网络 API 说明](docs/network-api-spec.md)。
 
-重要限制：当前在线插件把 `Authorization` 用作用户会话令牌，而新的 Fastify LAN
-服务把同一请求头用作设备令牌。两套身份尚未拆成独立请求头，因此不能只修改
-`MediaBaseUrl` 就把在线插件完整接到受保护的 Fastify 服务。正式接入应走后续 LAN
-资料库插件，或先完成设备凭据与用户凭据的双令牌协议。
+自托管 Fastify 服务应通过局域网连接完成设备配对，再登录账户。宿主统一附加设备或
+账户请求上下文；在线、上传、站内信和管理插件都不会读取或保存令牌。
+
+### 上传审核与站内信
+
+上传、站内信和服务器管理插件默认禁用。账户登录后，在插件管理中按需启用
+`qt_music.upload` 与 `qt_music.mailbox`；owner/admin 账户再启用 `qt_music.admin`。
+上传文件先流式写入服务器隔离目录，成功接收后状态为 `pending_review`，不会立即出现在
+音乐馆。管理员可试听、批准、驳回或重试失败操作；批准后文件移动到音乐目录的
+`approved/` 子目录并进入在线目录，驳回会删除隔离文件。接收、批准、驳回和处理失败
+都会产生幂等站内信，未读消息由标题栏红点提示。
+
+服务端限制由以下环境变量控制，客户端显示值只作提示：
+
+```dotenv
+QTMUSIC_UPLOAD_MAX_BYTES=209715200
+QTMUSIC_UPLOADS_PER_DAY=5
+QTMUSIC_UPLOAD_EXTENSIONS=.mp3,.flac,.wav,.m4a,.ogg,.aac,.wma
+```
+
+`publishing_failed` 和 `rejecting_failed` 会保留可恢复状态供管理员重试。执行恢复前先检查
+服务器日志、隔离目录和音乐目录权限，不要直接改数据库状态。
 
 ## 使用插件
 
@@ -422,6 +440,7 @@ MailboxBaseUrl=https://music.example.com
 | `qt_music.online_music` | 禁用 | 在线音乐 |
 | `qt_music.upload` | 禁用 | 隐藏，需登录 |
 | `qt_music.mailbox` | 禁用 | 隐藏，需登录 |
+| `qt_music.admin` | 禁用 | 我的音乐，仅 owner/admin |
 
 插件启用状态写入可执行文件目录的 `plugin_state.ini`，插件私有配置写入
 `plugin_config.ini`。热重载使用 `.plugin_cache` 的影子副本。排查插件行为时可以删除

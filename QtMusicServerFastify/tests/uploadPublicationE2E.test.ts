@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import { access, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { buildApp } from '../src/app.js';
+import { hashPassword } from '../src/security/passwordHasher.js';
+import { pairTestDevice } from './testDevice.js';
+
+type Runtime = Awaited<ReturnType<typeof buildApp>>;
+
+function multipart(filename: string, bytes: Buffer) {
+  const boundary = 'qtmusic-e2e-boundary';
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\n`
+    + 'Content-Type: audio/mpeg\r\n\r\n'
+  );
+  const body = Buffer.concat([head, bytes, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+async function login(runtime: Runtime, username: string, password: string, deviceId: string) {
+  const device = await pairTestDevice(runtime.app, runtime.pairing, deviceId);
+  const response = await runtime.app.inject({
+    method: 'POST', url: '/v1/session/login',
+    headers: { authorization: device }, payload: { username, password }
+  });
+  assert.equal(response.statusCode, 200);
+  return `Bearer ${response.json().payload.accessToken as string}`;
+}
+
+async function upload(runtime: Runtime, authorization: string, filename: string, bytes: Buffer) {
+  const form = multipart(filename, bytes);
+  const response = await runtime.app.inject({
+    method: 'POST', url: '/upload',
+    headers: { authorization, 'content-type': form.contentType }, payload: form.body
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(response.json().payload.status, 'pending_review');
+  return response.json().payload.upload_id as string;
+}
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), 'qtmusic-publication-e2e-'));
+  const previous = new Map<string, string | undefined>();
+  const values = {
+    QTMUSIC_DATA_DIR: root,
+    QTMUSIC_STORAGE_DRIVER: 'json',
+    QTMUSIC_CATALOG_RESCAN_SECONDS: '3600',
+    QTMUSIC_UPLOAD_MAX_BYTES: '1048576',
+    QTMUSIC_UPLOADS_PER_DAY: '20',
+    QTMUSIC_MDNS_ENABLED: 'false'
+  };
+  for (const [name, value] of Object.entries(values)) {
+    previous.set(name, process.env[name]);
+    process.env[name] = value;
+  }
+  const runtime = await buildApp();
+  await runtime.accounts.create({
+    userId: 'account-uploader', username: 'uploader',
+    passwordHash: await hashPassword('uploader-secret'), displayName: 'Uploader', role: 'user'
+  });
+  await runtime.accounts.create({
+    userId: 'account-owner', username: 'owner',
+    passwordHash: await hashPassword('owner-secret'), displayName: 'Owner', role: 'owner'
+  });
+  return {
+    ...runtime,
+    root,
+    async close() {
+      await runtime.app.close();
+      for (const [name, value] of previous) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+}
+
+test('reviewed upload publishes to catalog, Range stream, download, and inbox once', async () => {
+  const runtime = await fixture();
+  try {
+    const uploader = await login(runtime, 'uploader', 'uploader-secret', 'uploader-device');
+    const owner = await login(runtime, 'owner', 'owner-secret', 'owner-device');
+    const bytes = Buffer.from('ID3\x04\x00\x00qtmusic-reviewed-audio-fixture');
+    const uploadId = await upload(runtime, uploader, 'Artist - Accepted.mp3', bytes);
+
+    const denied = await runtime.app.inject({
+      method: 'GET', url: '/v1/admin/uploads', headers: { authorization: uploader }
+    });
+    assert.equal(denied.statusCode, 403);
+    const pending = await runtime.app.inject({
+      method: 'GET', url: '/v1/admin/uploads', headers: { authorization: owner }
+    });
+    assert.equal(pending.statusCode, 200);
+    assert.ok(pending.json().payload.uploads.some(
+      (item: { uploadId: string }) => item.uploadId === uploadId));
+
+    const approveRequest = {
+      method: 'POST' as const,
+      url: `/v1/admin/uploads/${uploadId}/approve`,
+      headers: { authorization: owner }, payload: { operationId: `approve-${uploadId}` }
+    };
+    const approved = await runtime.app.inject(approveRequest);
+    assert.equal(approved.statusCode, 200, approved.body);
+    assert.equal(approved.json().payload.status, 'approved');
+    const repeated = await runtime.app.inject(approveRequest);
+    assert.equal(repeated.statusCode, 200);
+    const mediaId = approved.json().payload.publishedMediaId as string;
+    assert.ok(mediaId);
+
+    const catalog = await runtime.app.inject({
+      method: 'GET', url: '/catalog/snapshot', headers: { authorization: uploader }
+    });
+    assert.equal(catalog.statusCode, 200);
+    assert.ok(catalog.json().payload.list.some(
+      (item: { music_id: string }) => item.music_id === mediaId));
+
+    const ranged = await runtime.app.inject({
+      method: 'GET', url: `/media/stream/${mediaId}`,
+      headers: { authorization: uploader, range: 'bytes=2-8' }
+    });
+    assert.equal(ranged.statusCode, 206);
+    assert.deepEqual(ranged.rawPayload, bytes.subarray(2, 9));
+    const downloaded = await runtime.app.inject({
+      method: 'GET', url: `/media/download/${mediaId}`,
+      headers: { authorization: uploader }
+    });
+    assert.equal(downloaded.statusCode, 200);
+    assert.deepEqual(downloaded.rawPayload, bytes);
+
+    const inbox = await runtime.app.inject({
+      method: 'GET', url: '/v1/inbox?limit=200', headers: { authorization: uploader }
+    });
+    const categories = inbox.json().payload.items.map(
+      (item: { category: string }) => item.category);
+    assert.equal(categories.filter((item: string) => item === 'upload_received').length, 1);
+    assert.equal(categories.filter((item: string) => item === 'upload_approved').length, 1);
+
+    const legacyInbox = await runtime.app.inject({
+      method: 'GET',
+      url: '/inbox/pull?client_id=e2e&user_id=account-owner',
+      headers: { authorization: uploader }
+    });
+    assert.equal(legacyInbox.statusCode, 200);
+    assert.deepEqual(
+      legacyInbox.json().payload.items.map((item: { category: string }) => item.category).sort(),
+      ['upload_approved', 'upload_received']
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+test('rejection removes quarantine bytes and notifies the uploader with reason once', async () => {
+  const runtime = await fixture();
+  try {
+    const uploader = await login(runtime, 'uploader', 'uploader-secret', 'reject-uploader');
+    const owner = await login(runtime, 'owner', 'owner-secret', 'reject-owner');
+    const uploadId = await upload(
+      runtime, uploader, 'Artist - Rejected.mp3', Buffer.from('ID3rejected-fixture'));
+    const row = (await runtime.app.qt.store.uploads()).find((item) => item.uploadId === uploadId);
+    assert.ok(row);
+    const quarantinePath = join(runtime.config.uploadDir, row.storedName);
+
+    const request = {
+      method: 'POST' as const,
+      url: `/v1/admin/uploads/${uploadId}/reject`,
+      headers: { authorization: owner },
+      payload: { operationId: `reject-${uploadId}`, reason: 'metadata mismatch' }
+    };
+    const rejected = await runtime.app.inject(request);
+    assert.equal(rejected.statusCode, 200, rejected.body);
+    assert.equal(rejected.json().payload.status, 'rejected');
+    assert.equal((await runtime.app.inject(request)).statusCode, 200);
+    await assert.rejects(access(quarantinePath));
+
+    const inbox = await runtime.app.inject({
+      method: 'GET', url: '/v1/inbox?limit=200', headers: { authorization: uploader }
+    });
+    const messages = inbox.json().payload.items.filter(
+      (item: { category: string }) => item.category === 'upload_rejected');
+    assert.equal(messages.length, 1);
+    assert.match(messages[0].body, /metadata mismatch/);
+  } finally {
+    await runtime.close();
+  }
+});
