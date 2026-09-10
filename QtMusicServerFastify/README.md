@@ -5,7 +5,8 @@
 For one-command server + MySQL deployment, run `sh start.sh` (Linux) or
 `powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1` (Windows) from
 `deployment/`. See [Docker deployment guide](deployment/README.md) for music mounts,
-pairing, persistence and maintenance. Docker runtime acceptance is still pending.
+   pairing, owner bootstrap, persistence, degraded mode and maintenance. Docker runtime
+   acceptance remains a release-host check because Docker is unavailable in this workspace.
 
 This is the more modular server version for the current QtMusic client. It uses Fastify + TypeScript because that gives the project a lightweight enterprise shape: plugins, schemas, lifecycle hooks, clear module registration, and low framework ceremony.
 
@@ -59,9 +60,9 @@ User-data tables:
 
 ```ini
 [Network]
-MediaBaseUrl=http://<server-host>:9001/media
-UploadUrl=http://<server-host>:9001/upload
-MailboxBaseUrl=http://<server-host>:9001
+  MediaBaseUrl=https://<server-host>:9001/media
+  UploadUrl=https://<server-host>:9001/upload
+  MailboxBaseUrl=https://<server-host>:9001
 ```
 
 ## Run
@@ -90,6 +91,7 @@ If pnpm runs inside a non-interactive automation shell and asks to purge `node_m
 
 ## Interfaces Implemented
 
+- `GET /health/live`
 - `GET /health`
 - `GET /catalog/snapshot`
 - `GET /catalog/changes?since=<revision>`
@@ -101,6 +103,7 @@ If pnpm runs inside a non-interactive automation shell and asks to purge `node_m
 - `GET /download/:musicId`
 - `POST /upload`
 - `GET /v1/inbox`
+- `POST /v1/admin/inbox`
 - `GET /themes`
 - `GET /themes/:themeKey/music`
 - `GET /tags`

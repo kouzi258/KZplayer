@@ -10,14 +10,17 @@ export async function adminRequest(command, deviceId, port = 9002) {
     return response;
   };
   if (command === 'devices') return (await (await request('/api/devices')).json()).payload;
-  if (command !== 'pairing-code' && command !== 'revoke') throw new Error('Use pairing-code, devices, revoke DEVICE_ID or identity');
+  if (!['bootstrap-code', 'pairing-code', 'revoke'].includes(command)) {
+    throw new Error('Use bootstrap-code, pairing-code, devices, revoke DEVICE_ID or identity');
+  }
   if (command === 'revoke' && !deviceId) throw new Error('A device ID is required');
   // Reuse the private admin page's CSRF contract; never expose a second admin listener.
   const page = await (await request('/')).text();
   const token = /const csrf=("[A-Za-z0-9_-]+");/.exec(page);
   if (!token) throw new Error('Admin page CSRF contract changed');
-  const path = command === 'pairing-code' ? '/api/pairing-code'
-    : `/api/devices/${encodeURIComponent(deviceId)}/revoke`;
+  const path = command === 'bootstrap-code' ? '/api/bootstrap-code'
+    : command === 'pairing-code' ? '/api/pairing-code'
+      : `/api/devices/${encodeURIComponent(deviceId)}/revoke`;
   return (await (await request(path, { method: 'POST',
     headers: { 'x-qtmusic-csrf': JSON.parse(token[1]) } })).json()).payload;
 }

@@ -11,6 +11,7 @@ import type { UserSyncService } from './modules/sync/userSyncService.js';
 import type { BootstrapService } from './modules/bootstrap/bootstrapService.js';
 import type { UploadIntakeService } from './modules/upload/uploadIntakeService.js';
 import type { UploadModerationService } from './modules/upload/uploadModerationService.js';
+import type { InboxService } from './modules/inbox/inboxService.js';
 
 export interface ServerContext {
   config: AppConfig;
@@ -25,6 +26,7 @@ export interface ServerContext {
   userSync: UserSyncService;
   uploadIntake: UploadIntakeService;
   uploadModeration: UploadModerationService;
+  inbox: InboxService;
   bootstrap?: BootstrapService;
 }
 

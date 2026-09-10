@@ -74,6 +74,15 @@ export class MySqlStore implements Store {
     return this.requirePool();
   }
 
+  async health(): Promise<boolean> {
+    try {
+      await this.requirePool().query({ sql: 'SELECT 1', timeout: 2000 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async read(): Promise<DatabaseShape> {
     const pool = this.requirePool();
     if (this.config.repairDanglingLinks) {

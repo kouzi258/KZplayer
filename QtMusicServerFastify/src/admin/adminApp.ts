@@ -7,6 +7,7 @@ import type { ServerIdentity } from '../security/securityTypes.js';
 import { adminPage } from './adminPage.js';
 import type { MediaRepresentation } from '../modules/representations/mediaRepresentation.js';
 import type { SessionService } from '../modules/session/sessionService.js';
+import type { BootstrapService } from '../modules/bootstrap/bootstrapService.js';
 
 export interface AdminContext {
   identity: ServerIdentity;
@@ -14,6 +15,7 @@ export interface AdminContext {
   pairing: PairingService;
   representations?: MediaRepresentation;
   sessions?: Pick<SessionService, 'revokeDevice'>;
+  bootstrap?: Pick<BootstrapService, 'takePreparedCode'>;
 }
 
 function isLoopback(address: string | undefined): boolean {
@@ -49,6 +51,13 @@ export function buildAdminApp(context: AdminContext) {
     })));
 
   app.post('/api/pairing-code', async () => ok(context.pairing.issueCode()));
+
+  app.post('/api/bootstrap-code', async (_request, reply) => {
+    const code = context.bootstrap?.takePreparedCode() ?? null;
+    return code
+      ? ok({ code })
+      : reply.code(404).send({ code: 404, message: 'no pending bootstrap code', payload: {} });
+  });
 
   app.get('/api/devices', async () => ok({ devices: await context.devices.list() }));
 

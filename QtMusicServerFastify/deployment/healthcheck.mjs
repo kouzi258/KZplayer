@@ -1,7 +1,7 @@
 import https from 'node:https';
 import { pathToFileURL } from 'node:url';
 
-export function probe(port = 9001) {
+export function probe(port = 9001, expectedStatus = 'ready') {
   return new Promise((resolve, reject) => {
     // Only this container-local self-signed certificate probe skips CA validation.
     const request = https.get({ hostname: '127.0.0.1', port, path: '/health',
@@ -15,10 +15,11 @@ export function probe(port = 9001) {
       response.on('end', () => {
         try {
           const result = JSON.parse(body);
-          if (response.statusCode !== 200 || result.code !== 0 || result.payload?.status !== 'alive') {
+          if (response.statusCode !== 200 || result.code !== 0
+              || result.payload?.status !== expectedStatus) {
             throw new Error('Server health check failed');
           }
-          resolve();
+          resolve(result.payload);
         } catch (error) { reject(error); }
       });
     });
@@ -28,5 +29,6 @@ export function probe(port = 9001) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  probe().catch((error) => { console.error(error.message); process.exitCode = 1; });
+  probe(Number(process.env.QTMUSIC_SERVER_PORT || 9001), process.argv[2] || 'ready')
+    .catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

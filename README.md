@@ -314,6 +314,10 @@ pnpm smoke:lan
 
 ### 远端服务器部署
 
+服务器和 MySQL 的一键 Docker 部署、首次 owner 创建、设备配对与撤销、备份以及
+MySQL 中断验收见 [部署指南](QtMusicServerFastify/deployment/README.md)。服务健康接口
+区分 `alive`、`ready` 和 `degraded`；数据库不可用时客户端继续本地播放并保留待同步操作。
+
 远端部署目前适合个人测试、VPN 或受控私网，不建议直接面向公网用户。推荐做法：
 
 1. 使用固定域名或固定 VPN 地址。
@@ -355,6 +359,7 @@ WantedBy=multi-user.target
 如果前面放反向代理，必须保证客户端看到的证书与服务端公布并固定的证书一致。
 当前更适合直接提供 TLS，或使用四层 TCP/TLS 透传；不要直接在普通 HTTP 反代层终止
 TLS，否则证书指纹固定会失配。
+当前版本不提供不安全 HTTP 开关，局域网连接同样需要显式核对证书指纹。
 
 需要持久化和备份的内容：
 

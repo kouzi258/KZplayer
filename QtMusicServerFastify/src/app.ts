@@ -107,7 +107,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   if (bootstrap) {
     const bootstrapCode = await bootstrap.prepare();
     if (bootstrapCode) {
-      app.log.warn({ bootstrapCode }, 'owner bootstrap code generated; this code is shown once');
+      app.log.warn('owner bootstrap is pending; retrieve its one-time code through the loopback admin command');
     }
   }
   const catalog = new DefaultMediaCatalog(
@@ -150,6 +150,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     userSync,
     uploadIntake,
     uploadModeration,
+    inbox,
     bootstrap
   }));
   app.addHook('onClose', async () => {
@@ -166,9 +167,27 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(requestAuthPlugin(sessions, devices));
   if (bootstrap) await app.register(bootstrapRoutes(bootstrap));
   await app.register(adminRoutes);
-  app.get('/health', {
+  app.get('/health/live', {
     config: { publicConnectionRoute: true }
   }, async () => ok({ status: 'alive' }));
+  app.get('/health', {
+    config: { publicConnectionRoute: true }
+  }, async () => {
+    const storageReady = await store.health();
+    const catalogStatus = catalog.status();
+    const catalogReadable = Boolean(catalogStatus.lastScanAt);
+    const ready = storageReady && catalogReadable;
+    return ok({
+      status: ready ? 'ready' : 'degraded',
+      alive: true,
+      ready,
+      degraded: !ready,
+      dependencies: {
+        storage: storageReady ? 'ready' : 'unavailable',
+        catalog: catalogReadable ? 'ready' : 'unavailable'
+      }
+    });
+  });
   await app.register(connectionRoutes);
   await app.register(sessionRoutes);
   await app.register(syncRoutes);
@@ -183,6 +202,6 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
 
   return {
     app, config, identity, devices, pairing, representations, accounts, sessions,
-    userSync, uploadIntake, uploadModeration, bootstrap
+    userSync, uploadIntake, uploadModeration, inbox, bootstrap
   };
 }

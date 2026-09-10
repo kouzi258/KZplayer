@@ -1,4 +1,6 @@
 import { stdin, stdout } from 'node:process';
+import https from 'node:https';
+import { readFile } from 'node:fs/promises';
 
 function options(argv) {
   const result = { command: argv[0] ?? '' };
@@ -51,6 +53,44 @@ async function readPassword() {
   });
 }
 
+async function createOwner(server, payload) {
+  const dataDir = process.env.QTMUSIC_DATA_DIR || '/app/data';
+  const certificatePath = process.env.QTMUSIC_TLS_CERT_PATH || `${dataDir}/tls/server-cert.pem`;
+  const ca = await readFile(certificatePath, 'utf8');
+  const target = new URL('/v1/bootstrap/owner', server);
+  if (target.protocol !== 'https:' || !['127.0.0.1', 'localhost', '::1'].includes(target.hostname)) {
+    throw new Error('bootstrap-owner must connect to the container-local HTTPS endpoint');
+  }
+  return new Promise((resolve, reject) => {
+    const request = https.request(target, {
+      method: 'POST',
+      ca,
+      checkServerIdentity: () => undefined,
+      headers: { 'content-type': 'application/json' },
+      timeout: 10_000
+    }, (response) => {
+      let text = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { text += chunk; });
+      response.on('end', () => {
+        try {
+          const body = JSON.parse(text);
+          if ((response.statusCode ?? 500) >= 400) {
+            reject(new Error(body.message ?? `HTTP ${response.statusCode}`));
+          } else {
+            resolve(body);
+          }
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+    request.on('timeout', () => request.destroy(new Error('Bootstrap request timed out')));
+    request.on('error', reject);
+    request.end(JSON.stringify(payload));
+  });
+}
+
 async function main() {
   const args = options(process.argv.slice(2));
   if (args.command !== 'bootstrap-owner') {
@@ -60,19 +100,12 @@ async function main() {
     if (!args[required]) throw new Error(`Missing --${required}`);
   }
   const password = await readPassword();
-  const response = await fetch(new URL('/v1/bootstrap/owner', args.server), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      code: args.code,
-      username: args.username,
-      displayName: args['display-name'],
-      password
-    }),
-    signal: AbortSignal.timeout(10_000)
+  const body = await createOwner(args.server, {
+    code: args.code,
+    username: args.username,
+    displayName: args['display-name'],
+    password
   });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.message ?? `HTTP ${response.status}`);
   stdout.write(`${JSON.stringify(body.payload, null, 2)}\n`);
 }
 

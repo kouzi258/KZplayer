@@ -2,13 +2,14 @@ import { buildApp } from './app.js';
 import { buildAdminApp } from './admin/adminApp.js';
 import { MdnsPublisher } from './discovery/mdnsPublisher.js';
 
-const { app, config, identity, devices, pairing, representations, sessions } = await buildApp();
+const { app, config, identity, devices, pairing, representations, sessions, bootstrap } = await buildApp();
 const { app: adminApp } = buildAdminApp({
   identity,
   devices,
   pairing,
   representations,
-  sessions
+  sessions,
+  bootstrap
 });
 const mdns = new MdnsPublisher({
   identity,

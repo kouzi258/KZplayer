@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
+import { Type } from '@sinclair/typebox';
 import { ok } from '../../core/envelope.js';
 import { UploadModerationError } from '../upload/uploadModerationService.js';
 
@@ -53,6 +54,33 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       disabled: account.disabledAt !== null
     }));
     return ok({ users });
+  });
+
+  app.post('/v1/admin/inbox', {
+    schema: { body: Type.Object({
+      userId: Type.String({ minLength: 1, maxLength: 128 }),
+      subject: Type.String({ minLength: 1, maxLength: 255 }),
+      body: Type.String({ minLength: 1, maxLength: 8192 }),
+      category: Type.Optional(Type.String({ minLength: 1, maxLength: 64 }))
+    }) }
+  }, async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const body = request.body as {
+      userId: string;
+      subject: string;
+      body: string;
+      category?: string;
+    };
+    if (!await app.qt.accounts.findById(body.userId)) {
+      return reply.code(404).send({ code: 404, message: 'account not found', payload: {} });
+    }
+    await app.qt.inbox.createPrivate(
+      body.userId,
+      body.subject,
+      body.body,
+      body.category ?? 'notice'
+    );
+    return ok({ sent: true });
   });
 
   app.get('/v1/admin/devices', async (request, reply) => {

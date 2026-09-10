@@ -18,13 +18,22 @@ test('container administration uses existing loopback pairing and revocation rou
   const root = await mkdtemp(join(tmpdir(), 'qtmusic-docker-admin-'));
   const devices = new SqliteDeviceRepository(join(root, 'devices.db'));
   const pairing = new PairingService(devices, { protocolVersion: 1 });
-  const { app } = buildAdminApp({ devices, pairing, identity: {
+  let bootstrapCode: string | null = '12345678';
+  const { app } = buildAdminApp({ devices, pairing, bootstrap: {
+    takePreparedCode: () => {
+      const code = bootstrapCode;
+      bootstrapCode = null;
+      return code;
+    }
+  }, identity: {
     serverId: 'test', displayName: 'Docker test', certificatePem: '', privateKeyPem: '',
     fingerprintSha256: 'aa:bb'
   } });
   try {
     const address = await app.listen({ host: '127.0.0.1', port: 0 });
     const port = Number(new URL(address).port);
+    assert.deepEqual(await adminRequest('bootstrap-code', undefined, port), { code: '12345678' });
+    await assert.rejects(adminRequest('bootstrap-code', undefined, port), /HTTP 404/);
     const result = await adminRequest('pairing-code', undefined, port);
     assert.match(result.code, /^\d{6}$/);
     const paired = await pairing.claim({ code: result.code, deviceId: 'container-test',
@@ -35,7 +44,7 @@ test('container administration uses existing loopback pairing and revocation rou
     assert.equal((await adminRequest('revoke', 'container-test', port)).revoked, true);
     assert.equal(await devices.authenticate(paired.token, Date.now()), null);
     await assert.rejects(adminRequest('revoke', undefined, port), /device ID/);
-    await assert.rejects(adminRequest('unknown', undefined, port), /Use pairing-code/);
+    await assert.rejects(adminRequest('unknown', undefined, port), /Use bootstrap-code/);
   } finally {
     await app.close();
     await devices.close();
@@ -43,12 +52,12 @@ test('container administration uses existing loopback pairing and revocation rou
   }
 });
 
-test('container probe checks HTTPS status and envelope and rejects connection failure', async () => {
+test('container probe requires ready health and rejects degraded dependencies', async () => {
   const root = await mkdtemp(join(tmpdir(), 'qtmusic-docker-health-'));
   const identity = await loadOrCreateServerIdentity({ serverIdPath: join(root, 'id'),
     certificatePath: join(root, 'cert.pem'), privateKeyPath: join(root, 'key.pem'), displayName: 'Test' });
   let status = 200;
-  let body = JSON.stringify({ code: 0, payload: { status: 'alive' } });
+  let body = JSON.stringify({ code: 0, payload: { status: 'ready' } });
   const server = https.createServer({ cert: identity.certificatePem, key: identity.privateKeyPem }, (req, res) => {
     assert.equal(req.url, '/health');
     res.writeHead(status).end(body);
@@ -58,7 +67,10 @@ test('container probe checks HTTPS status and envelope and rejects connection fa
     await once(server, 'listening');
     const address = server.address();
     assert.ok(address && typeof address !== 'string');
-    await probe(address.port);
+    const ready = await probe(address.port) as { status: string };
+    assert.equal(ready.status, 'ready');
+    body = JSON.stringify({ code: 0, payload: { status: 'degraded' } });
+    await assert.rejects(probe(address.port));
     status = 503;
     await assert.rejects(probe(address.port));
     status = 200;
@@ -92,6 +104,16 @@ test('deployment keeps data and administration out of the build and published po
   const ignore = await source('.dockerignore');
   assert.ok(ignore.startsWith('**\n'));
   assert.doesNotMatch(ignore, /!.*(?:\.env|data\/|music\/|node_modules)/);
+  const appSource = await source('src/app.ts');
+  assert.doesNotMatch(appSource, /app\.log\.[^(]+\([^\n]*bootstrapCode/);
+  const interruption = await source('deployment/mysql-interruption.mjs');
+  assert.match(interruption, /pause', 'mysql/);
+  assert.match(interruption, /unpause', 'mysql/);
+  assert.match(interruption, /Container logs contain a database secret/);
+  const bootstrapCli = await source('deployment/admin-cli.mjs');
+  assert.match(bootstrapCli, /server-cert\.pem/);
+  assert.match(bootstrapCli, /ca,/);
+  assert.doesNotMatch(bootstrapCli, /NODE_TLS_REJECT_UNAUTHORIZED|rejectUnauthorized:\s*false/);
   for (const launcher of ['deployment/start.sh', 'deployment/start.ps1']) {
     const script = await source(launcher);
     assert.match(script, /--wait --wait-timeout 300/);

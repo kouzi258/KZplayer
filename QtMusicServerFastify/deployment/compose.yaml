@@ -58,7 +58,7 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      test: [CMD, node, deployment/healthcheck.mjs]
+      test: [CMD, node, deployment/healthcheck.mjs, ready]
       interval: 15s
       timeout: 8s
       retries: 10

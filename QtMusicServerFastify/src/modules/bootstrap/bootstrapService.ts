@@ -13,6 +13,8 @@ const codeHashOptions = {
 } as const;
 
 export class BootstrapService {
+  private preparedCode: string | null = null;
+
   constructor(
     private readonly repository: BootstrapRepository,
     private readonly options: { maxAttempts: number; blockMs: number }
@@ -21,7 +23,14 @@ export class BootstrapService {
   async prepare(): Promise<string | null> {
     const code = String(randomInt(0, 100_000_000)).padStart(8, '0');
     const digest = await argon2.hash(code, codeHashOptions);
-    return await this.repository.initializeCode(digest, Date.now()) ? code : null;
+    this.preparedCode = await this.repository.initializeCode(digest, Date.now()) ? code : null;
+    return this.preparedCode;
+  }
+
+  takePreparedCode(): string | null {
+    const code = this.preparedCode;
+    this.preparedCode = null;
+    return code;
   }
 
   async status() {

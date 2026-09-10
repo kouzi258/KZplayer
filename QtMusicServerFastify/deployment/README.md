@@ -60,6 +60,18 @@ localhost。未设置时的 localhost 默认值仅适合同机访问；外部连
 
 ## 客户端连接
 
+首次启动先在服务器终端读取一次性管理员引导码，并创建唯一 owner：
+
+```sh
+docker compose exec server node deployment/admin.mjs bootstrap-code
+printf '%s\n' '至少10位的管理员密码' | docker compose exec -T server \
+  node deployment/admin-cli.mjs bootstrap-owner \
+  --server https://127.0.0.1:9001 --code 上一步的8位代码 --username owner
+```
+
+引导码只从容器内回环管理端返回一次，不写入服务器日志。交互式终端可省略 `printf`，
+密码会通过隐藏输入读取。owner 创建后，其他设备使用客户端账户页登录。
+
 1. 在客户端启用“局域网音乐”插件，手动添加 `https://服务器局域网IP:9001`。
 2. 在服务器终端（本目录）执行：
 
@@ -83,10 +95,13 @@ owner/admin 账户再启用服务器管理。上传成功只表示进入 `pendin
 隔离文件无法删除。保留 `server-data` 和音乐目录原状，修复权限/空间后从管理插件重试。
 不要直接删除数据库行，否则会失去幂等操作和结果通知记录。
 
-音乐馆中的收藏按钮目前写入客户端“我喜欢”投影，尚不代表服务器账户级收藏同步完成。
+音乐馆中的收藏按钮先写入客户端“我喜欢”投影；登录后由宿主同步能力上传，并在同一账户
+的其他设备取并集。离线操作保存在本地 SQLite，恢复连接后重放。
 
 证书为服务器自动生成的自签名证书，保存在持久卷。**不要在客户端关闭证书验证**。
 容器内部健康探测只对固定回环地址跳过 CA 检查，不会改变客户端 TLS 行为。
+当前版本没有不安全 HTTP 模式；受控局域网也必须显式核对并固定证书指纹。公网部署应
+使用真实证书或四层 TLS 透传，不能在会替换客户端所见证书的普通 HTTP 反代层终止 TLS。
 默认 Docker 网桥不启用 mDNS，不能保证自动发现；无需开放 UDP 5353。
 
 管理页仍在容器内 `127.0.0.1:9002`，宿主浏览器不能直接访问，属于刻意保留的安全边界。
@@ -96,6 +111,8 @@ owner/admin 账户再启用服务器管理。上传成功只表示进入 `pendin
 docker compose exec server node deployment/admin.mjs devices
 docker compose exec server node deployment/admin.mjs revoke DEVICE_ID
 ```
+
+`revoke` 只撤销指定设备以及绑定到该设备的账户会话，不会让其他设备退出。
 
 远端 Linux 服务器先用 SSH 登录，再执行上述命令。仅向可信网络开放 TCP 9001；
 MySQL 3306、管理页 9002 均未映射。默认服务端口绑定所有宿主接口，因此不要直接将此
@@ -132,17 +149,23 @@ Node 基础镜像更新可使用 `docker compose build --pull server` 后 `docke
 
 日志单个文件限制 10 MB、保留 3 个。镜像包含 FFmpeg/ffprobe，转码默认关闭；设
 `TRANSCODING_ENABLED=true` 后仍由现有转码模块管理配额、并发和缓存清理。
-服务器 `/health` 是应用存活检查；MySQL 有独立的真实 SQL 健康检查，不是全链路播放验收。
+`/health/live` 只报告进程 `alive`；`/health` 会探测 MySQL 与 SQLite 曲库，返回
+`ready` 或 `degraded`。Compose 仅把 `ready` 视为健康。MySQL 暂停时曲库 SQLite
+快照仍可用，但账户相关操作暂不可用；客户端会保留待同步队列，数据库恢复后重新同步。
 
 ## 验证与限制
 
 ```sh
 docker compose config --quiet
 docker compose exec server node deployment/healthcheck.mjs
+node mysql-interruption.mjs
 ```
 
-提交时已提供管理命令与真实回环管理接口的集成测试、HTTPS 健康探测测试、部署文件约束测试。
-当前开发环境未安装 Docker，**尚未实际执行容器镜像构建、MySQL 容器启动及跨机播放验收**。
+`mysql-interruption.mjs` 会暂停并恢复 MySQL，验证 `degraded -> ready`、曲库可读状态及
+容器日志脱敏；应在临时或维护窗口执行。
+
+提交时已提供管理命令、双设备同步、SQLite 重启恢复、HTTPS 健康探测和部署约束测试。
+当前开发环境未安装 Docker，**尚未实际执行容器镜像构建、MySQL 中断脚本及跨机播放验收**。
 部署后需验收：首次启动、配对与播放、重启身份不变、音乐增删扫描、MySQL/服务器重启恢复。
 不要将静态检查通过理解为已经完成 Docker 运行验收。
 

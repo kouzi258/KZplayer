@@ -24,6 +24,15 @@ export class JsonFileStore implements Store {
 
   constructor(private readonly filePath: string) {}
 
+  async health(): Promise<boolean> {
+    try {
+      await this.read();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async read(): Promise<DatabaseShape> {
     try {
       const text = await readFile(this.filePath, 'utf8');

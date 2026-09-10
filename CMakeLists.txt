@@ -890,6 +890,16 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_test(NAME QtMusicUserDataSyncRuntimeTest
         COMMAND QtMusicUserDataSyncRuntimeTest)
 
+    qt_add_executable(QtMusicAccountSyncEndToEndTest
+        tests/account_sync/tst_accountsynce2e.cpp)
+    target_link_libraries(QtMusicAccountSyncEndToEndTest
+        PRIVATE Qt::Core Qt::Network Qt::Sql Qt::Test
+                QtMusicAccountSyncCore QtMusicLibraryCore)
+    target_include_directories(QtMusicAccountSyncEndToEndTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicAccountSyncEndToEndTest
+        COMMAND QtMusicAccountSyncEndToEndTest)
+
     qt_add_executable(QtMusicMusicUploadRuntimeTest
         tests/account_sync/tst_musicuploadruntime.cpp)
     target_link_libraries(QtMusicMusicUploadRuntimeTest

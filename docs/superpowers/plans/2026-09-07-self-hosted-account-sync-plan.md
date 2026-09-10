@@ -1057,7 +1057,7 @@ git commit -m "refactor(auth): remove legacy account and inbox paths"
 - Consumes: the completed server and client account-sync vertical slice.
 - Produces: documented one-command deployment and release acceptance evidence.
 
-- [ ] **Step 1: Add two-device acceptance test**
+- [x] **Step 1: Add two-device acceptance test**
 
 ```ts
 test('two paired devices converge after offline favorite and playlist edits', async () => {
@@ -1086,15 +1086,15 @@ and assert that the pending mutation is acknowledged and the projected favorite
 remains visible. This verifies restart durability rather than duplicating the
 server's two-device protocol test.
 
-- [ ] **Step 2: Add MySQL interruption and secret-redaction checks**
+- [x] **Step 2: Add MySQL interruption and secret-redaction checks**
 
 Pause MySQL after a client queues a mutation, verify media catalog health remains degraded-readable, restore MySQL, and verify the mutation converges. Scan container logs for bearer values, passwords, and bootstrap codes.
 
-- [ ] **Step 3: Update Docker health and documentation**
+- [x] **Step 3: Update Docker health and documentation**
 
 Health output distinguishes `alive`, `degraded`, and `ready`. Document bootstrap-code retrieval, owner creation, pairing, login, single-device revoke, backup, TLS proxying, and insecure-LAN opt-in.
 
-- [ ] **Step 4: Run complete automated acceptance**
+- [x] **Step 4: Run complete automated acceptance**
 
 Run: `cd QtMusicServerFastify; pnpm test; pnpm build; pnpm check:architecture`
 
@@ -1104,7 +1104,12 @@ When Docker is available, run: `cd QtMusicServerFastify; docker compose -f deplo
 
 Expected: all unit/integration tests pass; Docker reports ready; the client remains locally usable while server or MySQL is unavailable.
 
-- [ ] **Step 5: Record stage completion and commit**
+Local result (2026-09-10): server 61/61 and Qt 55/55 passed; TypeScript build,
+architecture checks, and the Release client/plugin link passed. Docker was not
+installed on the verification host, so Compose startup, MySQL pause/recovery,
+and cross-device black-box checks remain mandatory release-host gates.
+
+- [x] **Step 5: Record stage completion and commit**
 
 Update Stage 7 in `docs/execution-baseline.md` with exact automated and manual checks performed.
 
