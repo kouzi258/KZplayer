@@ -995,7 +995,7 @@ git commit -m "feat(plugin): add self-hosted server administration"
 - Consumes: v1 session/sync services and host capabilities from Tasks 3 through 10.
 - Produces: one account path and one client user-data projection.
 
-- [ ] **Step 1: Extend architecture guard with forbidden patterns**
+- [x] **Step 1: Extend architecture guard with forbidden patterns**
 
 ```cmake
 assert_tree_no_match("plugins" "CREATE[ \\t\\r\\n]+TABLE[ \\t\\r\\n]+IF[ \\t\\r\\n]+NOT[ \\t\\r\\n]+EXISTS[ \\t\\r\\n]+inbox_messages")
@@ -1008,25 +1008,25 @@ Add the two small reusable guard helpers to the existing baseline script before
 adding the assertions; both helpers must normalize relative paths and report the
 matching file in the fatal error.
 
-- [ ] **Step 2: Run guard and verify failure**
+- [x] **Step 2: Run guard and verify failure**
 
 Run: `ctest --test-dir build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release -R QtMusicExecutionBaselineCheck --output-on-failure`
 
 Expected: FAIL on the current plugin-local inbox database and legacy token persistence.
 
-- [ ] **Step 3: Remove legacy WebSocket registration and token interpretation**
+- [x] **Step 3: Remove legacy WebSocket registration and token interpretation**
 
 Delete `auth.register` and old `auth.login` handling after the online plugin uses v1 sessions. Keep unrelated WebSocket events only if they have an active consumer.
 
-- [ ] **Step 4: Convert mailbox to a synchronized projection view**
+- [x] **Step 4: Convert mailbox to a synchronized projection view**
 
 The mailbox plugin reads the host user-data capability and sends read/archive intent through it. Remove `inbox.db`, `client_id`, `user_id`, and username-based recipient requests.
 
-- [ ] **Step 5: Remove plaintext remembered account tokens**
+- [x] **Step 5: Remove plaintext remembered account tokens**
 
 Retain only non-secret display metadata where still needed. Refresh credentials remain in `AccountCredentialStore`; access tokens stay in memory.
 
-- [ ] **Step 6: Run full client and server verification**
+- [x] **Step 6: Run full client and server verification**
 
 Run: `cd QtMusicServerFastify; pnpm test; pnpm build; pnpm check:architecture`
 
@@ -1034,7 +1034,7 @@ Run: `cmake --build build/Desktop_Qt_6_9_3_MSVC2022_64bit-Release; ctest --test-
 
 Expected: all checks pass and searches find no legacy account-token or plugin-local inbox persistence.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```powershell
 git add -A QtMusicServerFastify qtmusic_auth.cpp authsession.* usersessionservice.* plugins/mailbox CMakeLists.txt scripts/check_execution_baseline.cmake

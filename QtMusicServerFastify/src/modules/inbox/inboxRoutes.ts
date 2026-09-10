@@ -20,8 +20,7 @@ export const inboxRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/v1/inbox', {
     schema: { querystring: Type.Object({
-      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, default: 20 })),
-      user_id: Type.Optional(Type.String())
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, default: 20 }))
     }) }
   }, async (request, reply) => {
     const userId = accountId(request, reply);
@@ -87,20 +86,4 @@ export const inboxRoutes: FastifyPluginAsync = async (app) => {
   app.delete('/v1/inbox/:messageId', { schema: { body: stateBody } },
     (request, reply) => updateState(request, reply, 'deletedAtMs'));
 
-  app.get('/inbox/pull', {
-    schema: {
-      querystring: Type.Object({
-        client_id: Type.String(),
-        user_id: Type.Optional(Type.String()),
-        username: Type.Optional(Type.String()),
-        limit: Type.Optional(Type.Number({ default: 20 }))
-      })
-    }
-  }, async (request, reply) => {
-    const userId = accountId(request, reply);
-    if (!userId) return reply;
-    const query = request.query as { limit?: number };
-    const rows = await inbox.pull(userId, query.limit ?? 20);
-    return ok({ items: rows.map((row) => inbox.payload(row)) });
-  });
 };

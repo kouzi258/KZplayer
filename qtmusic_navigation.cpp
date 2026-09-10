@@ -241,7 +241,7 @@ void QtMusic::connectSignalAndSlots()
 
 void QtMusic::updateBtformAnimal()
 {
-    if (authMode || !currentPage)
+    if (!currentPage)
     {
         const QList<BtForm*> btForms = this->findChildren<BtForm*>();
         for (auto btForm : btForms)
@@ -277,14 +277,6 @@ void QtMusic::updateBtformAnimal()
 
 void QtMusic::onQtMusicQuit()
 {
-
-#ifdef HAVE_WEBSOCKETS
-    if (wsClient)
-    {
-        wsClient->stop();
-    }
-#endif
-
     if (!libraryCore)
     {
         musicList.writeToDB();
@@ -391,12 +383,6 @@ void QtMusic::showDownloadPage()
 {
     if (!downloadPage)
     {
-        return;
-    }
-
-    if (networkFeaturesEnabled() && !isUserLoggedIn())
-    {
-        promptLoginRequired(tr("下载"));
         return;
     }
 
@@ -527,11 +513,6 @@ void QtMusic::onPlaylistPluginPlayRequested(const QString& eventType, const QVar
 
 void QtMusic::onBtFormClick(int pageId)
 {
-    if (authMode)
-    {
-        return;
-    }
-
     if (!networkFeaturesEnabled()
         && (pageId == 0 || pageId == 1 || pageId == 2))
     {
@@ -585,6 +566,13 @@ void QtMusic::onBtFormClick(int pageId)
     {
         refreshLikePage();
     }
+}
+
+void QtMusic::showMainPage()
+{
+    currentPage = ui->localPage;
+    ui->stackedWidget->setCurrentWidget(ui->localPage);
+    updateBtformAnimal();
 }
 
 

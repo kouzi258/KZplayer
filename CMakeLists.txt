@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 3.19)
 project(QtMusic LANGUAGES CXX)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets LinguistTools Sql Network)
-find_package(Qt6WebSockets QUIET)
 find_package(Qt6 6.5 QUIET COMPONENTS Multimedia)
 include(CTest)
 if(BUILD_TESTING)
@@ -16,13 +15,6 @@ if(BUILD_TESTING)
 endif()
 if(BUILD_TESTING)
     find_package(Qt6 6.5 QUIET COMPONENTS Test)
-endif()
-
-if(NOT Qt6WebSockets_FOUND)
-    message(WARNING "Qt6WebSockets not found - WebSocket features will be unavailable")
-    set(HAVE_WEBSOCKETS FALSE)
-else()
-    set(HAVE_WEBSOCKETS TRUE)
 endif()
 
 # Try to find VLC-Qt (wrapper for libVLC). On Windows you may need to install/build VLC-Qt
@@ -343,12 +335,6 @@ target_include_directories(QtMusicStyleRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DI
 
 set(SOURCES
     main.cpp
-    authmessages.cpp
-    authmessages.h
-    authsession.cpp
-    authsession.h
-    usersessionservice.cpp
-    usersessionservice.h
     playablemedia.h
     playbackbackend.h
     vlcplaybackbackend.cpp
@@ -452,7 +438,6 @@ set(SOURCES
     qtmusicshell.cpp
     qtmusicshell.h
     qtmusic_helpers.h
-    qtmusic_auth.cpp
     qtmusic_favorites.cpp
     qtmusic_library.cpp
     qtmusic_navigation.cpp
@@ -483,15 +468,12 @@ set(SOURCES
     recboxitem.h
     volumetool.cpp
     volumetool.h
-    websocketprotocol.cpp
-    websocketprotocol.h
     musicslider.cpp
     musicslider.h
     listitembox.cpp
     listitembox.h
     interface/PluginEvents.h
     interface/PluginCapabilities.h
-    interface/IUserSessionService.h
     interface/HostMediaTrack.h
     interface/IHostMediaActions.h
     interface/IHostCapabilityProvider.h
@@ -500,14 +482,6 @@ set(SOURCES
     interface/IPluginWidgetPresentation.h
     interface/IPluginLifecycleParticipant.h
 )
-
-# Only include WebSocket client if Qt6WebSockets is available
-if(HAVE_WEBSOCKETS)
-    list(APPEND SOURCES
-        wsclient.cpp
-        wsclient.h
-    )
-endif()
 
 qt_add_executable(QtMusic
     WIN32 MACOSX_BUNDLE
@@ -1377,11 +1351,6 @@ elseif(BUILD_TESTING)
     message(WARNING
         "Qt6::Test not found - media cache tests are unavailable"
     )
-endif()
-
-if(HAVE_WEBSOCKETS)
-    target_compile_definitions(QtMusic PRIVATE HAVE_WEBSOCKETS)
-    target_link_libraries(QtMusic PRIVATE Qt::WebSockets)
 endif()
 
 if(TARGET Qt6::Multimedia)

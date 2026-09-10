@@ -10,9 +10,7 @@
 - **Plugin hot reload watcher**: The Plugin Runtime's internal module that owns filesystem watching for plugin directories and loaded plugin binaries.
 - **Plugin dependency resolver**: The Plugin Runtime's internal module for deriving plugin load order and reverse-dependent shutdown/reload order from declared dependencies.
 - **Playlist plugin messages**: The contract module that creates and parses EventBus payloads shared by the host and playlist UI plugin.
-- **Auth session**: The module that owns current login identity, remembered-login persistence, and login-name lookup for QtMusic network features.
-- **Auth messages**: The module that names authentication/favorite WebSocket message types and creates/parses their business payloads.
-- **WebSocket protocol**: The module that creates outbound WebSocket request envelopes and parses inbound response envelopes.
+- **Account session capability**: The host-owned, device-bound account login and refresh lifecycle exposed to plugins without exposing credentials.
 - **Plugin info snapshot**: Read-only public information about a plugin that can be shown in UI or logs without exposing runtime internals.
 - **Plugin runtime record**: Internal Plugin Runtime state that may hold loader objects, plugin instances, cache paths, and lifecycle bookkeeping.
 - **Plugin admin model**: The admin-facing module that converts Plugin Runtime snapshots and lifecycle actions into table rows, summaries, and action results for management UI adapters.
@@ -22,7 +20,7 @@
 - **Plugin event bus**: The core facilities module that owns plugin event subscription, delivery, duplicate suppression, and receiver cleanup.
 - **Plugin config manager**: The core facilities module that owns plugin configuration values, groups, persistence, and change watchers.
 - **Host UI frame**: The permanent QtMusic shell that owns global navigation, playback controls, and the page container while feature UI moves into UI plugins.
-- **Server playlist module**: The Fastify server module that owns remote playlist metadata, playlist-song links, and playlist WebSocket/HTTP payloads for playlist UI plugins.
+- **Server playlist module**: The Fastify server projection that reads account-scoped playlist state produced by the synchronization module.
 - **Playback Queue**: The client-side module that owns the ordered songs currently loaded into the player and exposes the current playback item to UI, history, lyrics, and playlist adapters.
 - **Playback History**: The client-side module that records the current Playback Queue item into the recent-played library and refreshes the recent page.
 - **Theme Context**: The host-side module that exposes the current theme snapshot, token values, QSS rendering, persistence, and plugin widget refresh behavior.

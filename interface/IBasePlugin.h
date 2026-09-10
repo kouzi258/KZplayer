@@ -8,7 +8,6 @@
 #include "ILogManager.h"
 #include "IHttpClientManager.h"
 #include "IThemeManager.h"
-#include "IUserSessionService.h"
 #include "IHostMediaActions.h"
 #include <QString>
 #include <QStringList>
@@ -56,8 +55,6 @@ public:
 
 
     virtual IThemeManager *themeManager() const = 0;
-
-    virtual IUserSessionService *userSessionService() const { return nullptr; }
 
     virtual IHostMediaActions *hostMediaActions() const { return nullptr; }
 

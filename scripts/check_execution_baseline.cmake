@@ -8,6 +8,54 @@ cmake_path(ABSOLUTE_PATH QTMUSIC_SOURCE_DIR
            NORMALIZE
            OUTPUT_VARIABLE project_root)
 
+function(assert_tree_no_match relative_root pattern)
+    cmake_path(ABSOLUTE_PATH relative_root
+               BASE_DIRECTORY "${project_root}"
+               NORMALIZE
+               OUTPUT_VARIABLE search_root)
+    file(GLOB_RECURSE candidate_files LIST_DIRECTORIES false
+         "${search_root}/*")
+    foreach(candidate IN LISTS candidate_files)
+        file(READ "${candidate}" contents)
+        if(contents MATCHES "${pattern}")
+            file(RELATIVE_PATH matching_file "${project_root}" "${candidate}")
+            string(REPLACE "\\" "/" matching_file "${matching_file}")
+            message(FATAL_ERROR
+                    "Forbidden architecture pattern '${pattern}' in ${matching_file}")
+        endif()
+    endforeach()
+endfunction()
+
+function(assert_file_no_match relative_path pattern)
+    cmake_path(ABSOLUTE_PATH relative_path
+               BASE_DIRECTORY "${project_root}"
+               NORMALIZE
+               OUTPUT_VARIABLE candidate)
+    if(NOT EXISTS "${candidate}")
+        return()
+    endif()
+    file(READ "${candidate}" contents)
+    if(contents MATCHES "${pattern}")
+        file(RELATIVE_PATH matching_file "${project_root}" "${candidate}")
+        string(REPLACE "\\" "/" matching_file "${matching_file}")
+        message(FATAL_ERROR
+                "Forbidden architecture pattern '${pattern}' in ${matching_file}")
+    endif()
+endfunction()
+
+assert_tree_no_match(
+    "plugins"
+    "CREATE[ \\t\\r\\n]+TABLE[ \\t\\r\\n]+IF[ \\t\\r\\n]+NOT[ \\t\\r\\n]+EXISTS[ \\t\\r\\n]+inbox_messages")
+assert_tree_no_match(
+    "QtMusicServerFastify/src/modules"
+    "userForToken\\(")
+assert_tree_no_match(
+    "QtMusicServerFastify/src/modules"
+    "query[^;]*user_id")
+assert_file_no_match("authsession.cpp" "auth/token")
+assert_file_no_match("interface/IHttpClientManager.h" "setToken")
+assert_file_no_match("plugincore.cpp" "Authorization")
+
 function(assert_plugin_disabled relative_path expected_id)
     set(path "${project_root}/${relative_path}")
     if(NOT EXISTS "${path}")
@@ -100,7 +148,6 @@ set(allowed_legacy_ddl_files
     "library_core/librarycore.cpp"
     "media_cache/cacheindex.cpp"
     "playlist_module/playliststore.cpp"
-    "plugins/mailbox/mailboxmodulepage.cpp"
     "qtmusic_library.cpp"
     "task_core/usertaskstore.cpp")
 list(SORT legacy_ddl_files)

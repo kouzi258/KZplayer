@@ -1,6 +1,5 @@
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
-import websocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
@@ -18,8 +17,6 @@ import { inboxRoutes } from './modules/inbox/inboxRoutes.js';
 import { themeRoutes } from './modules/themes/themeRoutes.js';
 import { tagRoutes } from './modules/tags/tagRoutes.js';
 import { playlistRoutes } from './modules/playlists/playlistRoutes.js';
-import { favoriteRoutes } from './modules/favorites/favoriteRoutes.js';
-import { wsRoutes } from './modules/ws/wsRoutes.js';
 import { catalogRoutes } from './modules/catalog/catalogRoutes.js';
 import { loadOrCreateServerIdentity } from './security/serverIdentity.js';
 import { SqliteDeviceRepository } from './security/sqlite/sqliteDeviceRepository.js';
@@ -166,8 +163,6 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(multipart, {
     limits: { fileSize: config.uploads.maxFileBytes + 1 }
   });
-  await app.register(websocket);
-
   await app.register(requestAuthPlugin(sessions, devices));
   if (bootstrap) await app.register(bootstrapRoutes(bootstrap));
   await app.register(adminRoutes);
@@ -185,8 +180,6 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(themeRoutes);
   await app.register(tagRoutes);
   await app.register(playlistRoutes);
-  await app.register(favoriteRoutes);
-  await app.register(wsRoutes);
 
   return {
     app, config, identity, devices, pairing, representations, accounts, sessions,

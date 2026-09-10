@@ -36,8 +36,6 @@ IConfigManager* OnlineMusicPlugin::configManager() const
 { return m_core ? m_core->configManager() : nullptr; }
 IThemeManager* OnlineMusicPlugin::themeManager() const
 { return m_core ? m_core->themeManager() : nullptr; }
-IUserSessionService* OnlineMusicPlugin::userSessionService() const
-{ return m_core ? m_core->userSessionService() : nullptr; }
 IHostMediaActions* OnlineMusicPlugin::hostMediaActions() const
 { return m_core ? m_core->hostMediaActions() : nullptr; }
 

@@ -50,7 +50,6 @@ public:
     IHttpClientManager* httpClientManager() const override;
     IConfigManager* configManager() const override;
     IThemeManager* themeManager() const override;
-    IUserSessionService* userSessionService() const override;
     IHostMediaActions* hostMediaActions() const override;
     bool initialize() override;
     bool startPlugin() override;

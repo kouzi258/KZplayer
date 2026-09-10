@@ -59,9 +59,6 @@ public:
     QString serverUrl() const override;
     void setTimeout(int seconds) override;
     int timeout() const override;
-    void setToken(const QString& token) override;
-    QString getToken() const override;
-    bool isLoggedIn() const override;
     QString lastError() const override;
     int lastStatusCode() const override;
     bool lastResponseSuccess() const override;
@@ -74,7 +71,6 @@ private:
 private:
     QNetworkAccessManager* m_network;
     QString m_serverUrl;
-    QString m_token;
     QString m_lastError;
     int m_timeoutSeconds;
     int m_lastStatusCode;
@@ -159,9 +155,7 @@ public:
     IHttpClientManager* httpClientManager() const override;
     IConfigManager* configManager() const override;
     IThemeManager* themeManager() const override;
-    IUserSessionService* userSessionService() const override;
     IHostMediaActions* hostMediaActions() const override;
-    void setUserSessionService(IUserSessionService* service);
     void setHostMediaActions(IHostMediaActions* actions);
     QObject* hostCapability(const QString& capability) const override;
     void registerHostCapability(const QString& capability,
@@ -180,7 +174,6 @@ private:
     BasicHttpClientManager* m_httpClientManager;
     BasicConfigManager* m_configManager;
     BasicThemeManager* m_themeManager;
-    IUserSessionService* m_userSessionService;
     IHostMediaActions* m_hostMediaActions;
     QHash<QString, QPointer<QObject>> m_hostCapabilities;
 };

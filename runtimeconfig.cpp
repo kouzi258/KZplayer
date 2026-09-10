@@ -114,7 +114,6 @@ void loadRuntimeConfig()
 
         QSettings settings(path, QSettings::IniFormat);
         loadedConfigPath() = path;
-        setEnvFromConfig(settings, QStringLiteral("QtMusic_WS_URL"), QStringLiteral("Network/WebSocketUrl"), QStringLiteral("WebSocketUrl"));
         setEnvFromConfig(settings, QStringLiteral("QtMusic_MEDIA_BASE_URL"), QStringLiteral("Network/MediaBaseUrl"), QStringLiteral("MediaBaseUrl"));
         setEnvFromConfig(settings, QStringLiteral("UPLOAD_SERVER_URL"), QStringLiteral("Network/UploadUrl"), QStringLiteral("UploadUrl"));
         setEnvFromConfig(settings, QStringLiteral("MAILBOX_SERVER_URL"), QStringLiteral("Network/MailboxBaseUrl"), QStringLiteral("MailboxBaseUrl"));

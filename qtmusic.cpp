@@ -9,7 +9,6 @@
 #include "pluginmanager.h"
 #include "playlistpluginmessages.h"
 #include "pluginwidgethost.h"
-#include "usersessionservice.h"
 #include "downloadruntime.h"
 #include "hostmediaactionsadapter.h"
 #include "audio_analysis/audioanalysisruntime.h"
@@ -78,24 +77,7 @@ QtMusic::QtMusic(
     , audioOutputBackend(nullptr)
     , audioOutputSessionSwitcher(nullptr)
     , audioOutputHotplugMonitor(nullptr)
-#ifdef HAVE_WEBSOCKETS
-    , wsClient(nullptr)
-#endif
     , mediaBaseUrl(buildMediaBaseUrl().toString())
-    , authPage(nullptr)
-    , authTabs(nullptr)
-    , loginUsernameEdit(nullptr)
-    , loginPasswordEdit(nullptr)
-    , loginRememberCheck(nullptr)
-    , registerUsernameEdit(nullptr)
-    , registerPasswordEdit(nullptr)
-    , registerConfirmPasswordEdit(nullptr)
-    , registerNicknameEdit(nullptr)
-    , registerEmailEdit(nullptr)
-    , registerPhoneEdit(nullptr)
-    , authStatusLabel(nullptr)
-    , userSessionService(nullptr)
-    , authMode(true)
     , trayIcon(nullptr)
     , trayMenu(nullptr)
     , downloadPage(nullptr)
@@ -115,9 +97,6 @@ QtMusic::QtMusic(
 
     initUi();
     writeStartupTrace("after initUi");
-    initAuthPage();
-    writeStartupTrace("after initAuthPage");
-
     if (!libraryCore)
     {
         initSqlite();
@@ -272,9 +251,6 @@ QtMusic::QtMusic(
         reloadLocalMusicLibrary(false);
     });
 
-    authSession.loadRemembered();
-    userSessionService = new UserSessionService(&authSession, this);
-
     initPluginSystem();
     writeStartupTrace("after initPluginSystem");
     if (qApp)
@@ -282,18 +258,6 @@ QtMusic::QtMusic(
         QtMusicTheme::applyTheme(*qApp, QtMusicTheme::loadTheme());
         writeStartupTrace("after host theme refresh");
     }
-
-#ifdef HAVE_WEBSOCKETS
-    if (networkFeaturesEnabled())
-    {
-        initWebSocket();
-        writeStartupTrace("after initWebSocket");
-    }
-    else
-    {
-        writeStartupTrace("network features disabled, skip WebSocket");
-    }
-#endif
 
     initMusicList();
     writeStartupTrace("after initMusicList");
@@ -305,21 +269,7 @@ QtMusic::QtMusic(
     connectSignalAndSlots();
     writeStartupTrace("after connectSignalAndSlots");
 
-    publishUserSessionChanged();
-
-    if (!networkFeaturesEnabled())
-    {
-        showMainPage();
-    }
-    else if (authSession.isLoggedIn())
-    {
-        showMainPage();
-    }
-    else
-    {
-        setAuthMode(true);
-        ui->stackedWidget->setCurrentWidget(authPage);
-    }
+    showMainPage();
 }
 
 QtMusic::~QtMusic()
@@ -468,7 +418,6 @@ void QtMusic::showPluginWidgetPage(const QString& pluginId)
 void QtMusic::initPluginSystem()
 {
     corePluginAdapter = new CorePluginAdapter(this);
-    corePluginAdapter->setUserSessionService(userSessionService);
     corePluginAdapter->setHostMediaActions(hostMediaActions);
     if (playlistLibraryBridge)
     {
@@ -525,8 +474,6 @@ void QtMusic::initPluginSystem()
     {
         corePluginAdapter->httpClientManager()->setServerUrl(
             mediaBaseUrl);
-        corePluginAdapter->httpClientManager()->setToken(
-            authSession.token());
     }
     corePluginAdapter->initialize();
     corePluginAdapter->startPlugin();
@@ -603,34 +550,6 @@ void QtMusic::initPluginSystem()
         pluginControlPage->setPluginManager(pluginSystem);
     }
     pluginSystem->autoLoad();
-}
-
-void QtMusic::publishUserSessionChanged()
-{
-    if (!corePluginAdapter)
-    {
-        return;
-    }
-
-    if (corePluginAdapter->httpClientManager())
-    {
-        corePluginAdapter->httpClientManager()->setServerUrl(mediaBaseUrl);
-        corePluginAdapter->httpClientManager()->setToken(authSession.token());
-    }
-    if (downloadRuntime)
-    {
-        downloadRuntime->setMediaBaseUrl(
-            QUrl(mediaBaseUrl));
-    }
-
-    if (corePluginAdapter->eventManager())
-    {
-        QVariantMap payload;
-        payload.insert(QStringLiteral("loggedIn"), authSession.isLoggedIn());
-        payload.insert(QStringLiteral("userId"), authSession.userId());
-        payload.insert(QStringLiteral("username"), authSession.currentLoginName());
-        corePluginAdapter->eventManager()->publish(PluginEvents::UserSessionChanged, payload);
-    }
 }
 
 void QtMusic::initUi()

@@ -138,16 +138,6 @@ test('reviewed upload publishes to catalog, Range stream, download, and inbox on
     assert.equal(categories.filter((item: string) => item === 'upload_received').length, 1);
     assert.equal(categories.filter((item: string) => item === 'upload_approved').length, 1);
 
-    const legacyInbox = await runtime.app.inject({
-      method: 'GET',
-      url: '/inbox/pull?client_id=e2e&user_id=account-owner',
-      headers: { authorization: uploader }
-    });
-    assert.equal(legacyInbox.statusCode, 200);
-    assert.deepEqual(
-      legacyInbox.json().payload.items.map((item: { category: string }) => item.category).sort(),
-      ['upload_approved', 'upload_received']
-    );
   } finally {
     await runtime.close();
   }

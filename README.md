@@ -50,7 +50,7 @@ QtMusic/
 - CMake 3.19 或更高版本
 - Visual Studio 2022 C++ 工具链
 - 项目自带的 `VLC/` 开发与运行文件
-- 可选：Qt WebSockets、Qt Multimedia、Qt Test
+- 可选：Qt Multimedia、Qt Test
 
 最省事的方式是用 Qt Creator 打开根目录的 `CMakeLists.txt`，选择 MSVC 2022 64 位
 Kit，然后构建 `Release`。命令行示例：
@@ -116,7 +116,7 @@ RootPath=
 ## 部署 Fastify 服务端
 
 服务端位于 `QtMusicServerFastify/`。它提供 HTTPS、设备配对、媒体目录、搜索、
-HTTP Range、上传、收藏、标签、歌单、站内信和 WebSocket 路由。
+HTTP Range、上传、同步收藏、标签、歌单和站内信路由。
 
 媒体目录和设备安全库使用 SQLite；用户、收藏、歌单、标签等业务数据默认使用
 MySQL。服务端启动时会创建需要的表。
@@ -375,7 +375,6 @@ NetworkEnabled=true
 
 [Network]
 MediaBaseUrl=https://music.example.com/media
-WebSocketUrl=wss://music.example.com/ws
 UploadUrl=https://music.example.com/upload
 MailboxBaseUrl=https://music.example.com
 ```

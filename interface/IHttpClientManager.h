@@ -25,12 +25,6 @@ public:
     virtual void setTimeout(int seconds) = 0;
     virtual int timeout() const = 0;
 
-    // ===== 认证Token =====
-
-    virtual void setToken(const QString& token) = 0;
-    virtual QString getToken() const = 0;
-    virtual bool isLoggedIn() const = 0;
-
     // ===== 错误信息 =====
 
     virtual QString lastError() const = 0;

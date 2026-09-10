@@ -82,11 +82,6 @@ IThemeManager* LanLibraryPlugin::themeManager() const
     return m_core ? m_core->themeManager() : nullptr;
 }
 
-IUserSessionService* LanLibraryPlugin::userSessionService() const
-{
-    return m_core ? m_core->userSessionService() : nullptr;
-}
-
 IHostMediaActions* LanLibraryPlugin::hostMediaActions() const
 {
     return m_core ? m_core->hostMediaActions() : nullptr;
