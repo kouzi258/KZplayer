@@ -364,17 +364,17 @@ git commit -m "feat(plugin): add administrator upload review"
 - Consumes: `AccountSessionRuntime::accountRequestContext()` and paired TLS policy.
 - Produces: host capability `music.upload/1.0`.
 
-- [ ] **Step 1: Write runtime tests with a chunk-counting fake device**
+- [x] **Step 1: Write runtime tests with a chunk-counting fake device**
 
 Verify no request starts without an account session, progress is monotonic, cancellation closes the device, session changes cancel active work, and source reads occur in bounded chunks rather than `readAll()`.
 
-- [ ] **Step 2: Run the runtime test and confirm failure**
+- [x] **Step 2: Run the runtime test and confirm failure**
 
 Run the new `QtMusicMusicUploadRuntimeTest` target.
 
 Expected: compile failure because `IMusicUploadService` is absent.
 
-- [ ] **Step 3: Define the capability**
+- [x] **Step 3: Define the capability**
 
 ```cpp
 struct MusicUploadSnapshot {
@@ -399,21 +399,21 @@ public:
 };
 ```
 
-- [ ] **Step 4: Implement bounded streaming multipart transport**
+- [x] **Step 4: Implement bounded streaming multipart transport**
 
 Use a sequential multipart `QIODevice` that emits headers, bounded file chunks, and trailer. Let `QNetworkAccessManager` pull from it; do not construct a complete multipart `QByteArray`. Apply `PinnedRequestPolicy` and account authorization inside the runtime.
 
-- [ ] **Step 5: Register and advertise the capability**
+- [x] **Step 5: Register and advertise the capability**
 
 Create one runtime in `QtMusic`, register it through `CorePluginAdapter`, and advertise `PluginCapabilities::MusicUpload` version 1 to dependency resolution.
 
-- [ ] **Step 6: Build and test**
+- [x] **Step 6: Build and test**
 
 Build `QtMusicMusicUploadRuntimeTest`, `QtMusic`, and `QtMusicUploadPlugin`; run the focused CTest.
 
 Expected: all pass.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add interface/IMusicUploadService.h interface/PluginCapabilities.h account_sync/musicuploadruntime.* qtmusic.* pluginmanager.cpp tests/plugin_runtime/tst_musicuploadruntime.cpp CMakeLists.txt

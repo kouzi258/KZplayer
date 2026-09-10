@@ -25,6 +25,7 @@
 #include "account_sync/accountsessionruntime.h"
 #include "account_sync/userdatasyncruntime.h"
 #include "account_sync/serveradministrationruntime.h"
+#include "account_sync/musicuploadruntime.h"
 #include "task_core/usertaskruntime.h"
 #include "user_data/userdataruntimecontext.h"
 
@@ -59,6 +60,7 @@ QtMusic::QtMusic(
     , accountSessionRuntime(nullptr)
     , userDataSyncRuntime(nullptr)
     , serverAdministrationRuntime(nullptr)
+    , musicUploadRuntime(nullptr)
     , userTaskRuntime(nullptr)
     , lanConnectionService(lanConnectionService)
     , lanLibraryService(lanLibraryService)
@@ -233,6 +235,9 @@ QtMusic::QtMusic(
             lanConnectionService,
             accountSessionRuntime,
             this);
+        musicUploadRuntime = new MusicUploadRuntime(
+            accountSessionRuntime,
+            this);
     }
 
     hostMediaActions = new HostMediaActionsAdapter(
@@ -344,6 +349,8 @@ QtMusic::~QtMusic()
             PluginCapabilities::AccountSession);
         corePluginAdapter->unregisterHostCapability(
             PluginCapabilities::ServerAdministration);
+        corePluginAdapter->unregisterHostCapability(
+            PluginCapabilities::MusicUpload);
     }
     if (audioOutputController)
     {
@@ -353,6 +360,8 @@ QtMusic::~QtMusic()
     userDataSyncRuntime = nullptr;
     delete serverAdministrationRuntime;
     serverAdministrationRuntime = nullptr;
+    delete musicUploadRuntime;
+    musicUploadRuntime = nullptr;
     delete accountSessionRuntime;
     accountSessionRuntime = nullptr;
     delete libraryUserDataCoordinator;
@@ -472,6 +481,12 @@ void QtMusic::initPluginSystem()
         corePluginAdapter->registerHostCapability(
             PluginCapabilities::ServerAdministration,
             serverAdministrationRuntime);
+    }
+    if (musicUploadRuntime)
+    {
+        corePluginAdapter->registerHostCapability(
+            PluginCapabilities::MusicUpload,
+            musicUploadRuntime);
     }
     if (corePluginAdapter->configManager())
     {

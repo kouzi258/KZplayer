@@ -6,6 +6,7 @@
 #include "interface/IAccountSessionService.h"
 #include "interface/IUserDataSyncService.h"
 #include "interface/IServerAdministrationService.h"
+#include "interface/IMusicUploadService.h"
 #include "interface/PluginCapabilities.h"
 #include "plugincorepaths.h"
 #include "plugindependencyresolver.h"
@@ -95,6 +96,10 @@ void PluginManager::setCorePlugin(IBasePlugin* core)
             provider->hostCapability(PluginCapabilities::ServerAdministration)))
         provisions.append({PluginCapabilities::ServerAdministration,
                            QVersionNumber(1, 1, 0)});
+    if (provider && qobject_cast<IMusicUploadService*>(
+            provider->hostCapability(PluginCapabilities::MusicUpload)))
+        provisions.append({PluginCapabilities::MusicUpload,
+                           QVersionNumber(1, 0, 0)});
     if (provider && qobject_cast<ILanLibraryService*>(provider->hostCapability(PluginCapabilities::LanLibrary)))
         provisions.append({PluginCapabilities::LanLibrary, QVersionNumber(2, 0, 0)});
     if (provider && qobject_cast<IAccountSessionService*>(

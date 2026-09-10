@@ -98,10 +98,13 @@ add_library(QtMusicAccountSyncCore STATIC
     account_sync/userdatasyncruntime.h
     account_sync/serveradministrationruntime.cpp
     account_sync/serveradministrationruntime.h
+    account_sync/musicuploadruntime.cpp
+    account_sync/musicuploadruntime.h
     interface/AccountSyncTypes.h
     interface/IAccountSessionService.h
     interface/IUserDataSyncService.h
     interface/IServerAdministrationService.h
+    interface/IMusicUploadService.h
 )
 
 target_link_libraries(QtMusicAccountSyncCore
@@ -912,6 +915,15 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicUserDataSyncRuntimeTest
         COMMAND QtMusicUserDataSyncRuntimeTest)
+
+    qt_add_executable(QtMusicMusicUploadRuntimeTest
+        tests/account_sync/tst_musicuploadruntime.cpp)
+    target_link_libraries(QtMusicMusicUploadRuntimeTest
+        PRIVATE Qt::Core Qt::Network Qt::Test QtMusicAccountSyncCore)
+    target_include_directories(QtMusicMusicUploadRuntimeTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicMusicUploadRuntimeTest
+        COMMAND QtMusicMusicUploadRuntimeTest)
 
     qt_add_executable(
         QtMusicLanRepresentationResolutionTest

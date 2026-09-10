@@ -24,6 +24,8 @@ inline const QString UserDataSync =
     QStringLiteral("user-data.sync");
 inline const QString ServerAdministration =
     QStringLiteral("server.administration");
+inline const QString MusicUpload =
+    QStringLiteral("music.upload");
 
 }
 
