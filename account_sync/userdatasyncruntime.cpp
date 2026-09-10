@@ -491,7 +491,10 @@ void UserDataSyncRuntime::handleInboxReply(
             item.value(QStringLiteral("isRead")).toBool(),
             item.value(QStringLiteral("isArchived")).toBool(),
             false,
-            revision});
+            revision,
+            item.value(QStringLiteral("category")).toString(),
+            item.value(QStringLiteral("sender")).toString(),
+            item.value(QStringLiteral("receivedAt")).toString()});
     }
     if (!m_coordinator->replaceInboxMessages(messages, revision, &error))
     {

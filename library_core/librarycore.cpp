@@ -18,7 +18,7 @@
 
 namespace
 {
-constexpr int kSchemaVersion = 4;
+constexpr int kSchemaVersion = 5;
 constexpr int kFingerprintChunkSize = 64 * 1024;
 constexpr int kHistoryLimit = 500;
 
@@ -420,7 +420,9 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS inbox_projection ("
             "message_id TEXT NOT NULL, account_id TEXT NOT NULL, title TEXT NOT NULL,"
-            "body TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0,"
+            "body TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',"
+            "sender TEXT NOT NULL DEFAULT '',received_at TEXT NOT NULL DEFAULT '',"
+            "is_read INTEGER NOT NULL DEFAULT 0,"
             "is_archived INTEGER NOT NULL DEFAULT 0,is_deleted INTEGER NOT NULL DEFAULT 0,"
             "revision INTEGER NOT NULL DEFAULT 0,"
             "updated_at TEXT NOT NULL, PRIMARY KEY(message_id, account_id))"),
@@ -584,6 +586,35 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
             && addColumnIfMissing(database, QStringLiteral("inbox_projection"),
                                   QStringLiteral("is_deleted"),
                                   QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage);
+        if (!migrated)
+        {
+            return false;
+        }
+        QSqlQuery updateVersion(database);
+        updateVersion.prepare(QStringLiteral(
+            "UPDATE library_schema SET version=?, updated_at=? WHERE singleton_id=1"));
+        updateVersion.addBindValue(4);
+        updateVersion.addBindValue(nowUtc());
+        if (!updateVersion.exec())
+        {
+            *errorMessage = updateVersion.lastError().text();
+            return false;
+        }
+        version = 4;
+    }
+
+    if (version == 4)
+    {
+        const bool migrated =
+            addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                               QStringLiteral("category"),
+                               QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                                  QStringLiteral("sender"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                                  QStringLiteral("received_at"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage);
         if (!migrated)
         {
             return false;

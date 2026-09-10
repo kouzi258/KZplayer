@@ -1,80 +1,52 @@
 #ifndef MAILBOXMODULEPAGE_H
 #define MAILBOXMODULEPAGE_H
 
+#include "interface/AccountSyncTypes.h"
+
+#include <QList>
 #include <QWidget>
-#include <QSqlDatabase>
-#include <QJsonObject>
-#include <QNetworkAccessManager>
-#include <QString>
 
 class QLabel;
 class QListWidget;
-class QLineEdit;
-class QTextEdit;
-class QComboBox;
-class QPushButton;
 class QListWidgetItem;
+class QPushButton;
+class QTextEdit;
 
-class MailboxModulePage : public QWidget
+class MailboxModulePage final : public QWidget
 {
     Q_OBJECT
 
 public:
     explicit MailboxModulePage(QWidget* parent = nullptr);
-    ~MailboxModulePage() override;
-    void setServerContext(const QString& serverBaseUrl,
-                          const QString& authToken,
-                          const QString& userId = QString(),
-                          const QString& username = QString());
-    void refreshInbox();
+
+    void render(const QList<SyncedInboxMessage>& messages,
+                bool synchronizing = false,
+                const QString& errorMessage = QString());
+    int messageCount() const;
+    QString categoryText(const QString& messageId) const;
+    bool selectMessage(const QString& messageId);
 
 signals:
+    void refreshRequested();
+    void markReadRequested(const QString& messageId);
+    void archiveRequested(const QString& messageId);
     void backRequested();
 
 private:
-    void pullInboxFromServer();
-
-private slots:
-    void simulateReceive();
-    void showDetails(QListWidgetItem* item);
-    void markRead();
-    void deleteSelected();
-    void onBackClicked();
-
-private:
-    bool openDatabase();
-    bool initSchema();
-    bool ensureLegacyColumns();
-    QString databasePath() const;
     QString categoryName(const QString& category) const;
-    QString clientId() const;
-    void reloadFromDatabase();
-    void upsertMessage(const QJsonObject& item);
+    void showDetails(QListWidgetItem* item);
+    void updateSelectionActions();
 
-private:
-    QString m_connectionName;
-    QSqlDatabase m_db;
-    QNetworkAccessManager* m_networkManager;
-    QString m_mediaBaseUrl;
-    QString m_authToken;
-    QString m_userId;
-    QString m_username;
-    quint64 m_contextRevision = 0;
-    QLabel* m_summaryLabel;
-    QLabel* m_detailTitle;
-    QLabel* m_detailMeta;
-    QTextEdit* m_detailBody;
-    QListWidget* m_inboxList;
-    QLineEdit* m_senderEdit;
-    QLineEdit* m_subjectEdit;
-    QTextEdit* m_bodyEdit;
-    QComboBox* m_categoryCombo;
-    QPushButton* m_receiveButton;
-    QPushButton* m_refreshButton;
-    QPushButton* m_markReadButton;
-    QPushButton* m_deleteButton;
-    QPushButton* m_backButton;
+    QLabel* m_summaryLabel = nullptr;
+    QLabel* m_detailTitle = nullptr;
+    QLabel* m_detailMeta = nullptr;
+    QTextEdit* m_detailBody = nullptr;
+    QListWidget* m_inboxList = nullptr;
+    QPushButton* m_refreshButton = nullptr;
+    QPushButton* m_markReadButton = nullptr;
+    QPushButton* m_archiveButton = nullptr;
     QString m_selectedMessageId;
+    QList<SyncedInboxMessage> m_messages;
 };
 
 #endif // MAILBOXMODULEPAGE_H

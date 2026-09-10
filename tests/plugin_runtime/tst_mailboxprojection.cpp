@@ -154,8 +154,17 @@ private slots:
                                    QStringLiteral("user-a"),
                                    QStringLiteral("Upload result"),
                                    QStringLiteral("Accepted"),
-                                   false, false, false, 5};
+                                   false, false, false, 5,
+                                   QStringLiteral("upload_approved"),
+                                   QStringLiteral("system"),
+                                   QStringLiteral("2026-09-10T10:00:00Z")};
         QVERIFY(coordinator.replaceInboxMessages({message}, 5, &error));
+        const QList<SyncedInboxMessage> stored = coordinator.inbox(&error);
+        QCOMPARE(stored.size(), 1);
+        QCOMPARE(stored.constFirst().category, QStringLiteral("upload_approved"));
+        QCOMPARE(stored.constFirst().sender, QStringLiteral("system"));
+        QCOMPARE(stored.constFirst().receivedAt,
+                 QStringLiteral("2026-09-10T10:00:00Z"));
         runtime.synchronize();
         QCOMPARE(runtime.unreadInboxCount(), 1);
 

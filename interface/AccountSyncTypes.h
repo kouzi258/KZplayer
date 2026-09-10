@@ -77,6 +77,9 @@ struct SyncedInboxMessage
     bool archived = false;
     bool deleted = false;
     qint64 revision = 0;
+    QString category;
+    QString sender;
+    QString receivedAt;
 };
 
 Q_DECLARE_METATYPE(AccountSessionState)

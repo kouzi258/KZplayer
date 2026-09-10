@@ -1466,13 +1466,20 @@ target_include_directories(QtMusicUploadPlugin PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/upload"
 )
 
-add_library(QtMusicMailboxPlugin SHARED
+set(QTMUSIC_MAILBOX_PLUGIN_SOURCES
     plugins/mailbox/mailboxplugin.cpp
     plugins/mailbox/mailboxplugin.h
     plugins/mailbox/mailboxplugin.json
     plugins/mailbox/mailboxmodulepage.cpp
     plugins/mailbox/mailboxmodulepage.h
+    interface/AccountSyncTypes.h
+    interface/IHostCapabilityProvider.h
+    interface/IUserDataSyncService.h
+    interface/IPluginWidget.h
+    interface/IPluginWidgetPresentation.h
+    interface/PluginCapabilities.h
 )
+add_library(QtMusicMailboxPlugin SHARED ${QTMUSIC_MAILBOX_PLUGIN_SOURCES})
 
 set(QTMUSIC_ONLINE_PLUGIN_SOURCES
     plugins/online_music/accountpanel.cpp
@@ -1555,6 +1562,14 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     target_include_directories(QtMusicUploadPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicUploadPluginTest COMMAND QtMusicUploadPluginTest)
     set_tests_properties(QtMusicUploadPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(QtMusicMailboxPluginTest
+        tests/plugin_runtime/tst_mailboxplugin.cpp
+        ${QTMUSIC_MAILBOX_PLUGIN_SOURCES})
+    target_link_libraries(QtMusicMailboxPluginTest PRIVATE Qt::Widgets Qt::Test)
+    target_include_directories(QtMusicMailboxPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicMailboxPluginTest COMMAND QtMusicMailboxPluginTest)
+    set_tests_properties(QtMusicMailboxPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 add_library(QtMusicLanLibraryPlugin SHARED
@@ -1584,8 +1599,6 @@ target_link_libraries(QtMusicMailboxPlugin
         Qt::Core
         Qt::Gui
         Qt::Widgets
-        Qt::Sql
-        Qt::Network
 )
 
 target_include_directories(QtMusicMailboxPlugin PRIVATE

@@ -529,25 +529,25 @@ git commit -m "feat(client): show unread mailbox indicator"
 - Consumes: `IUserDataSyncService::inbox()`, `markInboxRead()`, `archiveInboxMessage()`, and `observe()`.
 - Produces: synchronized mailbox presentation without private networking or duplicate SQLite ownership.
 
-- [ ] **Step 1: Write projection-backed mailbox tests**
+- [x] **Step 1: Write projection-backed mailbox tests**
 
 Verify page rows come from the fake user-data service, mark-read/archive invoke semantic methods, upload-result categories render correctly, and plugin stop prevents further observer rendering.
 
-- [ ] **Step 2: Run and confirm failure**
+- [x] **Step 2: Run and confirm failure**
 
 Run the new `QtMusicMailboxPluginTest`.
 
 Expected: failure because the page currently owns SQLite and network requests.
 
-- [ ] **Step 3: Remove duplicate storage and direct authentication**
+- [x] **Step 3: Remove duplicate storage and direct authentication**
 
 Delete plugin-owned `inbox.db`, delivery tables, network manager, raw Authorization headers, and `IUserSessionService::token()` use. Resolve `PluginCapabilities::UserDataSync` and render its immutable projection.
 
-- [ ] **Step 4: Preserve user-visible mailbox behavior**
+- [x] **Step 4: Preserve user-visible mailbox behavior**
 
 Retain list, detail, read, archive, and category labels for `upload_received`, `upload_approved`, `upload_rejected`, and `upload_failed`. Trigger `synchronize()` on explicit refresh.
 
-- [ ] **Step 5: Build, test, and scan**
+- [x] **Step 5: Build, test, and scan**
 
 Run mailbox plugin, mailbox projection, user sync, widget host, and dependency tests. Confirm:
 
@@ -555,7 +555,7 @@ Run mailbox plugin, mailbox projection, user sync, widget host, and dependency t
 
 returns no matches.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add plugins/mailbox tests/plugin_runtime/tst_mailboxplugin.cpp CMakeLists.txt

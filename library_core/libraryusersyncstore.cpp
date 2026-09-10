@@ -291,7 +291,8 @@ QList<SyncedInboxMessage> LibraryUserSyncStore::inbox(
     StoreDatabase connection(m_databasePath, errorMessage);
     QSqlQuery query(connection.get());
     query.prepare(QStringLiteral(
-        "SELECT message_id,account_id,title,body,is_read,is_archived,is_deleted,revision "
+        "SELECT message_id,account_id,title,body,is_read,is_archived,is_deleted,revision,"
+        "category,sender,received_at "
         "FROM inbox_projection WHERE account_id=? AND is_archived=0 AND is_deleted=0 "
         "ORDER BY revision DESC,message_id"));
     query.addBindValue(accountId.trimmed());
@@ -306,7 +307,9 @@ QList<SyncedInboxMessage> LibraryUserSyncStore::inbox(
             query.value(0).toString(), query.value(1).toString(),
             query.value(2).toString(), query.value(3).toString(),
             query.value(4).toBool(), query.value(5).toBool(),
-            query.value(6).toBool(), query.value(7).toLongLong()});
+            query.value(6).toBool(), query.value(7).toLongLong(),
+            query.value(8).toString(), query.value(9).toString(),
+            query.value(10).toString()});
     }
     return result;
 }
@@ -623,16 +626,21 @@ bool LibraryUserSyncStore::replaceInboxMessages(
     {
         QSqlQuery query(database);
         query.prepare(QStringLiteral(
-            "INSERT INTO inbox_projection(message_id,account_id,title,body,is_read,is_archived,"
-            "is_deleted,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?) "
+            "INSERT INTO inbox_projection(message_id,account_id,title,body,category,sender,"
+            "received_at,is_read,is_archived,is_deleted,revision,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(message_id,account_id) DO UPDATE SET title=excluded.title,"
-            "body=excluded.body,is_read=excluded.is_read,is_archived=excluded.is_archived,"
+            "body=excluded.body,category=excluded.category,sender=excluded.sender,"
+            "received_at=excluded.received_at,is_read=excluded.is_read,is_archived=excluded.is_archived,"
             "is_deleted=excluded.is_deleted,revision=MAX(revision,excluded.revision),"
             "updated_at=excluded.updated_at"));
         query.addBindValue(message.messageId);
         query.addBindValue(accountId);
         query.addBindValue(message.title);
         query.addBindValue(message.body);
+        query.addBindValue(message.category);
+        query.addBindValue(message.sender);
+        query.addBindValue(message.receivedAt);
         query.addBindValue(message.read);
         query.addBindValue(message.archived);
         query.addBindValue(message.deleted);
@@ -658,14 +666,17 @@ bool LibraryUserSyncStore::setInboxState(
     if (!database.isOpen() || !database.transaction()) return false;
     QSqlQuery query(database);
     query.prepare(QStringLiteral(
-        "INSERT INTO inbox_projection(message_id,account_id,title,body,is_read,is_archived,"
-        "is_deleted,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?) "
+        "INSERT INTO inbox_projection(message_id,account_id,title,body,category,sender,received_at,"
+        "is_read,is_archived,is_deleted,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT(message_id,account_id) DO UPDATE SET is_read=excluded.is_read,"
         "is_archived=excluded.is_archived,is_deleted=excluded.is_deleted,updated_at=excluded.updated_at"));
     query.addBindValue(message.messageId);
     query.addBindValue(accountId);
     query.addBindValue(message.title);
     query.addBindValue(message.body);
+    query.addBindValue(message.category);
+    query.addBindValue(message.sender);
+    query.addBindValue(message.receivedAt);
     query.addBindValue(message.read);
     query.addBindValue(message.archived);
     query.addBindValue(message.deleted);
@@ -1107,16 +1118,20 @@ bool LibraryUserSyncStore::applyInboxState(
     StoreDatabase connection(m_databasePath, errorMessage);
     QSqlQuery query(connection.get());
     query.prepare(QStringLiteral(
-        "INSERT INTO inbox_projection(message_id,account_id,title,body,is_read,is_archived,"
-        "is_deleted,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?) "
+        "INSERT INTO inbox_projection(message_id,account_id,title,body,category,sender,received_at,"
+        "is_read,is_archived,is_deleted,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT(message_id,account_id) DO UPDATE SET "
-        "title=excluded.title,body=excluded.body,is_read=excluded.is_read,"
+        "title=excluded.title,body=excluded.body,category=excluded.category,"
+        "sender=excluded.sender,received_at=excluded.received_at,is_read=excluded.is_read,"
         "is_archived=excluded.is_archived,is_deleted=excluded.is_deleted,"
         "revision=MAX(revision,excluded.revision),updated_at=excluded.updated_at"));
     query.addBindValue(message.messageId);
     query.addBindValue(message.accountId);
     query.addBindValue(message.title);
     query.addBindValue(message.body);
+    query.addBindValue(message.category);
+    query.addBindValue(message.sender);
+    query.addBindValue(message.receivedAt);
     query.addBindValue(message.read ? 1 : 0);
     query.addBindValue(message.archived ? 1 : 0);
     query.addBindValue(message.deleted ? 1 : 0);
