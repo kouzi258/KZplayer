@@ -925,6 +925,16 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     add_test(NAME QtMusicMusicUploadRuntimeTest
         COMMAND QtMusicMusicUploadRuntimeTest)
 
+    qt_add_executable(QtMusicMailboxProjectionTest
+        tests/plugin_runtime/tst_mailboxprojection.cpp)
+    target_link_libraries(QtMusicMailboxProjectionTest
+        PRIVATE Qt::Core Qt::Network Qt::Sql Qt::Test
+                QtMusicAccountSyncCore QtMusicLibraryCore)
+    target_include_directories(QtMusicMailboxProjectionTest
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicMailboxProjectionTest
+        COMMAND QtMusicMailboxProjectionTest)
+
     qt_add_executable(
         QtMusicLanRepresentationResolutionTest
         tests/lan_connection/tst_lanrepresentationresolution.cpp)

@@ -21,6 +21,7 @@ void QtMusicShell::setupUi(QWidget* host)
     like = m_generatedUi->like;
     likePage = m_generatedUi->likePage;
     lineEdit = m_generatedUi->lineEdit;
+    mailbox = m_generatedUi->mailbox;
     local = m_generatedUi->local;
     localPage = m_generatedUi->localPage;
     lrcWord = m_generatedUi->lrcWord;
@@ -57,6 +58,14 @@ void QtMusicShell::setupUi(QWidget* host)
     volume = m_generatedUi->volume;
 
     pluginSettings->setIconStem(QStringLiteral("settings"));
+    mailbox->setIconStem(QStringLiteral("Email"));
+    mailbox->setProperty("chromeIconButton", true);
+    mailboxUnreadBadge = new QLabel(mailbox);
+    mailboxUnreadBadge->setObjectName(QStringLiteral("mailboxUnreadBadge"));
+    mailboxUnreadBadge->setAttribute(Qt::WA_TransparentForMouseEvents);
+    mailboxUnreadBadge->setFixedSize(10, 10);
+    mailboxUnreadBadge->move(mailbox->width() - 10, 1);
+    mailboxUnreadBadge->hide();
     skin->setIconStem(QStringLiteral("skin"));
     m_generatedUi->addLocal->setIconStem(QStringLiteral("add"));
     playMode->setIconStem(QStringLiteral("shuffle_2"));
@@ -71,4 +80,20 @@ void QtMusicShell::setupUi(QWidget* host)
 QWidget* QtMusicShell::rootWidget() const
 {
     return m_host;
+}
+
+void QtMusicShell::setUnreadInboxCount(int count)
+{
+    m_unreadInboxCount = qMax(0, count);
+    if (!mailbox || !mailboxUnreadBadge) return;
+    mailboxUnreadBadge->setVisible(m_unreadInboxCount > 0);
+    mailbox->setToolTip(m_unreadInboxCount > 0
+        ? tr("站内信（%1 封未读）").arg(m_unreadInboxCount)
+        : tr("站内信"));
+    mailboxUnreadBadge->raise();
+}
+
+int QtMusicShell::unreadInboxCount() const
+{
+    return m_unreadInboxCount;
 }

@@ -41,6 +41,7 @@ public:
         const QString& mediaId,
         QString* errorMessage = nullptr) override;
     QList<SyncedInboxMessage> inbox() const override;
+    int unreadInboxCount() const override;
     bool markInboxRead(
         const QString& messageId,
         QString* errorMessage = nullptr) override;

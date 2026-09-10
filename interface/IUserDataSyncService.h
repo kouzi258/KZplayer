@@ -26,6 +26,7 @@ public:
         const QString& mediaId,
         QString* errorMessage = nullptr) = 0;
     virtual QList<SyncedInboxMessage> inbox() const = 0;
+    virtual int unreadInboxCount() const = 0;
     virtual bool markInboxRead(
         const QString& messageId,
         QString* errorMessage = nullptr) = 0;

@@ -69,6 +69,7 @@ public:
     bool hideFavoriteOnDevice(const QString&, QString*) override
     { ++hideCount; return true; }
     QList<SyncedInboxMessage> inbox() const override { return {}; }
+    int unreadInboxCount() const override { return 0; }
     bool markInboxRead(const QString&, QString*) override { return true; }
     bool archiveInboxMessage(const QString&, QString*) override { return true; }
     void observe(QObject* context, std::function<void()> observer) override

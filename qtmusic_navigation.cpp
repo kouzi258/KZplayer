@@ -133,6 +133,12 @@ void QtMusic::connectSignalAndSlots()
     connect(ui->pluginSettings, &QPushButton::clicked, this, [this]() {
         showModulePage(pluginControlPage);
     });
+    connect(ui->mailbox, &QPushButton::clicked, this, [this]() {
+        const QString mailboxPluginId = QStringLiteral("qt_music.mailbox");
+        showPluginWidgetPage(mailboxPluginId);
+        if (!pluginWidgetHost || !pluginWidgetHost->contains(mailboxPluginId))
+            showModulePage(pluginControlPage);
+    });
     connect(ui->lineEdit, &QLineEdit::returnPressed, this, [this]() {
         if (corePluginAdapter
             && corePluginAdapter->eventManager())

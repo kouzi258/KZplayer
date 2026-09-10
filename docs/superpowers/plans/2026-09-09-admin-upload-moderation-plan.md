@@ -483,31 +483,31 @@ git commit -m "refactor(plugin): route uploads through host capability"
 - Consumes: synchronized `SyncedInboxMessage` states.
 - Produces: `int unreadInboxCount() const` and observer-driven shell badge state.
 
-- [ ] **Step 1: Write unread-state tests**
+- [x] **Step 1: Write unread-state tests**
 
 Assert a newly synchronized unread message changes count 0 to 1, duplicate sync does not increment, marking read returns it to 0, archived unread messages do not display a badge, and sign-out clears account-specific badge state.
 
-- [ ] **Step 2: Run and confirm failure**
+- [x] **Step 2: Run and confirm failure**
 
 Run `QtMusicMailboxProjectionTest`.
 
 Expected: compile failure because unread count is not exposed.
 
-- [ ] **Step 3: Compute unread count in the projection**
+- [x] **Step 3: Compute unread count in the projection**
 
 Expose `unreadInboxCount()` from `IUserDataSyncService`. Count messages that are not read, archived, or deleted from the current account projection; do not create the mailbox page to calculate it.
 
-- [ ] **Step 4: Add the shell indicator**
+- [x] **Step 4: Add the shell indicator**
 
 Attach a stable badge element to the existing mailbox/notification entry point. Show a red dot when count is positive, optionally render `99+`, and hide it at zero. Update through the existing observer callback on the GUI thread.
 
-- [ ] **Step 5: Build and test**
+- [x] **Step 5: Build and test**
 
 Run mailbox projection, user-data sync runtime, shell/UI host tests, and build `QtMusic`.
 
 Expected: all pass and the badge changes without navigating pages.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add interface/AccountSyncTypes.h interface/IUserDataSyncService.h account_sync/userdatasyncruntime.* qtmusicshell.* tests/plugin_runtime/tst_mailboxprojection.cpp CMakeLists.txt

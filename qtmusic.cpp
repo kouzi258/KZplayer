@@ -40,6 +40,7 @@
 #include <QJsonArray>
 #include <QMenu>
 #include <QSystemTrayIcon>
+#include <QThread>
 #include <QVBoxLayout>
 #include <QVariantList>
 
@@ -231,6 +232,10 @@ QtMusic::QtMusic(
             accountSessionRuntime,
             libraryUserDataCoordinator,
             this);
+        userDataSyncRuntime->observe(this, [this]() {
+            refreshUnreadInboxIndicator();
+        });
+        refreshUnreadInboxIndicator();
         serverAdministrationRuntime = new ServerAdministrationRuntime(
             lanConnectionService,
             accountSessionRuntime,
@@ -366,6 +371,25 @@ QtMusic::~QtMusic()
     accountSessionRuntime = nullptr;
     delete libraryUserDataCoordinator;
     libraryUserDataCoordinator = nullptr;
+}
+
+void QtMusic::refreshUnreadInboxIndicator()
+{
+    if (QThread::currentThread() != thread())
+    {
+        QMetaObject::invokeMethod(
+            this,
+            [this]() { refreshUnreadInboxIndicator(); },
+            Qt::QueuedConnection);
+        return;
+    }
+    if (ui)
+    {
+        ui->setUnreadInboxCount(
+            userDataSyncRuntime
+                ? userDataSyncRuntime->unreadInboxCount()
+                : 0);
+    }
 }
 
 PluginManager* QtMusic::pluginManager() const

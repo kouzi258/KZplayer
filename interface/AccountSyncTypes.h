@@ -62,6 +62,7 @@ struct UserDataSyncSnapshot
     QString accountId;
     qint64 cursor = 0;
     int pendingCount = 0;
+    int unreadInboxCount = 0;
     bool synchronizing = false;
     QString errorMessage;
 };

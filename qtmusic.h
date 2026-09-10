@@ -192,6 +192,7 @@ private:
     void appendImportedLocalMusic(const QStringList& importedPaths, bool switchToLocalPage = true);
     void reloadLibraryProjections();
     void requestLibraryScan(bool switchToLocalPage);
+    void refreshUnreadInboxIndicator();
     void initPluginSystem();
     void publishUserSessionChanged();
     void initImmersivePlaybackPage();

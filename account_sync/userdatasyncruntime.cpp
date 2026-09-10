@@ -230,6 +230,20 @@ QList<SyncedInboxMessage> UserDataSyncRuntime::inbox() const
     return m_coordinator ? m_coordinator->inbox() : QList<SyncedInboxMessage>{};
 }
 
+int UserDataSyncRuntime::unreadInboxCount() const
+{
+    if (!m_coordinator || m_coordinator->accountId().isEmpty()) return 0;
+    int count = 0;
+    const QString accountId = m_coordinator->accountId();
+    for (const SyncedInboxMessage& message : inbox())
+    {
+        if (message.accountId == accountId && !message.read
+            && !message.archived && !message.deleted)
+            ++count;
+    }
+    return count;
+}
+
 bool UserDataSyncRuntime::markInboxRead(
     const QString& messageId,
     QString* errorMessage)
@@ -240,7 +254,12 @@ bool UserDataSyncRuntime::markInboxRead(
         if (message.messageId != messageId) continue;
         message.read = true;
         const bool changed = m_coordinator->setInboxState(message, errorMessage);
-        if (changed) synchronize();
+        if (changed)
+        {
+            refreshSnapshot();
+            notifyObservers();
+            synchronize();
+        }
         return changed;
     }
     if (errorMessage) *errorMessage = QStringLiteral("站内信不存在");
@@ -257,7 +276,12 @@ bool UserDataSyncRuntime::archiveInboxMessage(
         if (message.messageId != messageId) continue;
         message.archived = true;
         const bool changed = m_coordinator->setInboxState(message, errorMessage);
-        if (changed) synchronize();
+        if (changed)
+        {
+            refreshSnapshot();
+            notifyObservers();
+            synchronize();
+        }
         return changed;
     }
     if (errorMessage) *errorMessage = QStringLiteral("站内信不存在");
@@ -547,6 +571,7 @@ void UserDataSyncRuntime::refreshSnapshot()
     m_snapshot.accountId = m_coordinator->accountId();
     m_snapshot.cursor = m_coordinator->cursor();
     m_snapshot.pendingCount = m_coordinator->pendingCount();
+    m_snapshot.unreadInboxCount = unreadInboxCount();
 }
 
 void UserDataSyncRuntime::notifyObservers()

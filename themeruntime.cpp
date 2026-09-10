@@ -223,6 +223,12 @@ QPushButton#min:hover, QPushButton#max:hover {
     border-color: @BORDER@;
 }
 
+QLabel#mailboxUnreadBadge {
+    background: @DANGER@;
+    border: 2px solid @PANEL@;
+    border-radius: 5px;
+}
+
 QPushButton#quit:hover {
     background: @DANGER_BACKGROUND@;
     border-color: @DANGER@;
