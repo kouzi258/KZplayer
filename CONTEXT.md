@@ -25,3 +25,9 @@
 - **Playback History**: The client-side module that records the current Playback Queue item into the recent-played library and refreshes the recent page.
 - **Theme Context**: The host-side module that exposes the current theme snapshot, token values, QSS rendering, persistence, and plugin widget refresh behavior.
 - **Theme switcher plugin**: A UI plugin that changes the active Theme Context through the public plugin interface and verifies host/plugin theme inheritance.
+- **Canonical Tag**: An administrator-approved reusable server vocabulary entry with a stable key and lifecycle state.
+- **Tag Proposal**: A user's request to create or map a label; it is not canonical server vocabulary until accepted or merged by an administrator.
+- **Song Tag Assignment**: The many-to-many relationship between a song and a canonical tag; prominence belongs to this relationship rather than to the tag.
+- **Primary Tag**: A prominent song tag assignment shown in compact song views and weighted highly in search; a song may have at most three.
+- **Secondary Tag**: A searchable song tag assignment omitted from compact song rows and weighted below primary tags.
+- **Local Tag**: A client-owned offline tag that remains local unless the user explicitly submits it for server review.
