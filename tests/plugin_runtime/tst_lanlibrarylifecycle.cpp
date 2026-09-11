@@ -5,6 +5,9 @@
 #include "interface/IHostCapabilityProvider.h"
 #include "interface/PluginCapabilities.h"
 #include <QPointer>
+#include <QFrame>
+#include <QLabel>
+#include <QLineEdit>
 #include <QTcpServer>
 #include <QTest>
 #include "lan_test_host.h"
@@ -13,6 +16,39 @@ class LanLibraryLifecycleTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void layoutContract()
+    {
+        DisabledLanConnectionService connections;
+        LanLibraryRuntime runtime(&connections, nullptr);
+        LanTestHost host;
+        host.service = &runtime;
+        LanLibraryPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.initialize());
+        QVERIFY(plugin.startPlugin());
+
+        QWidget* page = plugin.widget();
+        QVERIFY(page);
+        QVERIFY(page->findChild<QWidget*>(QStringLiteral("lanPageHeader")));
+        QVERIFY(page->findChild<QWidget*>(QStringLiteral("lanConnectionBar")));
+        QVERIFY(page->findChild<QWidget*>(QStringLiteral("lanStatusPanel")));
+        QVERIFY(page->findChild<QWidget*>(QStringLiteral("lanToolBar")));
+        QVERIFY(page->findChild<QLabel*>(QStringLiteral("lanEmptyState")));
+
+        auto* serverPanel = page->findChild<QFrame*>(
+            QStringLiteral("serverPanel"));
+        QVERIFY(serverPanel);
+        QVERIFY(serverPanel->minimumWidth() >= 260);
+        QVERIFY(serverPanel->maximumWidth() <= 300);
+
+        auto* search = page->findChild<QLineEdit*>(
+            QStringLiteral("searchEdit"));
+        QVERIFY(search);
+        QCOMPARE(search->sizePolicy().horizontalPolicy(),
+                 QSizePolicy::Expanding);
+        plugin.cleanup();
+    }
+
     void runtimeGateAndCancellation()
     {
         QTcpServer server;

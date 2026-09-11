@@ -1511,6 +1511,29 @@ target_include_directories(QtMusicAdminPlugin PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/admin")
 
 if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicImmersivePlaybackLayoutTest
+        tests/ui/tst_immersiveplaybacklayout.cpp
+        immersiveplaybackpage.cpp
+        immersiveplaybackpage.h
+        immersivelyricsview.cpp
+        immersivelyricsview.h
+        ambientbackgroundwidget.cpp
+        ambientbackgroundwidget.h
+        vinylrecordwidget.cpp
+        vinylrecordwidget.h
+        audiohorizonwidget.cpp
+        audiohorizonwidget.h
+        musicslider.cpp
+        musicslider.h)
+    target_link_libraries(QtMusicImmersivePlaybackLayoutTest PRIVATE
+        QtMusicStyleRuntime Qt::Widgets Qt::Test)
+    target_include_directories(QtMusicImmersivePlaybackLayoutTest PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicImmersivePlaybackLayoutTest
+        COMMAND QtMusicImmersivePlaybackLayoutTest)
+    set_tests_properties(QtMusicImmersivePlaybackLayoutTest PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     qt_add_executable(QtMusicOnlineBridgeTest
         tests/plugin_runtime/tst_onlinebridge.cpp
         ${QTMUSIC_ONLINE_PLUGIN_SOURCES})

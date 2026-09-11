@@ -73,19 +73,19 @@ void ImmersiveLyricsView::paintEvent(QPaintEvent* event)
     headingFont.setWeight(QFont::DemiBold);
     painter.setFont(headingFont);
     painter.setPen(secondary);
-    painter.drawText(QRectF(0, 12, width(), 26),
+    painter.drawText(QRectF(4, 10, width() - 8, 26),
                      Qt::AlignLeft | Qt::AlignVCenter,
                      QStringLiteral("同步歌词"));
 
     const QStringList lines = visibleLines();
-    const qreal rowHeight = qBound<qreal>(48.0, height() / 7.0, 72.0);
-    const qreal centerY = height() * 0.52;
-    const qreal offset = (1.0 - m_transitionProgress) * 16.0;
+    const qreal rowHeight = qBound<qreal>(50.0, height() / 7.2, 76.0);
+    const qreal centerY = height() * 0.5;
+    const qreal offset = (1.0 - m_transitionProgress) * 14.0;
     for (int index = 0; index < lines.size(); ++index)
     {
         const int distance = qAbs(index - 2);
         QFont lineFont = font();
-        lineFont.setPointSize(index == 2 ? 18 : (distance == 1 ? 12 : 10));
+        lineFont.setPointSize(index == 2 ? 20 : (distance == 1 ? 12 : 10));
         lineFont.setWeight(index == 2 ? QFont::DemiBold : QFont::Normal);
         painter.setFont(lineFont);
 
@@ -94,11 +94,24 @@ void ImmersiveLyricsView::paintEvent(QPaintEvent* event)
         painter.setPen(color);
 
         const qreal y = centerY + (index - 2) * rowHeight + offset;
-        const QRectF lineRect(0, y - rowHeight / 2.0, width(), rowHeight);
+        const QRectF lineRect(18,
+                              y - rowHeight / 2.0,
+                              qMax(0, width() - 22),
+                              rowHeight);
+        if (index == 2 && !lines.at(index).isEmpty())
+        {
+            QColor marker = accent;
+            marker.setAlpha(210);
+            painter.fillRect(QRectF(3,
+                                    y - rowHeight * 0.28,
+                                    3,
+                                    rowHeight * 0.56),
+                             marker);
+        }
         const QString elided = QFontMetrics(lineFont).elidedText(
             lines.at(index),
             Qt::ElideRight,
-            qMax(0, width() - 8));
+            qMax(0, width() - 22));
         painter.drawText(lineRect,
                          Qt::AlignLeft | Qt::AlignVCenter,
                          elided);

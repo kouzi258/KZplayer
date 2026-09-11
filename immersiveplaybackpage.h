@@ -70,8 +70,12 @@ private:
     AmbientBackgroundWidget* m_background;
     QWidget* m_content;
     QVBoxLayout* m_rootLayout;
+    QHBoxLayout* m_bodyLayout;
     QWidget* m_lyricsColumn;
+    QWidget* m_centerColumn;
     QWidget* m_queueColumn;
+    QFrame* m_trackMeta;
+    QFrame* m_transportBar;
     ImmersiveLyricsView* m_lyricsView;
     VinylRecordWidget* m_vinyl;
     AudioHorizonWidget* m_audioHorizon;

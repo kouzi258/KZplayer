@@ -83,13 +83,17 @@ QFrame#playbackBar {
 }
 
 QWidget#immersiveContent,
-QWidget#immersiveCenterColumn {
+QWidget#immersiveCenterColumn,
+QWidget#immersiveLyricsColumn,
+QFrame#immersiveTrackMeta,
+QFrame#immersiveTransportBar {
     background: transparent;
+    border: none;
 }
 
 QFrame#immersiveQueuePanel {
     background: @PANEL_GLASS@;
-    border: 1px solid @DIVIDER@;
+    border: 2px solid @BORDER@;
     border-radius: @RADIUS_LG@px;
 }
 
@@ -166,6 +170,76 @@ QLabel#immersivePlaybackError {
     color: @DANGER@;
 }
 
+QFrame[pageHeader="true"] {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid @DIVIDER@;
+    padding-bottom: 8px;
+}
+
+QFrame#lanConnectionBar {
+    background: @ELEVATED@;
+    border: 1px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QFrame#serverPanel {
+    background: @PANEL@;
+    border: 2px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QListWidget#serverList {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+}
+
+QListWidget#serverList::item {
+    border-left: 3px solid transparent;
+    border-radius: @RADIUS_SM@px;
+    padding: 10px 9px;
+}
+
+QListWidget#serverList::item:selected {
+    background: @LIST_SELECTED@;
+    border-left-color: @ACCENT_SECONDARY@;
+}
+
+QFrame#lanStatusPanel {
+    background: @PANEL@;
+    border: 1px solid @BORDER@;
+    border-left: 4px solid @ACCENT_SECONDARY@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QFrame#lanToolBar {
+    background: transparent;
+    border: none;
+}
+
+QWidget#emptyStatePage {
+    background: @PANEL@;
+    border: 2px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QLabel#lanEmptyState {
+    color: @TEXT@;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+QLabel#lanEmptyStateHint {
+    color: @TEXT_SECONDARY@;
+}
+
+QLabel[textRole="sectionTitle"] {
+    color: @TEXT@;
+    font-size: 12px;
+    font-weight: 600;
+}
+
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     background: @PANEL@;
     color: @TEXT@;
@@ -208,6 +282,39 @@ QPushButton:disabled {
     color: @TEXT_SECONDARY@;
     background: @WINDOW@;
     border-color: @BORDER@;
+}
+
+QPushButton[primary="true"] {
+    background: @ACCENT@;
+    color: @HIGHLIGHTED_TEXT@;
+    border-color: @ACCENT@;
+    font-weight: 600;
+}
+
+QPushButton[primary="true"]:hover {
+    background: @ACCENT_SECONDARY@;
+    border-color: @ACCENT_SECONDARY@;
+}
+
+QPushButton[primary="true"]:disabled {
+    background: @ELEVATED@;
+    color: @TEXT_SECONDARY@;
+    border-color: @BORDER@;
+}
+
+QPushButton[quietAction="true"] {
+    background: transparent;
+    color: @TEXT_SECONDARY@;
+}
+
+QPushButton[quietAction="true"]:hover {
+    color: @TEXT@;
+    background: @BUTTON_HOVER@;
+}
+
+QSplitter::handle {
+    background: transparent;
+    width: 10px;
 }
 
 QPushButton[chromeIconButton="true"],

@@ -2,101 +2,79 @@
 <ui version="4.0">
  <class>LanLibraryPage</class>
  <widget class="QWidget" name="LanLibraryPage">
-  <property name="pluginPage" stdset="0">
-   <bool>true</bool>
-  </property>
-  <property name="surfaceRole" stdset="0">
-   <string>page</string>
-  </property>
+  <property name="pluginPage" stdset="0"><bool>true</bool></property>
+  <property name="surfaceRole" stdset="0"><string>page</string></property>
   <layout class="QVBoxLayout" name="rootLayout">
-   <property name="leftMargin"><number>30</number></property>
-   <property name="topMargin"><number>26</number></property>
-   <property name="rightMargin"><number>30</number></property>
-   <property name="bottomMargin"><number>24</number></property>
+   <property name="leftMargin"><number>28</number></property>
+   <property name="topMargin"><number>24</number></property>
+   <property name="rightMargin"><number>28</number></property>
+   <property name="bottomMargin"><number>22</number></property>
    <property name="spacing"><number>14</number></property>
    <item>
-    <layout class="QHBoxLayout" name="headerLayout">
-     <property name="spacing"><number>10</number></property>
-     <item>
-      <widget class="QLabel" name="titleLabel">
-       <property name="text"><string>局域网音乐</string></property>
-       <property name="textRole" stdset="0"><string>title</string></property>
-      </widget>
-     </item>
-     <item><spacer name="headerSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
-     <item>
-      <widget class="QLineEdit" name="manualAddressEdit">
-       <property name="minimumSize"><size><width>260</width><height>0</height></size></property>
-       <property name="placeholderText"><string>https://192.168.1.20:9001</string></property>
-       <property name="clearButtonEnabled"><bool>true</bool></property>
-      </widget>
-     </item>
-     <item><widget class="QPushButton" name="addAddressButton"><property name="text"><string>添加地址</string></property></widget></item>
-     <item><widget class="QPushButton" name="discoverButton"><property name="text"><string>重新发现</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item>
-    </layout>
+    <widget class="QFrame" name="lanPageHeader">
+     <property name="pageHeader" stdset="0"><bool>true</bool></property>
+     <layout class="QHBoxLayout" name="headerLayout">
+      <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property><property name="spacing"><number>12</number></property>
+      <item><layout class="QVBoxLayout" name="titleLayout"><property name="spacing"><number>2</number></property><item><widget class="QLabel" name="titleLabel"><property name="text"><string>局域网音乐</string></property><property name="textRole" stdset="0"><string>title</string></property></widget></item><item><widget class="QLabel" name="pageSubtitleLabel"><property name="text"><string>连接自己的音乐服务器，在多个设备间共享曲库</string></property><property name="textRole" stdset="0"><string>secondary</string></property></widget></item></layout></item>
+      <item><spacer name="headerSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QFrame" name="lanConnectionBar">
+     <property name="toolBar" stdset="0"><bool>true</bool></property>
+     <property name="surfaceRole" stdset="0"><string>elevated</string></property>
+     <layout class="QHBoxLayout" name="connectionLayout">
+      <property name="leftMargin"><number>12</number></property><property name="topMargin"><number>8</number></property><property name="rightMargin"><number>10</number></property><property name="bottomMargin"><number>8</number></property><property name="spacing"><number>8</number></property>
+      <item><widget class="QLabel" name="addressLabel"><property name="text"><string>服务器地址</string></property><property name="textRole" stdset="0"><string>utility</string></property></widget></item>
+      <item><widget class="QLineEdit" name="manualAddressEdit"><property name="minimumSize"><size><width>300</width><height>0</height></size></property><property name="placeholderText"><string>https://192.168.1.20:9001</string></property><property name="clearButtonEnabled"><bool>true</bool></property></widget></item>
+      <item><widget class="QPushButton" name="addAddressButton"><property name="text"><string>添加</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item>
+      <item><widget class="QPushButton" name="discoverButton"><property name="text"><string>重新发现</string></property></widget></item>
+     </layout>
+    </widget>
    </item>
    <item>
     <widget class="QSplitter" name="contentSplitter">
-     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="orientation"><enum>Qt::Horizontal</enum></property><property name="childrenCollapsible"><bool>false</bool></property>
      <widget class="QFrame" name="serverPanel">
-      <property name="minimumSize"><size><width>250</width><height>0</height></size></property>
-      <property name="maximumSize"><size><width>360</width><height>16777215</height></size></property>
-      <property name="surfaceRole" stdset="0"><string>panel</string></property>
+      <property name="minimumSize"><size><width>260</width><height>0</height></size></property><property name="maximumSize"><size><width>300</width><height>16777215</height></size></property><property name="surfaceRole" stdset="0"><string>panel</string></property>
       <layout class="QVBoxLayout" name="serverLayout">
-       <property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="serverHeading"><property name="text"><string>服务器</string></property><property name="textRole" stdset="0"><string>sectionTitle</string></property></widget></item>
-       <item><widget class="QListWidget" name="serverList"/></item>
-       <item>
-        <layout class="QHBoxLayout" name="serverActions">
-         <item><widget class="QPushButton" name="connectButton"><property name="text"><string>连接</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item>
-         <item><widget class="QPushButton" name="forgetButton"><property name="text"><string>忘记</string></property></widget></item>
-        </layout>
-       </item>
+       <property name="leftMargin"><number>14</number></property><property name="topMargin"><number>14</number></property><property name="rightMargin"><number>14</number></property><property name="bottomMargin"><number>12</number></property><property name="spacing"><number>10</number></property>
+       <item><layout class="QHBoxLayout" name="serverHeaderLayout"><item><widget class="QLabel" name="serverHeading"><property name="text"><string>可用服务器</string></property><property name="textRole" stdset="0"><string>sectionTitle</string></property></widget></item><item><spacer name="serverHeaderSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item><item><widget class="QLabel" name="serverCountLabel"><property name="text"><string>0 台</string></property><property name="textRole" stdset="0"><string>secondary</string></property></widget></item></layout></item>
+       <item><widget class="QListWidget" name="serverList"><property name="spacing"><number>4</number></property></widget></item>
+       <item><layout class="QHBoxLayout" name="serverActions"><property name="spacing"><number>8</number></property><item><widget class="QPushButton" name="connectButton"><property name="text"><string>连接</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item><item><widget class="QPushButton" name="forgetButton"><property name="text"><string>忘记</string></property><property name="quietAction" stdset="0"><bool>true</bool></property></widget></item></layout></item>
       </layout>
      </widget>
      <widget class="QWidget" name="libraryPanel">
       <layout class="QVBoxLayout" name="libraryLayout">
-       <property name="leftMargin"><number>18</number></property>
-       <property name="spacing"><number>10</number></property>
-       <item><widget class="QLabel" name="serverTitleLabel"><property name="text"><string>选择一台服务器</string></property><property name="textRole" stdset="0"><string>sectionTitle</string></property></widget></item>
-       <item><widget class="QLabel" name="statusLabel"><property name="text"><string>正在查找局域网中的 QtMusic 服务</string></property><property name="textRole" stdset="0"><string>secondary</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-       <item><widget class="QLabel" name="fingerprintLabel"><property name="text"><string/></property><property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+       <property name="leftMargin"><number>14</number></property><property name="spacing"><number>10</number></property>
        <item>
-        <widget class="QWidget" name="pairingPanel">
-         <property name="surfaceRole" stdset="0"><string>subtle</string></property>
-         <layout class="QHBoxLayout" name="pairingLayout">
-          <property name="leftMargin"><number>12</number></property><property name="topMargin"><number>10</number></property><property name="rightMargin"><number>12</number></property><property name="bottomMargin"><number>10</number></property>
-          <item><widget class="QLabel" name="pairingLabel"><property name="text"><string>配对码</string></property></widget></item>
-          <item><widget class="QLineEdit" name="pairingCodeEdit"><property name="maximumSize"><size><width>130</width><height>16777215</height></size></property><property name="maxLength"><number>6</number></property><property name="placeholderText"><string>六位数字</string></property></widget></item>
-          <item><widget class="QCheckBox" name="fingerprintCheck"><property name="text"><string>我已核对证书指纹</string></property></widget></item>
-          <item><widget class="QPushButton" name="pairButton"><property name="text"><string>配对</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item>
-          <item><spacer name="pairingSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property></spacer></item>
-         </layout>
+        <widget class="QFrame" name="lanStatusPanel">
+         <property name="statusPanel" stdset="0"><bool>true</bool></property><property name="surfaceRole" stdset="0"><string>panel</string></property>
+         <layout class="QVBoxLayout" name="statusLayout"><property name="leftMargin"><number>14</number></property><property name="topMargin"><number>11</number></property><property name="rightMargin"><number>14</number></property><property name="bottomMargin"><number>11</number></property><property name="spacing"><number>3</number></property><item><widget class="QLabel" name="serverTitleLabel"><property name="text"><string>选择一台服务器</string></property><property name="textRole" stdset="0"><string>sectionTitle</string></property></widget></item><item><widget class="QLabel" name="statusLabel"><property name="text"><string>正在查找局域网中的 QtMusic 服务</string></property><property name="textRole" stdset="0"><string>secondary</string></property><property name="wordWrap"><bool>true</bool></property></widget></item><item><widget class="QLabel" name="fingerprintLabel"><property name="text"><string/></property><property name="textRole" stdset="0"><string>utility</string></property><property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property><property name="wordWrap"><bool>true</bool></property></widget></item></layout>
         </widget>
        </item>
        <item>
-       <layout class="QHBoxLayout" name="trackActions">
-         <item><widget class="QLineEdit" name="searchEdit"><property name="placeholderText"><string>搜索歌曲、歌手或专辑</string></property><property name="clearButtonEnabled"><bool>true</bool></property></widget></item>
-         <item><widget class="QLabel" name="qualityLabel"><property name="text"><string>播放音质</string></property></widget></item>
-         <item><widget class="QComboBox" name="qualityCombo"><item><property name="text"><string>原始音质</string></property></item><item><property name="text"><string>高音质 AAC</string></property></item><item><property name="text"><string>省流量 AAC</string></property></item></widget></item>
-         <item><widget class="QPushButton" name="syncButton"><property name="text"><string>同步目录</string></property></widget></item>
-         <item><widget class="QPushButton" name="playAllButton"><property name="text"><string>播放全部</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item>
-        </layout>
+        <widget class="QWidget" name="pairingPanel">
+         <property name="statusPanel" stdset="0"><bool>true</bool></property><property name="surfaceRole" stdset="0"><string>elevated</string></property>
+         <layout class="QHBoxLayout" name="pairingLayout"><property name="leftMargin"><number>12</number></property><property name="topMargin"><number>9</number></property><property name="rightMargin"><number>12</number></property><property name="bottomMargin"><number>9</number></property><property name="spacing"><number>9</number></property><item><widget class="QLabel" name="pairingLabel"><property name="text"><string>输入服务器显示的配对码</string></property></widget></item><item><widget class="QLineEdit" name="pairingCodeEdit"><property name="maximumSize"><size><width>130</width><height>16777215</height></size></property><property name="maxLength"><number>6</number></property><property name="placeholderText"><string>六位数字</string></property></widget></item><item><widget class="QCheckBox" name="fingerprintCheck"><property name="text"><string>已核对证书指纹</string></property></widget></item><item><widget class="QPushButton" name="pairButton"><property name="text"><string>配对</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item><item><spacer name="pairingSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item></layout>
+        </widget>
        </item>
        <item>
-        <widget class="QTableWidget" name="trackTable">
-         <property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property>
-         <property name="selectionMode"><enum>QAbstractItemView::SingleSelection</enum></property>
-         <property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property>
-         <property name="showGrid"><bool>false</bool></property>
-         <property name="columnCount"><number>7</number></property>
-         <column><property name="text"><string>歌曲</string></property></column>
-         <column><property name="text"><string>歌手</string></property></column>
-         <column><property name="text"><string>专辑</string></property></column>
-         <column><property name="text"><string>状态</string></property></column>
-         <column><property name="text"><string/></property></column>
-         <column><property name="text"><string/></property></column>
-         <column><property name="text"><string/></property></column>
+        <widget class="QFrame" name="lanToolBar">
+         <property name="toolBar" stdset="0"><bool>true</bool></property>
+         <layout class="QHBoxLayout" name="trackActions"><property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property><property name="spacing"><number>8</number></property><item><widget class="QLineEdit" name="searchEdit"><property name="sizePolicy"><sizepolicy hsizetype="Expanding" vsizetype="Fixed"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="placeholderText"><string>搜索歌曲、歌手或专辑</string></property><property name="clearButtonEnabled"><bool>true</bool></property></widget></item><item><widget class="QLabel" name="qualityLabel"><property name="text"><string>音质</string></property><property name="textRole" stdset="0"><string>utility</string></property></widget></item><item><widget class="QComboBox" name="qualityCombo"><item><property name="text"><string>原始音质</string></property></item><item><property name="text"><string>高音质 AAC</string></property></item><item><property name="text"><string>省流量 AAC</string></property></item></widget></item><item><widget class="QPushButton" name="syncButton"><property name="text"><string>同步</string></property></widget></item><item><widget class="QPushButton" name="playAllButton"><property name="minimumSize"><size><width>104</width><height>0</height></size></property><property name="text"><string>播放全部</string></property><property name="primary" stdset="0"><bool>true</bool></property></widget></item></layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QStackedWidget" name="libraryStack">
+         <widget class="QWidget" name="emptyStatePage">
+          <property name="emptyState" stdset="0"><bool>true</bool></property>
+          <layout class="QVBoxLayout" name="emptyStateLayout"><item><spacer name="emptyTopSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item><item><widget class="QLabel" name="lanEmptyState"><property name="text"><string>正在发现音乐服务器</string></property><property name="alignment"><set>Qt::AlignCenter</set></property><property name="textRole" stdset="0"><string>subtitle</string></property></widget></item><item><widget class="QLabel" name="lanEmptyStateHint"><property name="text"><string>也可以在上方输入服务器地址</string></property><property name="alignment"><set>Qt::AlignCenter</set></property><property name="textRole" stdset="0"><string>secondary</string></property><property name="wordWrap"><bool>true</bool></property></widget></item><item><spacer name="emptyBottomSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item></layout>
+         </widget>
+         <widget class="QWidget" name="tracksPage">
+          <layout class="QVBoxLayout" name="tracksLayout"><property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property><item><widget class="QTableWidget" name="trackTable"><property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property><property name="selectionMode"><enum>QAbstractItemView::SingleSelection</enum></property><property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property><property name="showGrid"><bool>false</bool></property><property name="alternatingRowColors"><bool>true</bool></property><property name="columnCount"><number>7</number></property><column><property name="text"><string>歌曲</string></property></column><column><property name="text"><string>歌手</string></property></column><column><property name="text"><string>专辑</string></property></column><column><property name="text"><string>状态</string></property></column><column><property name="text"><string/></property></column><column><property name="text"><string/></property></column><column><property name="text"><string/></property></column></widget></item></layout>
+         </widget>
         </widget>
        </item>
       </layout>

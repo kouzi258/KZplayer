@@ -31,6 +31,7 @@ LanLibraryPage::LanLibraryPage(
             QRegularExpression(QStringLiteral("[0-9]{0,6}")),
             ui->pairingCodeEdit));
     ui->trackTable->verticalHeader()->setVisible(false);
+    ui->trackTable->horizontalHeader()->setMinimumHeight(38);
     ui->trackTable->horizontalHeader()->setSectionResizeMode(
         0, QHeaderView::Stretch);
     for (int column = 1; column <= 3; ++column)
@@ -44,6 +45,9 @@ LanLibraryPage::LanLibraryPage(
             column, QHeaderView::Fixed);
         ui->trackTable->setColumnWidth(column, 46);
     }
+    ui->contentSplitter->setStretchFactor(0, 0);
+    ui->contentSplitter->setStretchFactor(1, 1);
+    ui->contentSplitter->setSizes({280, 920});
 
     connect(ui->discoverButton, &QPushButton::clicked,
             this, [this]() {
@@ -215,6 +219,7 @@ void LanLibraryPage::rebuildServers()
 {
     const QString active = m_model.activeServer();
     const QList<LanLibraryServer> servers = m_model.serverRows();
+    ui->serverCountLabel->setText(tr("%1 台").arg(servers.size()));
     ui->serverList->blockSignals(true);
     ui->serverList->clear();
     int selectedRow = -1;
@@ -307,6 +312,31 @@ void LanLibraryPage::rebuildTracks()
         ui->trackTable->setCellWidget(row, 6, play);
     }
     ui->playAllButton->setEnabled(!tracks.isEmpty());
+    if (!tracks.isEmpty())
+    {
+        ui->libraryStack->setCurrentWidget(ui->tracksPage);
+        return;
+    }
+
+    ui->libraryStack->setCurrentWidget(ui->emptyStatePage);
+    if (m_model.serverRows().isEmpty())
+    {
+        ui->lanEmptyState->setText(tr("尚未发现音乐服务器"));
+        ui->lanEmptyStateHint->setText(
+            tr("确认服务器已启动，或在上方输入 HTTPS 地址"));
+    }
+    else if (m_model.activeServer().isEmpty())
+    {
+        ui->lanEmptyState->setText(tr("选择一台服务器"));
+        ui->lanEmptyStateHint->setText(
+            tr("连接后即可浏览、播放和下载共享曲库"));
+    }
+    else
+    {
+        ui->lanEmptyState->setText(tr("这台服务器还没有歌曲"));
+        ui->lanEmptyStateHint->setText(
+            tr("同步目录后，新内容会自动出现在这里"));
+    }
 }
 
 void LanLibraryPage::renderActiveServer()
