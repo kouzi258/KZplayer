@@ -4,6 +4,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from 'node:p
 import { catalogContentHash, catalogContentType, catalogMediaId } from '../../catalog/catalogIdentity.js';
 import type { MediaCatalog } from '../../catalog/mediaCatalog.js';
 import type { InboxService } from '../inbox/inboxService.js';
+import type { TagProposalService } from '../tags/tagProposalService.js';
 import type { UploadRepository } from './uploadRepository.js';
 import type { UploadOperationResult, UploadRecord, UploadState } from './uploadTypes.js';
 
@@ -90,7 +91,8 @@ export class UploadModerationService {
     private readonly catalog: MediaCatalog,
     private readonly inbox: Pick<InboxService, 'createPrivateOnce'>,
     private readonly paths: ModerationPaths,
-    private readonly dependencies: ModerationDependencies
+    private readonly dependencies: ModerationDependencies,
+    private readonly tagProposals?: Pick<TagProposalService, 'publishUpload' | 'summaryForUpload'>
   ) {}
 
   list(limit: number, offset: number): Promise<UploadRecord[]> {
@@ -166,6 +168,7 @@ export class UploadModerationService {
       if (!track?.available || track.contentHash !== hash) {
         throw new Error('published media was not indexed');
       }
+      await this.tagProposals?.publishUpload(upload.uploadId, mediaId, reviewerUserId);
       const completedAt = this.dependencies.now().toISOString();
       await this.uploads.completeTransition(
         upload.uploadId, operationId, 'approved', 'published', completedAt,
@@ -178,6 +181,7 @@ export class UploadModerationService {
           else await moveFile(target, source);
         } catch { /* retained for administrator recovery */ }
       }
+      try { await this.catalog.reconcile(); } catch { /* preserve the original publication error */ }
       return this.completeFailure(upload, operationId, 'publishing_failed', error, reviewerUserId);
     }
     await this.notifyResult(upload, approvedResult);
@@ -273,14 +277,21 @@ export class UploadModerationService {
     const rejected = result.status === 'rejected';
     const category = approved ? 'upload_approved' : rejected ? 'upload_rejected' : 'upload_failed';
     const subject = approved ? '上传已通过' : rejected ? '上传未通过' : '上传处理失败';
-    const body = approved
+    const summary = await this.tagProposals?.summaryForUpload(upload.uploadId);
+    const tagDetail = summary ? ` 标签：通过 ${summary.counts.accepted}，合并 ${summary.counts.merged}，拒绝 ${summary.counts.rejected}，待审 ${summary.counts.pending}。` : '';
+    const body = (approved
       ? `文件 ${upload.originalName} 已通过审核并发布。`
       : rejected
         ? `文件 ${upload.originalName} 未通过审核：${result.detail}`
-        : `文件 ${upload.originalName} 处理失败：${result.detail}`;
+        : `文件 ${upload.originalName} 处理失败：${result.detail}`) + tagDetail;
     await this.inbox.createPrivateOnce(
       upload.userId, subject, body, category, result.operationId,
-      { uploadId: upload.uploadId, operationId: result.operationId, status: result.status }
+      {
+        uploadId: upload.uploadId,
+        operationId: result.operationId,
+        status: result.status,
+        ...(summary ? { tagProposals: summary } : {})
+      }
     );
   }
 

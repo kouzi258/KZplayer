@@ -36,7 +36,7 @@
 - Consumes: existing `TagProposal`, `TagCatalogService`, `UploadRepository`, `MediaCatalog`, and `InboxService` contracts.
 - Produces: `TagProposalRepository.create`, `findByOperation`, `findById`, `listForUpload`, `listPending`, and `resolve`; `TagProposalService.submit`, `forUpload`, `pending`, and `review`.
 
-- [ ] **Step 1: Write failing repository/service tests**
+- [x] **Step 1: Write failing repository/service tests**
 
 Cover normalized submission, upload ownership, canonical-name reuse without early publication, idempotent operation replay, operation-ID conflict, and pending-only review transitions.
 
@@ -50,13 +50,13 @@ assert.equal(first.state, 'pending');
 assert.equal((await service.submit(sameInput)).proposalId, first.proposalId);
 ```
 
-- [ ] **Step 2: Run the focused test and verify red**
+- [x] **Step 2: Run the focused test and verify red**
 
 Run: `cd QtMusicServerFastify; npx tsx --test tests/tagProposalService.test.ts`
 
 Expected: imports fail because the proposal repository and service do not exist.
 
-- [ ] **Step 3: Implement both persistence adapters**
+- [x] **Step 3: Implement both persistence adapters**
 
 The shared repository contract is:
 
@@ -73,7 +73,7 @@ interface TagProposalRepository {
 
 The JSON adapter performs transitions inside `Store.update`. The MySQL adapter uses an update constrained by `proposal_id` and `state = 'pending'`, then distinguishes not-found from an already completed proposal. Duplicate `(proposer_account_id, operation_id)` inserts load and return the previous row.
 
-- [ ] **Step 4: Implement proposal validation and transitions**
+- [x] **Step 4: Implement proposal validation and transitions**
 
 `submit` requires exactly one of `uploadId` or `musicId`, verifies upload ownership or catalog existence, normalizes the title, records an existing canonical match only as `resolvedTagKey`, and keeps state `pending`. `review` supports:
 
@@ -86,7 +86,7 @@ type ProposalDecision =
 
 Accept creates/reuses a canonical tag through `TagCatalogService`; merge resolves an active target; reject requires a reason. All decisions record reviewer and timestamp, and repeated completed decisions return the stored result only when the requested outcome is equivalent.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run:
 
@@ -114,7 +114,7 @@ Commit: `feat(server): add durable tag proposal workflow`
 - Consumes: `TagProposalService` from Task 1 and existing request identity hooks.
 - Produces: user submission/read routes and administrator pending/review routes.
 
-- [ ] **Step 1: Write route authorization and compatibility tests**
+- [x] **Step 1: Write route authorization and compatibility tests**
 
 Verify authenticated users may submit only against their own upload, owner/admin may list and decide pending proposals, ordinary users receive 403 from administrator routes, and response DTOs never trust caller-supplied account or role fields.
 
@@ -125,21 +125,21 @@ GET  /v1/admin/tag-proposals?limit=100&offset=0
 POST /v1/admin/tag-proposals/:proposalId/review
 ```
 
-- [ ] **Step 2: Run the focused test and verify red**
+- [x] **Step 2: Run the focused test and verify red**
 
 Run: `cd QtMusicServerFastify; npx tsx --test tests/tagProposalRoutes.test.ts`
 
 Expected: 404 for all new endpoints.
 
-- [ ] **Step 3: Wire one proposal service into `buildApp()`**
+- [x] **Step 3: Wire one proposal service into `buildApp()`**
 
 Choose `MySqlTagProposalRepository(store.connectionPool())` for MySQL and `LegacyTagProposalRepository(store)` for JSON. Construct `TagProposalService` once and expose it as `app.qt.tagProposals`; routes never construct repositories.
 
-- [ ] **Step 4: Add authenticated routes and error envelopes**
+- [x] **Step 4: Add authenticated routes and error envelopes**
 
 Submission derives `actorId` from `request.requestIdentity`. Administrator review reuses `isAdministrator`. Domain conflicts return `{ code: 409, payload: { error_code } }`; invalid decisions return 400; missing upload/proposal/tag returns 404.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run focused tests, `npm test`, `npm run typecheck`, `npm run check:architecture`, and `npm run build`.
 
@@ -160,25 +160,25 @@ Commit: `feat(server): expose moderated tag proposal APIs`
 - Consumes: resolved upload proposals and existing `TrackTagService`.
 - Produces: publication-time canonical assignments and one deduplicated combined result message.
 
-- [ ] **Step 1: Write publication integration tests**
+- [x] **Step 1: Write publication integration tests**
 
 Cover mixed accepted/merged/rejected proposals, unresolved proposals remaining queued, accepted assignments applied only after media publication, fourth-primary conflict handling, song rejection leaving proposals independently reviewable, and retry producing no duplicate assignment or inbox result.
 
-- [ ] **Step 2: Run integration tests and verify red**
+- [x] **Step 2: Run integration tests and verify red**
 
 Run: `cd QtMusicServerFastify; npx tsx --test tests/uploadModerationRoutes.test.ts tests/uploadPublicationE2E.test.ts`
 
 Expected: publication succeeds but creates no tag assignments or tag decision summary.
 
-- [ ] **Step 3: Add a publication hook to the existing moderation service**
+- [x] **Step 3: Add a publication hook to the existing moderation service**
 
 After catalog reconciliation yields `mediaId`, load resolved proposals for the upload and assign accepted/merged tags through `TrackTagService` with source `moderation`. Do not introduce another publisher or mutate `song_tags` directly. If assignment fails, retain the quarantine recovery behavior and finish as `publishing_failed`.
 
-- [ ] **Step 4: Deduplicate the combined result notification**
+- [x] **Step 4: Deduplicate the combined result notification**
 
 Extend the existing `createPrivateOnce` payload with accepted, merged, rejected, and pending proposal summaries, keyed by the upload review operation ID. Replays return the same underlying decision and do not add messages.
 
-- [ ] **Step 5: Verify and commit**
+- [x] **Step 5: Verify and commit**
 
 Run focused tests, full server tests, typecheck, architecture check, and build.
 

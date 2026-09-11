@@ -4,6 +4,7 @@ import { nowIso } from '../../core/time.js';
 import type { UploadRepository } from '../upload/uploadRepository.js';
 import type { TagCatalogService } from './tagCatalogService.js';
 import type { TagProposalRepository } from './tagProposalRepository.js';
+import type { TrackTagService } from './trackTagService.js';
 import {
   TagDomainError,
   normalizeTagTitle,
@@ -21,6 +22,22 @@ interface ProposalDependencies {
   nextId(): string;
 }
 
+export interface TagProposalSummaryItem {
+  proposalId: string;
+  title: string;
+  prominence: TagProminence;
+  resolvedTagKey: string;
+  reason: string;
+}
+
+export interface TagProposalSummary {
+  counts: { accepted: number; merged: number; rejected: number; pending: number };
+  accepted: TagProposalSummaryItem[];
+  merged: TagProposalSummaryItem[];
+  rejected: TagProposalSummaryItem[];
+  pending: TagProposalSummaryItem[];
+}
+
 export class TagProposalService {
   constructor(
     private readonly repository: TagProposalRepository,
@@ -30,7 +47,8 @@ export class TagProposalService {
     private readonly dependencies: ProposalDependencies = {
       now: nowIso,
       nextId: () => id('tgp_')
-    }
+    },
+    private readonly trackTags?: Pick<TrackTagService, 'forSong' | 'assign' | 'unassign'>
   ) {}
 
   async submit(input: {
@@ -104,6 +122,97 @@ export class TagProposalService {
       Math.min(Math.max(limit, 1), 200),
       Math.max(offset, 0)
     );
+  }
+
+  async summaryForUpload(uploadId: string): Promise<TagProposalSummary> {
+    const groups = {
+      accepted: [] as TagProposalSummaryItem[],
+      merged: [] as TagProposalSummaryItem[],
+      rejected: [] as TagProposalSummaryItem[],
+      pending: [] as TagProposalSummaryItem[]
+    };
+    for (const proposal of await this.repository.listForUpload(uploadId.trim())) {
+      if (proposal.state === 'cancelled') continue;
+      const state = proposal.state;
+      groups[state].push({
+        proposalId: proposal.proposalId,
+        title: proposal.enteredTitle,
+        prominence: proposal.requestedProminence,
+        resolvedTagKey: proposal.resolvedTagKey,
+        reason: proposal.reason
+      });
+    }
+    return {
+      counts: {
+        accepted: groups.accepted.length,
+        merged: groups.merged.length,
+        rejected: groups.rejected.length,
+        pending: groups.pending.length
+      },
+      ...groups
+    };
+  }
+
+  async publishUpload(
+    uploadId: string,
+    musicId: string,
+    actorId: string
+  ): Promise<TagProposalSummary> {
+    const summary = await this.summaryForUpload(uploadId);
+    if (!this.trackTags) {
+      throw new TagDomainError(
+        'tag_publication_unavailable', 'tag publication service is unavailable', 503);
+    }
+    const desired = new Map<string, TagProminence>();
+    for (const item of [...summary.accepted, ...summary.merged]) {
+      if (!item.resolvedTagKey) continue;
+      const previous = desired.get(item.resolvedTagKey);
+      desired.set(item.resolvedTagKey,
+        previous === 'primary' || item.prominence === 'primary' ? 'primary' : 'secondary');
+    }
+
+    const existing = await this.trackTags.forSong(musicId);
+    const finalProminence = new Map(existing.map((item) => [
+      item.assignment.tagKey, item.assignment.prominence
+    ]));
+    for (const [tagKey, prominence] of desired) finalProminence.set(tagKey, prominence);
+    const primaryCount = [...finalProminence.values()].filter(
+      (prominence) => prominence === 'primary').length;
+    if (primaryCount > 3) {
+      throw new TagDomainError(
+        'too_many_primary_tags', 'a song may have at most 3 primary tags', 409);
+    }
+
+    const previousByTag = new Map(existing.map((item) => [item.assignment.tagKey, item.assignment]));
+    const applied: string[] = [];
+    try {
+      for (const [tagKey, prominence] of desired) {
+        await this.trackTags.assign({
+          musicId, tagKey, prominence, actorId, source: 'moderation'
+        });
+        applied.push(tagKey);
+      }
+    } catch (error) {
+      for (const tagKey of applied.reverse()) {
+        const previous = previousByTag.get(tagKey);
+        try {
+          if (previous) {
+            await this.trackTags.assign({
+              musicId,
+              tagKey,
+              prominence: previous.prominence,
+              weight: previous.weight,
+              actorId,
+              source: previous.source
+            });
+          } else {
+            await this.trackTags.unassign(musicId, tagKey);
+          }
+        } catch { /* best-effort compensation; the original failure remains authoritative */ }
+      }
+      throw error;
+    }
+    return summary;
   }
 
   async review(input: {

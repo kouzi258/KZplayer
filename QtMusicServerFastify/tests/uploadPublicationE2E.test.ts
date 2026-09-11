@@ -40,6 +40,19 @@ async function upload(runtime: Runtime, authorization: string, filename: string,
   return response.json().payload.upload_id as string;
 }
 
+async function proposeTag(
+  runtime: Runtime,
+  uploadId: string,
+  operationId: string,
+  title: string,
+  prominence: 'primary' | 'secondary' = 'secondary'
+) {
+  return runtime.tagProposals.submit({
+    actorId: 'account-uploader', operationId, uploadId,
+    enteredTitle: title, requestedProminence: prominence
+  });
+}
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'qtmusic-publication-e2e-'));
   const previous = new Map<string, string | undefined>();
@@ -143,6 +156,100 @@ test('reviewed upload publishes to catalog, Range stream, download, and inbox on
   }
 });
 
+test('publication assigns only resolved upload tags and includes one combined inbox summary', async () => {
+  const runtime = await fixture();
+  try {
+    const uploader = await login(runtime, 'uploader', 'uploader-secret', 'tag-uploader');
+    const owner = await login(runtime, 'owner', 'owner-secret', 'tag-owner');
+    const uploadId = await upload(
+      runtime, uploader, 'Artist - Tagged.mp3', Buffer.from('ID3tagged-fixture'));
+
+    const target = await runtime.tagCatalog.createOrUpdate({
+      title: 'Electronic', actorId: 'account-owner'
+    });
+    const accepted = await proposeTag(runtime, uploadId, 'tag-accept', 'Jazz', 'primary');
+    const merged = await proposeTag(runtime, uploadId, 'tag-merge', 'EDM', 'secondary');
+    const rejected = await proposeTag(runtime, uploadId, 'tag-reject', 'Wrong', 'primary');
+    await proposeTag(runtime, uploadId, 'tag-pending', 'Later', 'secondary');
+    await runtime.tagProposals.review({
+      proposalId: accepted.proposalId, reviewerId: 'account-owner',
+      decision: { kind: 'accept' }
+    });
+    await runtime.tagProposals.review({
+      proposalId: merged.proposalId, reviewerId: 'account-owner',
+      decision: { kind: 'merge', targetTagKey: target.tagKey }
+    });
+    await runtime.tagProposals.review({
+      proposalId: rejected.proposalId, reviewerId: 'account-owner',
+      decision: { kind: 'reject', reason: 'not a useful label' }
+    });
+    assert.equal((await runtime.app.qt.store.musicTags()).length, 0);
+
+    const request = {
+      method: 'POST' as const,
+      url: `/v1/admin/uploads/${uploadId}/approve`,
+      headers: { authorization: owner }, payload: { operationId: `approve-${uploadId}` }
+    };
+    const approved = await runtime.app.inject(request);
+    assert.equal(approved.statusCode, 200, approved.body);
+    assert.equal(approved.json().payload.status, 'approved');
+    assert.equal((await runtime.app.inject(request)).statusCode, 200);
+
+    const mediaId = approved.json().payload.publishedMediaId as string;
+    const assigned = await runtime.trackTags.forSong(mediaId);
+    assert.deepEqual(assigned.map((item) => ({
+      title: item.tag.title,
+      prominence: item.assignment.prominence,
+      source: item.assignment.source
+    })), [
+      { title: 'Jazz', prominence: 'primary', source: 'moderation' },
+      { title: 'Electronic', prominence: 'secondary', source: 'moderation' }
+    ]);
+
+    const inbox = await runtime.app.inject({
+      method: 'GET', url: '/v1/inbox?limit=200', headers: { authorization: uploader }
+    });
+    const messages = inbox.json().payload.items.filter(
+      (item: { category: string }) => item.category === 'upload_approved');
+    assert.equal(messages.length, 1);
+    assert.deepEqual(messages[0].payload.tagProposals.counts, {
+      accepted: 1, merged: 1, rejected: 1, pending: 1
+    });
+    assert.match(messages[0].body, /标签：通过 1，合并 1，拒绝 1，待审 1/);
+  } finally {
+    await runtime.close();
+  }
+});
+
+test('fourth primary proposal fails publication without partial tag assignments', async () => {
+  const runtime = await fixture();
+  try {
+    const uploader = await login(runtime, 'uploader', 'uploader-secret', 'limit-uploader');
+    const owner = await login(runtime, 'owner', 'owner-secret', 'limit-owner');
+    const uploadId = await upload(
+      runtime, uploader, 'Artist - TooManyTags.mp3', Buffer.from('ID3too-many-tags'));
+    for (let index = 1; index <= 4; index += 1) {
+      const proposal = await proposeTag(
+        runtime, uploadId, `primary-${index}`, `Primary ${index}`, 'primary');
+      await runtime.tagProposals.review({
+        proposalId: proposal.proposalId, reviewerId: 'account-owner',
+        decision: { kind: 'accept' }
+      });
+    }
+
+    const response = await runtime.app.inject({
+      method: 'POST', url: `/v1/admin/uploads/${uploadId}/approve`,
+      headers: { authorization: owner }, payload: { operationId: `approve-${uploadId}` }
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().payload.status, 'publishing_failed');
+    assert.match(response.json().payload.detail, /at most 3 primary tags/i);
+    assert.equal((await runtime.app.qt.store.musicTags()).length, 0);
+  } finally {
+    await runtime.close();
+  }
+});
+
 test('rejection removes quarantine bytes and notifies the uploader with reason once', async () => {
   const runtime = await fixture();
   try {
@@ -150,6 +257,7 @@ test('rejection removes quarantine bytes and notifies the uploader with reason o
     const owner = await login(runtime, 'owner', 'owner-secret', 'reject-owner');
     const uploadId = await upload(
       runtime, uploader, 'Artist - Rejected.mp3', Buffer.from('ID3rejected-fixture'));
+    await proposeTag(runtime, uploadId, 'rejected-upload-tag', 'Still review me');
     const row = (await runtime.app.qt.store.uploads()).find((item) => item.uploadId === uploadId);
     assert.ok(row);
     const quarantinePath = join(runtime.config.uploadDir, row.storedName);
@@ -165,6 +273,8 @@ test('rejection removes quarantine bytes and notifies the uploader with reason o
     assert.equal(rejected.json().payload.status, 'rejected');
     assert.equal((await runtime.app.inject(request)).statusCode, 200);
     await assert.rejects(access(quarantinePath));
+    const proposals = await runtime.tagProposals.forUpload(uploadId, 'account-uploader');
+    assert.equal(proposals[0]?.state, 'pending');
 
     const inbox = await runtime.app.inject({
       method: 'GET', url: '/v1/inbox?limit=200', headers: { authorization: uploader }
@@ -173,6 +283,7 @@ test('rejection removes quarantine bytes and notifies the uploader with reason o
       (item: { category: string }) => item.category === 'upload_rejected');
     assert.equal(messages.length, 1);
     assert.match(messages[0].body, /metadata mismatch/);
+    assert.equal(messages[0].payload.tagProposals.counts.pending, 1);
   } finally {
     await runtime.close();
   }

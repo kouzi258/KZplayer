@@ -4,6 +4,7 @@ import { nowIso } from '../../core/time.js';
 import type { TagRepository } from './tagRepository.js';
 import {
   TagDomainError,
+  type TagAssignmentSource,
   type CanonicalTag,
   type SongTagAssignment,
   type TagProminence
@@ -45,6 +46,7 @@ export class TrackTagService {
     prominence: TagProminence;
     weight?: number;
     actorId: string;
+    source?: TagAssignmentSource;
   }): Promise<SongTagAssignment> {
     const musicId = input.musicId.trim();
     const tagKey = input.tagKey.trim();
@@ -61,7 +63,7 @@ export class TrackTagService {
       tagKey,
       prominence: input.prominence,
       weight: input.weight ?? 0,
-      source: 'administrator',
+      source: input.source ?? 'administrator',
       createdAt: at,
       updatedAt: at
     });

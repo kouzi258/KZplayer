@@ -136,13 +136,14 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     ? new MySqlTagProposalRepository(store.connectionPool())
     : new LegacyTagProposalRepository(store);
   const tagProposals = new TagProposalService(
-    tagProposalRepository, tagCatalog, uploadRepository, catalog);
+    tagProposalRepository, tagCatalog, uploadRepository, catalog, undefined, trackTags);
   const uploadModeration = new UploadModerationService(
     uploadRepository,
     catalog,
     inbox,
     { uploadDir: config.uploadDir, musicDir: config.musicDir },
-    { now: () => new Date(), nextGrant: () => id('prv_') }
+    { now: () => new Date(), nextGrant: () => id('prv_') },
+    tagProposals
   );
   const representations = new MediaRepresentation(
     new CatalogMediaFileLocator(catalog, config),
