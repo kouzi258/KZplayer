@@ -45,6 +45,7 @@ class AccountSessionRuntime;
 class UserDataSyncRuntime;
 class ServerAdministrationRuntime;
 class MusicUploadRuntime;
+class MusicTagRuntime;
 namespace AudioAnalysis
 {
 class AudioAnalysisRuntime;
@@ -189,6 +190,7 @@ private:
     UserDataSyncRuntime* userDataSyncRuntime;
     ServerAdministrationRuntime* serverAdministrationRuntime;
     MusicUploadRuntime* musicUploadRuntime;
+    MusicTagRuntime* musicTagRuntime;
     UserTaskRuntime* userTaskRuntime;
     ILanConnectionService* lanConnectionService;
     ILanLibraryService* lanLibraryService;

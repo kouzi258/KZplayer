@@ -92,11 +92,14 @@ add_library(QtMusicAccountSyncCore STATIC
     account_sync/serveradministrationruntime.h
     account_sync/musicuploadruntime.cpp
     account_sync/musicuploadruntime.h
+    account_sync/musictagruntime.cpp
+    account_sync/musictagruntime.h
     interface/AccountSyncTypes.h
     interface/IAccountSessionService.h
     interface/IUserDataSyncService.h
     interface/IServerAdministrationService.h
     interface/IMusicUploadService.h
+    interface/IMusicTagService.h
 )
 
 target_link_libraries(QtMusicAccountSyncCore
@@ -1426,6 +1429,7 @@ set(QTMUSIC_UPLOAD_PLUGIN_SOURCES
     plugins/upload/uploadmodulepage.cpp
     plugins/upload/uploadmodulepage.h
     interface/IMusicUploadService.h
+    interface/IMusicTagService.h
     interface/IHostCapabilityProvider.h
     interface/IPluginWidget.h
     interface/IPluginWidgetPresentation.h
@@ -1498,6 +1502,7 @@ set(QTMUSIC_ADMIN_PLUGIN_SOURCES
     plugins/admin/adminpage.cpp
     plugins/admin/adminpage.h
     interface/IServerAdministrationService.h
+    interface/IMusicTagService.h
     interface/IHostCapabilityProvider.h
     interface/IPluginWidget.h
     interface/IPluginWidgetPresentation.h
@@ -1564,6 +1569,30 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     target_include_directories(QtMusicUploadPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicUploadPluginTest COMMAND QtMusicUploadPluginTest)
     set_tests_properties(QtMusicUploadPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(QtMusicTagRuntimeTest
+        tests/plugin_runtime/tst_musictagruntime.cpp)
+    target_link_libraries(QtMusicTagRuntimeTest PRIVATE
+        Qt::Core Qt::Network Qt::Test QtMusicAccountSyncCore)
+    target_include_directories(QtMusicTagRuntimeTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicTagRuntimeTest COMMAND QtMusicTagRuntimeTest)
+    set_tests_properties(QtMusicTagRuntimeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(QtMusicTagModerationUiTest
+        tests/plugin_runtime/tst_tagmoderationui.cpp
+        plugins/upload/uploadmodulepage.cpp
+        plugins/upload/uploadmodulepage.h
+        plugins/admin/adminpage.cpp
+        plugins/admin/adminpage.h
+        interface/IMusicUploadService.h
+        interface/IMusicTagService.h
+        interface/IServerAdministrationService.h)
+    target_link_libraries(QtMusicTagModerationUiTest PRIVATE Qt::Widgets Qt::Test)
+    target_include_directories(QtMusicTagModerationUiTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(QtMusicTagModerationUiTest PRIVATE
+        QTMUSIC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicTagModerationUiTest COMMAND QtMusicTagModerationUiTest)
+    set_tests_properties(QtMusicTagModerationUiTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(QtMusicMailboxPluginTest
         tests/plugin_runtime/tst_mailboxplugin.cpp

@@ -93,18 +93,47 @@ AdminPage::AdminPage(QWidget* parent)
     uploadActions->addWidget(m_uploadRetryButton);
     uploadActions->addStretch();
     uploadLayout->addLayout(uploadActions);
-    m_uploads = new QTableWidget(0, 6, m_uploadReviewGroup);
+    m_uploads = new QTableWidget(0, 7, m_uploadReviewGroup);
     m_uploads->setObjectName(QStringLiteral("adminUploadTable"));
     m_uploads->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_uploads->setSelectionMode(QAbstractItemView::SingleSelection);
     m_uploads->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_uploads->setHorizontalHeaderLabels({tr("上传者"), tr("文件"), tr("大小"),
-                                          tr("提交时间"), tr("状态"), tr("详情")});
+                                          tr("提交时间"), tr("状态"), tr("标签"), tr("详情")});
     m_uploads->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     m_uploads->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_uploads->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
+    m_uploads->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Stretch);
     uploadLayout->addWidget(m_uploads);
     management->addWidget(m_uploadReviewGroup, 2);
+
+    m_tagReviewGroup = new QGroupBox(tr("标签审核"), m_managementGroup);
+    m_tagReviewGroup->setObjectName(QStringLiteral("adminTagReviewGroup"));
+    auto* tagLayout = new QVBoxLayout(m_tagReviewGroup);
+    auto* tagActions = new QHBoxLayout;
+    m_tagRefreshButton = new QPushButton(tr("刷新"), m_tagReviewGroup);
+    m_tagAcceptButton = new QPushButton(tr("接受"), m_tagReviewGroup);
+    m_tagMergeButton = new QPushButton(tr("合并"), m_tagReviewGroup);
+    m_tagRejectButton = new QPushButton(tr("拒绝"), m_tagReviewGroup);
+    m_tagRefreshButton->setObjectName(QStringLiteral("adminTagRefreshButton"));
+    m_tagAcceptButton->setObjectName(QStringLiteral("adminTagAcceptButton"));
+    m_tagMergeButton->setObjectName(QStringLiteral("adminTagMergeButton"));
+    m_tagRejectButton->setObjectName(QStringLiteral("adminTagRejectButton"));
+    tagActions->addWidget(m_tagRefreshButton);
+    tagActions->addWidget(m_tagAcceptButton);
+    tagActions->addWidget(m_tagMergeButton);
+    tagActions->addWidget(m_tagRejectButton);
+    tagActions->addStretch();
+    tagLayout->addLayout(tagActions);
+    m_tagProposals = new QTableWidget(0, 4, m_tagReviewGroup);
+    m_tagProposals->setObjectName(QStringLiteral("adminTagProposalTable"));
+    m_tagProposals->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_tagProposals->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tagProposals->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tagProposals->setHorizontalHeaderLabels(
+        {tr("标签"), tr("级别"), tr("上传"), tr("提交者")});
+    m_tagProposals->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    tagLayout->addWidget(m_tagProposals);
+    management->addWidget(m_tagReviewGroup, 1);
 
     auto* actions = new QHBoxLayout;
     m_usersButton = new QPushButton(tr("刷新用户"), m_managementGroup);
@@ -128,6 +157,7 @@ AdminPage::AdminPage(QWidget* parent)
     m_bootstrapGroup->hide();
     m_managementGroup->hide();
     m_uploadReviewGroup->hide();
+    m_tagReviewGroup->hide();
     connect(statusButton, &QPushButton::clicked, this,
             [this]() { emit statusRequested(m_serverId->text().trimmed()); });
     connect(initializeButton, &QPushButton::clicked, this, [this]() {
@@ -179,6 +209,54 @@ AdminPage::AdminPage(QWidget* parent)
     connect(m_uploads, &QTableWidget::itemSelectionChanged, this, [this]() {
         updateUploadActions(m_busy);
     });
+    connect(m_tagRefreshButton, &QPushButton::clicked,
+            this, &AdminPage::tagProposalsRequested);
+    connect(m_tagAcceptButton, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedTagProposalId();
+        if (id.isEmpty()) return;
+        MusicTagReviewDecision decision;
+        decision.kind = MusicTagReviewDecision::Kind::Accept;
+        const int row = m_tagProposals->currentRow();
+        decision.prominence = static_cast<MusicTagProminence>(
+            m_tagProposals->item(row, 0)->data(Qt::UserRole + 1).toInt());
+        emit tagReviewRequested(id, decision);
+    });
+    connect(m_tagMergeButton, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedTagProposalId();
+        if (id.isEmpty()) return;
+        bool accepted = false;
+        const QString key = QInputDialog::getText(
+            this, tr("合并标签"), tr("目标标签键"), QLineEdit::Normal, {}, &accepted).trimmed();
+        if (!accepted || key.isEmpty()) return;
+        MusicTagReviewDecision decision;
+        decision.kind = MusicTagReviewDecision::Kind::Merge;
+        decision.targetTagKey = key;
+        const int row = m_tagProposals->currentRow();
+        decision.prominence = static_cast<MusicTagProminence>(
+            m_tagProposals->item(row, 0)->data(Qt::UserRole + 1).toInt());
+        emit tagReviewRequested(id, decision);
+    });
+    connect(m_tagRejectButton, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedTagProposalId();
+        if (id.isEmpty()) return;
+        bool accepted = false;
+        const QString reason = QInputDialog::getMultiLineText(
+            this, tr("拒绝标签"), tr("拒绝原因"), {}, &accepted).trimmed();
+        if (!accepted || reason.isEmpty()) return;
+        MusicTagReviewDecision decision;
+        decision.kind = MusicTagReviewDecision::Kind::Reject;
+        decision.reason = reason;
+        emit tagReviewRequested(id, decision);
+    });
+    connect(m_tagProposals, &QTableWidget::itemSelectionChanged, this, [this]() {
+        const bool enabled = m_tagSnapshot.canModerate
+            && m_serverTagCapabilityAvailable
+            && !m_tagSnapshot.busy
+            && !selectedTagProposalId().isEmpty();
+        m_tagAcceptButton->setEnabled(enabled);
+        m_tagMergeButton->setEnabled(enabled);
+        m_tagRejectButton->setEnabled(enabled);
+    });
 }
 
 void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
@@ -213,8 +291,10 @@ void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
         m_uploads->setItem(row, 2, new QTableWidgetItem(fileSizeText(upload.size)));
         m_uploads->setItem(row, 3, new QTableWidgetItem(upload.submittedAt));
         m_uploads->setItem(row, 4, new QTableWidgetItem(upload.state));
-        m_uploads->setItem(row, 5, new QTableWidgetItem(upload.failureDetail));
+        m_uploads->setItem(row, 5, new QTableWidgetItem);
+        m_uploads->setItem(row, 6, new QTableWidgetItem(upload.failureDetail));
     }
+    refreshUploadTagSummaries();
     updateUploadActions(snapshot.busy);
 
     m_users->setRowCount(snapshot.users.size());
@@ -235,6 +315,34 @@ void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
     }
 }
 
+void AdminPage::renderTags(const MusicTagServiceSnapshot& snapshot,
+                           bool serverCapabilityAvailable)
+{
+    m_tagSnapshot = snapshot;
+    m_serverTagCapabilityAvailable = serverCapabilityAvailable;
+    const bool visible = snapshot.canModerate && serverCapabilityAvailable;
+    m_tagReviewGroup->setVisible(visible);
+    m_tagRefreshButton->setEnabled(visible && !snapshot.busy);
+    m_tagProposals->setRowCount(snapshot.pendingProposals.size());
+    for (int row = 0; row < snapshot.pendingProposals.size(); ++row)
+    {
+        const MusicTagProposalView& proposal = snapshot.pendingProposals.at(row);
+        auto* title = new QTableWidgetItem(proposal.title);
+        title->setData(Qt::UserRole, proposal.proposalId);
+        title->setData(Qt::UserRole + 1, static_cast<int>(proposal.prominence));
+        m_tagProposals->setItem(row, 0, title);
+        m_tagProposals->setItem(row, 1, new QTableWidgetItem(
+            proposal.prominence == MusicTagProminence::Primary ? tr("显著") : tr("隐藏")));
+        m_tagProposals->setItem(row, 2, new QTableWidgetItem(proposal.uploadId));
+        m_tagProposals->setItem(row, 3, new QTableWidgetItem(proposal.proposerAccountId));
+    }
+    const bool selected = !selectedTagProposalId().isEmpty();
+    m_tagAcceptButton->setEnabled(visible && !snapshot.busy && selected);
+    m_tagMergeButton->setEnabled(visible && !snapshot.busy && selected);
+    m_tagRejectButton->setEnabled(visible && !snapshot.busy && selected);
+    refreshUploadTagSummaries();
+}
+
 bool AdminPage::managementControlsVisible() const
 {
     return !m_managementGroup->isHidden();
@@ -243,6 +351,11 @@ bool AdminPage::managementControlsVisible() const
 bool AdminPage::reviewControlsVisible() const
 {
     return !m_uploadReviewGroup->isHidden();
+}
+
+bool AdminPage::tagReviewControlsVisible() const
+{
+    return !m_tagReviewGroup->isHidden();
 }
 
 bool AdminPage::requestRejectForCurrent(const QString& reason)
@@ -266,6 +379,28 @@ QString AdminPage::selectedUploadState() const
     const int row = m_uploads->currentRow();
     const QTableWidgetItem* item = row >= 0 ? m_uploads->item(row, 0) : nullptr;
     return item ? item->data(Qt::UserRole + 1).toString() : QString{};
+}
+
+QString AdminPage::selectedTagProposalId() const
+{
+    const int row = m_tagProposals->currentRow();
+    const QTableWidgetItem* item = row >= 0 ? m_tagProposals->item(row, 0) : nullptr;
+    return item ? item->data(Qt::UserRole).toString() : QString{};
+}
+
+void AdminPage::refreshUploadTagSummaries()
+{
+    QHash<QString, int> counts;
+    for (const MusicTagProposalView& proposal : m_tagSnapshot.pendingProposals)
+        if (!proposal.uploadId.isEmpty()) ++counts[proposal.uploadId];
+    for (int row = 0; row < m_uploads->rowCount(); ++row)
+    {
+        const QTableWidgetItem* identity = m_uploads->item(row, 0);
+        QTableWidgetItem* summary = m_uploads->item(row, 5);
+        if (!identity || !summary) continue;
+        const int count = counts.value(identity->data(Qt::UserRole).toString());
+        summary->setText(count > 0 ? tr("待审 %1").arg(count) : tr("无"));
+    }
 }
 
 void AdminPage::updateUploadActions(bool busy)

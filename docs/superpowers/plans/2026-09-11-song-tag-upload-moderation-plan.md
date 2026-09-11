@@ -207,19 +207,19 @@ Commit: `feat(server): publish reviewed upload tags`
 - Consumes: Task 2 proposal DTOs/routes and existing authenticated account transport.
 - Produces: token-free `music.tags/1.0` semantic capability used by upload and administrator plugins.
 
-- [ ] **Step 1: Write fake-capability Qt tests**
+- [x] **Step 1: Write fake-capability Qt tests**
 
 Verify DTO parsing, submit/list/review commands, role/capability visibility, plugin stop safety, and that plugin sources contain no `Authorization`, bearer token, SQL, or unrestricted network client.
 
-- [ ] **Step 2: Implement the host runtime**
+- [x] **Step 2: Implement the host runtime**
 
 The runtime owns authenticated HTTP and maps envelopes into typed DTOs. The interface exposes semantic methods only: canonical search, proposal submission, pending review, and review decision.
 
-- [ ] **Step 3: Add upload and administrator presentation**
+- [x] **Step 3: Add upload and administrator presentation**
 
 Upload receives canonical search, selected tags, new proposal entry, and primary/secondary choice. Administrator upload rows embed a compact proposal summary and link to the full tag administration page; controls appear only for owner/admin with `tag-admin`.
 
-- [ ] **Step 4: Verify and commit**
+- [x] **Step 4: Verify and commit**
 
 Run focused CTest targets, server tests, static capability checks, and the configured Qt Release build.
 

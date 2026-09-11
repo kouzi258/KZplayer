@@ -6,7 +6,8 @@
   "author": "QtMusic",
   "capabilities": ["server.administration.ui"],
   "requires": [
-    {"capability": "server.administration", "version": ">=1.1.0 <2.0.0"}
+    {"capability": "server.administration", "version": ">=1.1.0 <2.0.0"},
+    {"capability": "music.tags", "version": ">=1.0.0 <2.0.0"}
   ],
   "defaultEnabled": false,
   "navigationPlacement": "my_music",

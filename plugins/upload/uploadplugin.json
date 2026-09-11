@@ -6,7 +6,8 @@
   "author": "QtMusic",
   "capabilities": ["music.upload.ui"],
   "requires": [
-    {"capability": "music.upload", "version": ">=1.0.0 <2.0.0"}
+    {"capability": "music.upload", "version": ">=1.0.0 <2.0.0"},
+    {"capability": "music.tags", "version": ">=1.0.0 <2.0.0"}
   ],
   "defaultEnabled": false,
   "navigationPlacement": "hidden",

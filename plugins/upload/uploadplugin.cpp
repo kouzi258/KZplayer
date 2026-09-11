@@ -36,7 +36,11 @@ bool UploadPlugin::initialize()
         ? provider->hostCapability(PluginCapabilities::MusicUpload)
         : nullptr;
     m_service = qobject_cast<IMusicUploadService*>(m_serviceObject.data());
-    if (!m_service) return false;
+    m_tagServiceObject = provider
+        ? provider->hostCapability(PluginCapabilities::MusicTags)
+        : nullptr;
+    m_tagService = qobject_cast<IMusicTagService*>(m_tagServiceObject.data());
+    if (!m_service || !m_tagService) return false;
 
     m_page = new UploadModulePage;
     m_page->setPolicy(m_service->policy());
@@ -55,8 +59,25 @@ bool UploadPlugin::initialize()
             this, [this](const QString& taskId) {
         if (m_started) m_service->cancel(taskId);
     });
+    connect(m_page, &UploadModulePage::tagSearchRequested,
+            this, [this](const QString& query) {
+        if (m_started) m_tagService->searchCanonical(query);
+    });
+    connect(m_page, &UploadModulePage::uploadTagProposalsRequested,
+            this, [this](const QString& uploadId) {
+        if (m_started) m_tagService->loadUploadProposals(uploadId);
+    });
+    connect(m_page, &UploadModulePage::tagProposalRequested,
+            this, [this](const QString& uploadId, const QString& title,
+                         MusicTagProminence prominence) {
+        if (m_started) m_tagService->submitUploadProposal(
+            uploadId, {}, title, prominence);
+    });
     m_service->observe(this, [this]() {
         if (m_started) render();
+    });
+    m_tagService->observe(this, [this]() {
+        if (m_started && m_page) m_page->renderTags(m_tagService->snapshot());
     });
     render();
     return true;
@@ -84,6 +105,8 @@ void UploadPlugin::cleanup()
     m_page = nullptr;
     m_service = nullptr;
     m_serviceObject = nullptr;
+    m_tagService = nullptr;
+    m_tagServiceObject = nullptr;
     m_notifiedUploadIds.clear();
 }
 
@@ -97,6 +120,7 @@ void UploadPlugin::render()
     if (!m_page || !m_service) return;
     const QList<MusicUploadSnapshot> snapshots = m_service->tasks();
     m_page->renderTasks(snapshots);
+    m_page->renderTags(m_tagService->snapshot());
     for (const MusicUploadSnapshot& snapshot : snapshots)
     {
         if (snapshot.state != QStringLiteral("pending_review")

@@ -3,6 +3,7 @@
 
 #include "interface/IBasePlugin.h"
 #include "interface/IMusicUploadService.h"
+#include "interface/IMusicTagService.h"
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
 
@@ -54,7 +55,9 @@ private:
     IBasePlugin* m_core = nullptr;
     QPointer<UploadModulePage> m_page;
     QPointer<QObject> m_serviceObject;
+    QPointer<QObject> m_tagServiceObject;
     IMusicUploadService* m_service = nullptr;
+    IMusicTagService* m_tagService = nullptr;
     QSet<QString> m_notifiedUploadIds;
     bool m_started = false;
 };

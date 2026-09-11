@@ -5,6 +5,7 @@
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
 #include "interface/IServerAdministrationService.h"
+#include "interface/IMusicTagService.h"
 
 #include <QPointer>
 
@@ -50,7 +51,9 @@ private:
     IBasePlugin* m_core = nullptr;
     QPointer<AdminPage> m_page;
     QPointer<QObject> m_serviceObject;
+    QPointer<QObject> m_tagServiceObject;
     IServerAdministrationService* m_service = nullptr;
+    IMusicTagService* m_tagService = nullptr;
     bool m_started = false;
 };
 

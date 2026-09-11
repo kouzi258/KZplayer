@@ -2,6 +2,7 @@
 #include "plugins/upload/uploadplugin.h"
 #include "interface/IHostCapabilityProvider.h"
 #include "interface/IMusicUploadService.h"
+#include "interface/IMusicTagService.h"
 #include "interface/PluginCapabilities.h"
 
 #include <QFile>
@@ -57,10 +58,13 @@ class UploadHost final : public IBasePlugin,
 {
 public:
     QObject* service = nullptr;
+    QObject* tagService = nullptr;
 
     QObject* hostCapability(const QString& capability) const override
     {
-        return capability == PluginCapabilities::MusicUpload ? service : nullptr;
+        if (capability == PluginCapabilities::MusicUpload) return service;
+        if (capability == PluginCapabilities::MusicTags) return tagService;
+        return nullptr;
     }
     QString name() const override { return {}; }
     QString version() const override { return {}; }
@@ -81,6 +85,22 @@ public:
     void cleanup() override {}
 };
 
+class FakeUploadTagService final : public QObject, public IMusicTagService
+{
+    Q_OBJECT
+    Q_INTERFACES(IMusicTagService)
+public:
+    MusicTagServiceSnapshot value;
+    MusicTagServiceSnapshot snapshot() const override { return value; }
+    void searchCanonical(const QString&) override {}
+    void loadUploadProposals(const QString&) override {}
+    void submitUploadProposal(const QString&, const QString&, const QString&,
+                              MusicTagProminence) override {}
+    void loadPendingProposals() override {}
+    void reviewProposal(const QString&, const MusicTagReviewDecision&) override {}
+    void observe(QObject*, std::function<void()>) override {}
+};
+
 class UploadPluginTest final : public QObject
 {
     Q_OBJECT
@@ -97,9 +117,11 @@ private slots:
         file.close();
 
         FakeMusicUploadService service;
+        FakeUploadTagService tagService;
         service.uploadPolicy.maxFileBytes = 1024;
         UploadHost host;
         host.service = &service;
+        host.tagService = &tagService;
 
         UploadPlugin plugin;
         plugin.setCore(&host);
@@ -138,9 +160,11 @@ private slots:
         file.close();
 
         FakeMusicUploadService service;
+        FakeUploadTagService tagService;
         service.uploadPolicy.maxFileBytes = 3;
         UploadHost host;
         host.service = &service;
+        host.tagService = &tagService;
         UploadPlugin plugin;
         plugin.setCore(&host);
         QVERIFY(plugin.initialize());

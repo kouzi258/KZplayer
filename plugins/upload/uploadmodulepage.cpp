@@ -1,6 +1,7 @@
 #include "uploadmodulepage.h"
 
 #include <QDesktopServices>
+#include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -9,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
@@ -125,12 +127,78 @@ UploadModulePage::UploadModulePage(QWidget* parent)
     listLayout->addWidget(scrollArea);
 
     rootLayout->addWidget(headerCard);
+
+    m_tagPanel = new QFrame(this);
+    m_tagPanel->setObjectName(QStringLiteral("uploadTagPanel"));
+    auto* tagLayout = new QVBoxLayout(m_tagPanel);
+    tagLayout->setContentsMargins(18, 16, 18, 16);
+    tagLayout->setSpacing(8);
+    auto* tagTitle = new QLabel(tr("歌曲标签"), m_tagPanel);
+    tagTitle->setObjectName(QStringLiteral("uploadTagTitle"));
+    tagLayout->addWidget(tagTitle);
+    auto* targetRow = new QHBoxLayout;
+    m_tagUpload = new QComboBox(m_tagPanel);
+    m_tagUpload->setObjectName(QStringLiteral("uploadTagTarget"));
+    m_tagSearch = new QLineEdit(m_tagPanel);
+    m_tagSearch->setObjectName(QStringLiteral("uploadTagSearch"));
+    m_tagSearch->setPlaceholderText(tr("搜索已有标签"));
+    auto* searchButton = new QPushButton(tr("搜索"), m_tagPanel);
+    searchButton->setObjectName(QStringLiteral("uploadTagSearchButton"));
+    m_tagMatches = new QComboBox(m_tagPanel);
+    m_tagMatches->setObjectName(QStringLiteral("uploadTagMatches"));
+    m_tagMatches->setMinimumWidth(150);
+    targetRow->addWidget(m_tagUpload, 1);
+    targetRow->addWidget(m_tagSearch, 1);
+    targetRow->addWidget(searchButton);
+    targetRow->addWidget(m_tagMatches, 1);
+    tagLayout->addLayout(targetRow);
+    auto* proposalRow = new QHBoxLayout;
+    m_tagTitle = new QLineEdit(m_tagPanel);
+    m_tagTitle->setObjectName(QStringLiteral("uploadTagProposalTitle"));
+    m_tagTitle->setPlaceholderText(tr("选择已有标签或输入新标签"));
+    m_tagProminence = new QComboBox(m_tagPanel);
+    m_tagProminence->setObjectName(QStringLiteral("uploadTagProminence"));
+    m_tagProminence->addItem(tr("隐藏标签"), static_cast<int>(MusicTagProminence::Secondary));
+    m_tagProminence->addItem(tr("显著标签"), static_cast<int>(MusicTagProminence::Primary));
+    auto* submitTag = new QPushButton(tr("提交审核"), m_tagPanel);
+    submitTag->setObjectName(QStringLiteral("uploadTagSubmitButton"));
+    proposalRow->addWidget(m_tagTitle, 1);
+    proposalRow->addWidget(m_tagProminence);
+    proposalRow->addWidget(submitTag);
+    tagLayout->addLayout(proposalRow);
+    m_tagProposals = new QListWidget(m_tagPanel);
+    m_tagProposals->setObjectName(QStringLiteral("uploadTagProposalList"));
+    m_tagProposals->setMaximumHeight(96);
+    tagLayout->addWidget(m_tagProposals);
+    m_tagStatus = new QLabel(m_tagPanel);
+    m_tagStatus->setObjectName(QStringLiteral("uploadTagStatus"));
+    m_tagStatus->setWordWrap(true);
+    tagLayout->addWidget(m_tagStatus);
+    m_tagPanel->hide();
+    rootLayout->addWidget(m_tagPanel);
     rootLayout->addWidget(listCard, 1);
 
     connect(chooseButton, &QPushButton::clicked, this, &UploadModulePage::chooseFile);
     connect(m_uploadButton, &QPushButton::clicked, this, &UploadModulePage::startUpload);
     connect(backButton, &QPushButton::clicked, this, &UploadModulePage::backRequested);
     connect(openFolderButton, &QPushButton::clicked, this, &UploadModulePage::openFileFolder);
+    connect(searchButton, &QPushButton::clicked, this,
+            [this]() { emit tagSearchRequested(m_tagSearch->text().trimmed()); });
+    connect(m_tagMatches, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index >= 0) m_tagTitle->setText(m_tagMatches->itemText(index));
+    });
+    connect(m_tagUpload, &QComboBox::currentIndexChanged, this, [this](int) {
+        const QString uploadId = selectedUploadId();
+        if (!uploadId.isEmpty()) emit uploadTagProposalsRequested(uploadId);
+    });
+    connect(submitTag, &QPushButton::clicked, this, [this]() {
+        const QString uploadId = selectedUploadId();
+        const QString title = m_tagTitle->text().trimmed();
+        if (uploadId.isEmpty() || title.isEmpty()) return;
+        emit tagProposalRequested(
+            uploadId, title,
+            static_cast<MusicTagProminence>(m_tagProminence->currentData().toInt()));
+    });
     refreshPolicyText();
 }
 
@@ -168,12 +236,17 @@ bool UploadModulePage::submitSelectedFile(QString* validationError)
 
 void UploadModulePage::renderTasks(const QList<MusicUploadSnapshot>& tasks)
 {
+    const QString selected = selectedUploadId();
+    m_tagUpload->blockSignals(true);
+    m_tagUpload->clear();
     QSet<QString> visibleIds;
     for (const MusicUploadSnapshot& snapshot : tasks)
     {
         if (snapshot.taskId.isEmpty()) continue;
         visibleIds.insert(snapshot.taskId);
         renderTask(snapshot);
+        if (snapshot.state == QStringLiteral("pending_review") && !snapshot.uploadId.isEmpty())
+            m_tagUpload->addItem(QFileInfo(snapshot.localPath).fileName(), snapshot.uploadId);
     }
     const QStringList existingIds = m_tasks.keys();
     for (const QString& taskId : existingIds)
@@ -181,6 +254,32 @@ void UploadModulePage::renderTasks(const QList<MusicUploadSnapshot>& tasks)
         if (!visibleIds.contains(taskId)) delete m_tasks.take(taskId).card;
     }
     m_emptyLabel->setVisible(visibleIds.isEmpty());
+    const int previous = m_tagUpload->findData(selected);
+    if (previous >= 0) m_tagUpload->setCurrentIndex(previous);
+    m_tagUpload->blockSignals(false);
+    m_tagPanel->setVisible(m_tagUpload->count() > 0);
+    if (m_tagUpload->count() > 0 && selectedUploadId() != selected)
+        emit uploadTagProposalsRequested(selectedUploadId());
+}
+
+void UploadModulePage::renderTags(const MusicTagServiceSnapshot& snapshot)
+{
+    m_tagMatches->blockSignals(true);
+    m_tagMatches->clear();
+    for (const MusicTagDefinition& tag : snapshot.canonicalTags)
+        m_tagMatches->addItem(tag.title, tag.tagKey);
+    m_tagMatches->blockSignals(false);
+    m_tagProposals->clear();
+    for (const MusicTagProposalView& proposal : snapshot.uploadProposals)
+    {
+        const QString level = proposal.prominence == MusicTagProminence::Primary
+            ? tr("显著") : tr("隐藏");
+        m_tagProposals->addItem(tr("%1 · %2 · %3")
+            .arg(proposal.title, level,
+                 proposal.state == MusicTagProposalState::Pending ? tr("待审核") : tr("已处理")));
+    }
+    m_tagStatus->setText(!snapshot.errorMessage.isEmpty()
+        ? snapshot.errorMessage : snapshot.statusMessage);
 }
 
 int UploadModulePage::taskProgress(const QString& taskId) const
@@ -198,6 +297,11 @@ QString UploadModulePage::taskState(const QString& taskId) const
 void UploadModulePage::cancelTask(const QString& taskId)
 {
     if (!taskId.isEmpty()) emit cancelRequested(taskId);
+}
+
+QString UploadModulePage::selectedUploadId() const
+{
+    return m_tagUpload ? m_tagUpload->currentData().toString() : QString{};
 }
 
 void UploadModulePage::chooseFile()

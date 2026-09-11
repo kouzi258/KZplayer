@@ -2,12 +2,15 @@
 #define UPLOADMODULEPAGE_H
 
 #include "interface/IMusicUploadService.h"
+#include "interface/IMusicTagService.h"
 
 #include <QHash>
 #include <QWidget>
 
 class QLabel;
 class QLineEdit;
+class QComboBox;
+class QListWidget;
 class QPushButton;
 class QProgressBar;
 class QVBoxLayout;
@@ -23,6 +26,7 @@ public:
     void setSelectedFile(const QString& filePath);
     bool submitSelectedFile(QString* validationError = nullptr);
     void renderTasks(const QList<MusicUploadSnapshot>& tasks);
+    void renderTags(const MusicTagServiceSnapshot& snapshot);
     int taskProgress(const QString& taskId) const;
     QString taskState(const QString& taskId) const;
     void cancelTask(const QString& taskId);
@@ -31,6 +35,11 @@ signals:
     void backRequested();
     void uploadRequested(const QString& localPath);
     void cancelRequested(const QString& taskId);
+    void tagSearchRequested(const QString& query);
+    void uploadTagProposalsRequested(const QString& uploadId);
+    void tagProposalRequested(const QString& uploadId,
+                              const QString& title,
+                              MusicTagProminence prominence);
 
 private slots:
     void chooseFile();
@@ -53,6 +62,7 @@ private:
     TaskWidgets createTaskCard(const QString& taskId);
     void renderTask(const MusicUploadSnapshot& snapshot);
     void refreshPolicyText();
+    QString selectedUploadId() const;
 
     MusicUploadPolicy m_policy;
     QLabel* m_policyLabel = nullptr;
@@ -63,6 +73,14 @@ private:
     QWidget* m_tasksContainer = nullptr;
     QVBoxLayout* m_tasksLayout = nullptr;
     QLabel* m_emptyLabel = nullptr;
+    QWidget* m_tagPanel = nullptr;
+    QComboBox* m_tagUpload = nullptr;
+    QLineEdit* m_tagSearch = nullptr;
+    QComboBox* m_tagMatches = nullptr;
+    QLineEdit* m_tagTitle = nullptr;
+    QComboBox* m_tagProminence = nullptr;
+    QListWidget* m_tagProposals = nullptr;
+    QLabel* m_tagStatus = nullptr;
     QString m_selectedFile;
     QHash<QString, TaskWidgets> m_tasks;
 };

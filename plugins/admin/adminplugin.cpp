@@ -32,7 +32,11 @@ bool AdminPlugin::initialize()
         ? provider->hostCapability(PluginCapabilities::ServerAdministration)
         : nullptr;
     m_service = qobject_cast<IServerAdministrationService*>(m_serviceObject.data());
-    if (!m_service) return false;
+    m_tagServiceObject = provider
+        ? provider->hostCapability(PluginCapabilities::MusicTags)
+        : nullptr;
+    m_tagService = qobject_cast<IMusicTagService*>(m_tagServiceObject.data());
+    if (!m_service || !m_tagService) return false;
     m_page = new AdminPage;
     if (themeManager()) themeManager()->registerWidget(PluginId, m_page);
     connect(m_page, &AdminPage::statusRequested,
@@ -72,7 +76,15 @@ bool AdminPlugin::initialize()
                          const QString& reason) {
         if (m_started) m_service->retryUpload(uploadId, operationId, reason);
     });
+    connect(m_page, &AdminPage::tagProposalsRequested,
+            this, [this]() { if (m_started) m_tagService->loadPendingProposals(); });
+    connect(m_page, &AdminPage::tagReviewRequested,
+            this, [this](const QString& proposalId,
+                         const MusicTagReviewDecision& decision) {
+        if (m_started) m_tagService->reviewProposal(proposalId, decision);
+    });
     m_service->observe(this, [this]() { if (m_started) render(); });
+    m_tagService->observe(this, [this]() { if (m_started) render(); });
     render();
     return true;
 }
@@ -84,6 +96,7 @@ bool AdminPlugin::startPlugin()
     render();
     const QString serverId = m_service->snapshot().serverId;
     if (!serverId.isEmpty()) m_service->loadBootstrapStatus(serverId);
+    if (m_tagService->snapshot().canModerate) m_tagService->loadPendingProposals();
     return true;
 }
 
@@ -100,10 +113,20 @@ void AdminPlugin::cleanup()
     m_page = nullptr;
     m_service = nullptr;
     m_serviceObject = nullptr;
+    m_tagService = nullptr;
+    m_tagServiceObject = nullptr;
 }
 
 QWidget* AdminPlugin::widget() const { return m_page; }
 QString AdminPlugin::widgetTitle() const { return QStringLiteral("服务器管理"); }
 QIcon AdminPlugin::widgetIcon() const { return QIcon(QStringLiteral(":/images/settings.png")); }
 QString AdminPlugin::widgetIconStem() const { return QStringLiteral("settings"); }
-void AdminPlugin::render() { if (m_page && m_service) m_page->render(m_service->snapshot()); }
+void AdminPlugin::render()
+{
+    if (!m_page || !m_service || !m_tagService) return;
+    const ServerAdministrationSnapshot administration = m_service->snapshot();
+    m_page->render(administration);
+    m_page->renderTags(
+        m_tagService->snapshot(),
+        administration.capabilities.contains(QStringLiteral("tag-admin")));
+}

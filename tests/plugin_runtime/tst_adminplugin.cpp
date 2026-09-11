@@ -2,6 +2,7 @@
 #include "plugins/admin/adminpage.h"
 #include "interface/IHostCapabilityProvider.h"
 #include "interface/PluginCapabilities.h"
+#include "interface/IMusicTagService.h"
 
 #include <QPointer>
 #include <QPushButton>
@@ -57,8 +58,13 @@ class AdminHost final : public IBasePlugin, public IHostCapabilityProvider
 {
 public:
     QObject* service = nullptr;
+    QObject* tagService = nullptr;
     QObject* hostCapability(const QString& capability) const override
-    { return capability == PluginCapabilities::ServerAdministration ? service : nullptr; }
+    {
+        if (capability == PluginCapabilities::ServerAdministration) return service;
+        if (capability == PluginCapabilities::MusicTags) return tagService;
+        return nullptr;
+    }
     QString name() const override { return {}; }
     QString version() const override { return {}; }
     QString description() const override { return {}; }
@@ -78,6 +84,22 @@ public:
     void cleanup() override {}
 };
 
+class FakeAdminTagService final : public QObject, public IMusicTagService
+{
+    Q_OBJECT
+    Q_INTERFACES(IMusicTagService)
+public:
+    MusicTagServiceSnapshot value;
+    MusicTagServiceSnapshot snapshot() const override { return value; }
+    void searchCanonical(const QString&) override {}
+    void loadUploadProposals(const QString&) override {}
+    void submitUploadProposal(const QString&, const QString&, const QString&,
+                              MusicTagProminence) override {}
+    void loadPendingProposals() override {}
+    void reviewProposal(const QString&, const MusicTagReviewDecision&) override {}
+    void observe(QObject*, std::function<void()>) override {}
+};
+
 class AdminPluginTest final : public QObject
 {
     Q_OBJECT
@@ -85,10 +107,12 @@ private slots:
     void hidesManagementUntilOwnerSession()
     {
         FakeAdministration service;
+        FakeAdminTagService tagService;
         service.value.statusKnown = true;
         service.value.initialized = true;
         AdminHost host;
         host.service = &service;
+        host.tagService = &tagService;
         AdminPlugin plugin;
         plugin.setCore(&host);
         QVERIFY(plugin.initialize());
@@ -112,6 +136,7 @@ private slots:
     void exposesUploadReviewOnlyForAuthorizedCapability()
     {
         FakeAdministration service;
+        FakeAdminTagService tagService;
         service.value.statusKnown = true;
         service.value.initialized = true;
         service.value.uploads.append({QStringLiteral("upl-1"),
@@ -122,6 +147,7 @@ private slots:
                                       QStringLiteral("pending_review"), {}});
         AdminHost host;
         host.service = &service;
+        host.tagService = &tagService;
         AdminPlugin plugin;
         plugin.setCore(&host);
         QVERIFY(plugin.initialize());

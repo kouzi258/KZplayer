@@ -26,6 +26,8 @@ inline const QString ServerAdministration =
     QStringLiteral("server.administration");
 inline const QString MusicUpload =
     QStringLiteral("music.upload");
+inline const QString MusicTags =
+    QStringLiteral("music.tags");
 
 }
 
