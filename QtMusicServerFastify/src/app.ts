@@ -53,6 +53,9 @@ import { LegacyTagRepository } from './modules/tags/legacyTagRepository.js';
 import { MySqlTagRepository } from './modules/tags/mysqlTagRepository.js';
 import { TagCatalogService } from './modules/tags/tagCatalogService.js';
 import { TrackTagService } from './modules/tags/trackTagService.js';
+import { LegacyTagProposalRepository } from './modules/tags/legacyTagProposalRepository.js';
+import { MySqlTagProposalRepository } from './modules/tags/mysqlTagProposalRepository.js';
+import { TagProposalService } from './modules/tags/tagProposalService.js';
 
 export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter } = {}) {
   const config = loadConfig();
@@ -129,6 +132,11 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await tagRepository.initialize();
   const tagCatalog = new TagCatalogService(tagRepository);
   const trackTags = new TrackTagService(tagRepository, catalog);
+  const tagProposalRepository = store instanceof MySqlStore
+    ? new MySqlTagProposalRepository(store.connectionPool())
+    : new LegacyTagProposalRepository(store);
+  const tagProposals = new TagProposalService(
+    tagProposalRepository, tagCatalog, uploadRepository, catalog);
   const uploadModeration = new UploadModerationService(
     uploadRepository,
     catalog,
@@ -163,6 +171,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     inbox,
     tagCatalog,
     trackTags,
+    tagProposals,
     bootstrap
   }));
   app.addHook('onClose', async () => {
@@ -214,6 +223,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
 
   return {
     app, config, identity, devices, pairing, representations, accounts, sessions,
-    userSync, uploadIntake, uploadModeration, inbox, tagCatalog, trackTags, bootstrap
+    userSync, uploadIntake, uploadModeration, inbox, tagCatalog, trackTags,
+    tagProposals, bootstrap
   };
 }

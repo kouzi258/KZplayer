@@ -2,6 +2,8 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import { ok } from '../../core/envelope.js';
 import { UploadModerationError } from '../upload/uploadModerationService.js';
+import { TagDomainError } from '../tags/tagTypes.js';
+import type { ProposalDecision } from '../tags/tagProposalService.js';
 
 export function isAdministrator(request: { requestIdentity: unknown }): boolean {
   const identity = request.requestIdentity as { kind?: string; roles?: string[] } | null;
@@ -19,6 +21,11 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       return ok(await action());
     } catch (error) {
       if (error instanceof UploadModerationError) {
+        return reply.code(error.httpStatus).send({
+          code: error.httpStatus, message: error.message, payload: { error_code: error.code }
+        });
+      }
+      if (error instanceof TagDomainError) {
         return reply.code(error.httpStatus).send({
           code: error.httpStatus, message: error.message, payload: { error_code: error.code }
         });
@@ -122,6 +129,52 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       Number.isSafeInteger(offset) ? offset : 0
     );
     return ok({ uploads });
+  });
+
+  app.get('/v1/admin/tag-proposals', {
+    schema: { querystring: Type.Object({
+      limit: Type.Optional(Type.Number({ default: 100, minimum: 1, maximum: 200 })),
+      offset: Type.Optional(Type.Number({ default: 0, minimum: 0 }))
+    }) }
+  }, async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const query = request.query as { limit?: number; offset?: number };
+    return ok({
+      proposals: await app.qt.tagProposals.pending(query.limit ?? 100, query.offset ?? 0)
+    });
+  });
+
+  app.post('/v1/admin/tag-proposals/:proposalId/review', {
+    schema: { body: Type.Union([
+      Type.Object({
+        kind: Type.Literal('accept'),
+        prominence: Type.Optional(Type.Union([
+          Type.Literal('primary'), Type.Literal('secondary')
+        ]))
+      }),
+      Type.Object({
+        kind: Type.Literal('merge'),
+        targetTagKey: Type.String({ minLength: 1, maxLength: 96 }),
+        prominence: Type.Optional(Type.Union([
+          Type.Literal('primary'), Type.Literal('secondary')
+        ]))
+      }),
+      Type.Object({
+        kind: Type.Literal('reject'),
+        reason: Type.String({ minLength: 1, maxLength: 2048 })
+      })
+    ]) }
+  }, async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const identity = request.requestIdentity;
+    const { proposalId } = request.params as { proposalId: string };
+    return moderationReply(reply, async () => ({
+      proposal: await app.qt.tagProposals.review({
+        proposalId,
+        reviewerId: identity?.kind === 'account' ? identity.userId : '',
+        decision: request.body as ProposalDecision
+      })
+    }));
   });
 
   app.post('/v1/admin/uploads/:uploadId/preview-grant', async (request, reply) => {

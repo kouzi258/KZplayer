@@ -129,4 +129,52 @@ export const tagRoutes: FastifyPluginAsync = async (app) => {
       return {};
     });
   });
+
+  app.post('/v1/uploads/:uploadId/tag-proposals', {
+    schema: {
+      body: Type.Object({
+        operationId: Type.String({ minLength: 1, maxLength: 128 }),
+        enteredTitle: Type.String({ minLength: 1, maxLength: 128 }),
+        requestedProminence: Type.Optional(Type.Union([
+          Type.Literal('primary'),
+          Type.Literal('secondary')
+        ], { default: 'secondary' }))
+      })
+    }
+  }, async (request, reply) => {
+    const identity = request.requestIdentity;
+    if (!identity || identity.kind !== 'account') {
+      return reply.code(403).send({
+        code: 403, message: 'account session required', payload: {}
+      });
+    }
+    const { uploadId } = request.params as { uploadId: string };
+    const body = request.body as {
+      operationId: string;
+      enteredTitle: string;
+      requestedProminence?: TagProminence;
+    };
+    return tagReply(reply, async () => ({
+      proposal: await app.qt.tagProposals.submit({
+        actorId: identity.userId,
+        operationId: body.operationId,
+        uploadId,
+        enteredTitle: body.enteredTitle,
+        requestedProminence: body.requestedProminence ?? 'secondary'
+      })
+    }));
+  });
+
+  app.get('/v1/uploads/:uploadId/tag-proposals', async (request, reply) => {
+    const identity = request.requestIdentity;
+    if (!identity || identity.kind !== 'account') {
+      return reply.code(403).send({
+        code: 403, message: 'account session required', payload: {}
+      });
+    }
+    const { uploadId } = request.params as { uploadId: string };
+    return tagReply(reply, async () => ({
+      proposals: await app.qt.tagProposals.forUpload(uploadId, identity.userId)
+    }));
+  });
 };
