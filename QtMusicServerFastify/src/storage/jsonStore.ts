@@ -15,6 +15,8 @@ const empty: DatabaseShape = {
   musicThemes: [],
   tags: [],
   musicTags: [],
+  tagAliases: [],
+  tagProposals: [],
   playlists: [],
   playlistSongs: []
 };

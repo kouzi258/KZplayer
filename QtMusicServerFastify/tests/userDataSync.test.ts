@@ -179,7 +179,8 @@ test('v1 inbox derives identity from session and synchronizes user state', async
 test('history bootstrap retains only the newest 500 account entries', async () => {
   const data: DatabaseShape = {
     users: [], tokens: [], music: [], favorites: [], inbox: [], uploads: [],
-    themes: [], musicThemes: [], tags: [], musicTags: [], playlists: [], playlistSongs: []
+    themes: [], musicThemes: [], tags: [], musicTags: [], tagAliases: [],
+    tagProposals: [], playlists: [], playlistSongs: []
   };
   const store = {
     read: async () => data,
