@@ -258,6 +258,17 @@ export class MySqlTagRepository implements TagRepository {
        ORDER BY prominence, weight DESC, tag_key`, [musicId.trim()])).map(mapAssignment);
   }
 
+  async assignmentsForTag(
+    tagKey: string,
+    limit: number,
+    offset: number
+  ): Promise<SongTagAssignment[]> {
+    return resultRows(await this.pool.execute(
+      `${selectAssignments} WHERE tag_key = ?
+       ORDER BY weight DESC, music_id LIMIT ? OFFSET ?`,
+      [tagKey.trim(), limit, offset])).map(mapAssignment);
+  }
+
   async setAssignment(input: SongTagAssignment): Promise<SongTagAssignment> {
     const connection = await this.pool.getConnection();
     const lockName = `qtmusic-tag-${stableId(input.musicId)}`;

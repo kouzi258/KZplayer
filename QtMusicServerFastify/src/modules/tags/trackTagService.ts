@@ -1,4 +1,5 @@
 import type { MediaCatalog } from '../../catalog/mediaCatalog.js';
+import type { CatalogTrack } from '../../catalog/catalogTypes.js';
 import { nowIso } from '../../core/time.js';
 import type { TagRepository } from './tagRepository.js';
 import {
@@ -25,6 +26,17 @@ export class TrackTagService {
       if (tag?.status === 'active') result.push({ tag, assignment });
     }
     return result;
+  }
+
+  async musicForTag(tagKey: string, limit: number, offset: number): Promise<CatalogTrack[]> {
+    const tag = await this.repository.findTag(tagKey.trim());
+    if (!tag || tag.status !== 'active') return [];
+    const assignments = await this.repository.assignmentsForTag(
+      tag.tagKey,
+      Math.max(0, limit),
+      Math.max(0, offset)
+    );
+    return this.catalog.findMany(assignments.map((row) => row.musicId));
   }
 
   async assign(input: {

@@ -3,7 +3,7 @@ import { Type } from '@sinclair/typebox';
 import { ok } from '../../core/envelope.js';
 import { UploadModerationError } from '../upload/uploadModerationService.js';
 
-function isAdministrator(request: { requestIdentity: unknown }): boolean {
+export function isAdministrator(request: { requestIdentity: unknown }): boolean {
   const identity = request.requestIdentity as { kind?: string; roles?: string[] } | null;
   return Boolean(identity?.kind === 'account'
     && identity.roles?.some((role) => role === 'owner' || role === 'admin'));
@@ -37,7 +37,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       roles: identity?.kind === 'account' ? identity.roles : [],
       capabilities: [
         'status', 'users', 'devices', 'device-revoke',
-        'upload-review', 'upload-preview', 'inbox-send'
+        'upload-review', 'upload-preview', 'inbox-send', 'tag-admin'
       ]
     });
   });

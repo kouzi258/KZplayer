@@ -1,11 +1,43 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import { ok } from '../../core/envelope.js';
+import { isAdministrator } from '../admin/adminRoutes.js';
 import { MediaService } from '../media/mediaService.js';
 import { TagService } from './tagService.js';
+import { TagDomainError, type TagProminence } from './tagTypes.js';
+
+function actorId(request: { requestIdentity: unknown }): string {
+  const identity = request.requestIdentity as { kind?: string; userId?: string } | null;
+  return identity?.kind === 'account' ? identity.userId ?? '' : '';
+}
+
+function denied(reply: FastifyReply) {
+  return reply.code(403).send({
+    code: 403, message: 'administrator role required', payload: {}
+  });
+}
+
+async function tagReply<T extends object>(reply: FastifyReply, action: () => Promise<T>) {
+  try {
+    return ok(await action());
+  } catch (error) {
+    if (error instanceof TagDomainError) {
+      return reply.code(error.httpStatus).send({
+        code: error.httpStatus,
+        message: error.message,
+        payload: { error_code: error.code }
+      });
+    }
+    return reply.code(400).send({
+      code: 400,
+      message: error instanceof Error ? error.message : String(error),
+      payload: {}
+    });
+  }
+}
 
 export const tagRoutes: FastifyPluginAsync = async (app) => {
-  const tags = new TagService(app.qt.store, app.qt.catalog);
+  const tags = new TagService(app.qt.tagCatalog, app.qt.trackTags);
   const media = new MediaService(app.qt.catalog, app.qt.config);
 
   app.get('/tags', async () => {
@@ -23,25 +55,30 @@ export const tagRoutes: FastifyPluginAsync = async (app) => {
       })
     }
   }, async (request, reply) => {
-    try {
-      const body = request.body as { tag_key?: string; title: string; description?: string; color?: string };
+    if (!isAdministrator(request)) return denied(reply);
+    const body = request.body as {
+      tag_key?: string;
+      title: string;
+      description?: string;
+      color?: string;
+    };
+    return tagReply(reply, async () => {
       const tag = await tags.upsert({
         tagKey: body.tag_key,
         title: body.title,
         description: body.description,
-        color: body.color
+        color: body.color,
+        actorId: actorId(request)
       });
-      return ok({ tag: tags.payload(tag) });
-    } catch (error) {
-      return reply.code(400).send({ code: 400, message: (error as Error).message, payload: {} });
-    }
+      return { tag: tags.payload(tag) };
+    });
   });
 
   app.get('/tags/:tagKey/music', {
     schema: {
       querystring: Type.Object({
-        limit: Type.Optional(Type.Number({ default: 30 })),
-        offset: Type.Optional(Type.Number({ default: 0 }))
+        limit: Type.Optional(Type.Number({ default: 30, minimum: 0 })),
+        offset: Type.Optional(Type.Number({ default: 0, minimum: 0 }))
       })
     }
   }, async (request) => {
@@ -54,29 +91,42 @@ export const tagRoutes: FastifyPluginAsync = async (app) => {
   app.get('/media/:musicId/tags', async (request) => {
     const params = request.params as { musicId: string };
     const rows = await tags.tagsForMusic(params.musicId);
-    return ok({ list: rows.map((row) => tags.payload(row)) });
+    return ok({
+      list: rows.map(({ tag, assignment }) => tags.assignedPayload(tag, assignment))
+    });
   });
 
   app.post('/media/:musicId/tags/:tagKey', {
     schema: {
       body: Type.Optional(Type.Object({
+        prominence: Type.Optional(Type.Union([
+          Type.Literal('primary'),
+          Type.Literal('secondary')
+        ], { default: 'secondary' })),
         weight: Type.Optional(Type.Number({ default: 0 }))
       }))
     }
   }, async (request, reply) => {
-    try {
-      const params = request.params as { musicId: string; tagKey: string };
-      const body = (request.body ?? {}) as { weight?: number };
-      const link = await tags.link({ musicId: params.musicId, tagKey: params.tagKey, weight: body.weight });
-      return ok({ link });
-    } catch (error) {
-      return reply.code(400).send({ code: 400, message: (error as Error).message, payload: {} });
-    }
+    if (!isAdministrator(request)) return denied(reply);
+    const params = request.params as { musicId: string; tagKey: string };
+    const body = (request.body ?? {}) as { prominence?: TagProminence; weight?: number };
+    return tagReply(reply, async () => ({
+      link: await tags.link({
+        musicId: params.musicId,
+        tagKey: params.tagKey,
+        prominence: body.prominence ?? 'secondary',
+        weight: body.weight,
+        actorId: actorId(request)
+      })
+    }));
   });
 
-  app.delete('/media/:musicId/tags/:tagKey', async (request) => {
+  app.delete('/media/:musicId/tags/:tagKey', async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
     const params = request.params as { musicId: string; tagKey: string };
-    await tags.unlink(params.musicId, params.tagKey);
-    return ok({});
+    return tagReply(reply, async () => {
+      await tags.unlink(params.musicId, params.tagKey);
+      return {};
+    });
   });
 };

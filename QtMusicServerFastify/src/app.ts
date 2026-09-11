@@ -49,6 +49,10 @@ import { UploadIntakeService } from './modules/upload/uploadIntakeService.js';
 import { UploadModerationService } from './modules/upload/uploadModerationService.js';
 import { InboxService } from './modules/inbox/inboxService.js';
 import { id } from './core/ids.js';
+import { LegacyTagRepository } from './modules/tags/legacyTagRepository.js';
+import { MySqlTagRepository } from './modules/tags/mysqlTagRepository.js';
+import { TagCatalogService } from './modules/tags/tagCatalogService.js';
+import { TrackTagService } from './modules/tags/trackTagService.js';
 
 export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter } = {}) {
   const config = loadConfig();
@@ -119,6 +123,12 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   if (!initialCatalog) {
     app.log.warn({ status: catalog.status() }, 'initial media catalog scan failed; serving last snapshot');
   }
+  const tagRepository = store instanceof MySqlStore
+    ? new MySqlTagRepository(store.connectionPool())
+    : new LegacyTagRepository(store);
+  await tagRepository.initialize();
+  const tagCatalog = new TagCatalogService(tagRepository);
+  const trackTags = new TrackTagService(tagRepository, catalog);
   const uploadModeration = new UploadModerationService(
     uploadRepository,
     catalog,
@@ -151,6 +161,8 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     uploadIntake,
     uploadModeration,
     inbox,
+    tagCatalog,
+    trackTags,
     bootstrap
   }));
   app.addHook('onClose', async () => {
@@ -202,6 +214,6 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
 
   return {
     app, config, identity, devices, pairing, representations, accounts, sessions,
-    userSync, uploadIntake, uploadModeration, inbox, bootstrap
+    userSync, uploadIntake, uploadModeration, inbox, tagCatalog, trackTags, bootstrap
   };
 }

@@ -89,8 +89,10 @@ test('upload review routes require owner or admin and advertise registered capab
     const status = await context.app.inject({
       method: 'GET', url: '/v1/admin/status', headers: { 'x-test-role': 'admin' }
     });
-    assert.deepEqual(status.json().payload.capabilities.slice(-3),
-      ['upload-review', 'upload-preview', 'inbox-send']);
+    const capabilities = status.json().payload.capabilities as string[];
+    for (const capability of ['upload-review', 'upload-preview', 'inbox-send']) {
+      assert.ok(capabilities.includes(capability));
+    }
   } finally { await context.close(); }
 });
 

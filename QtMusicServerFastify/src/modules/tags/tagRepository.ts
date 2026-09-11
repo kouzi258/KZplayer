@@ -34,6 +34,7 @@ export interface TagRepository {
   ): Promise<CanonicalTag>;
   aliasesFor(tagKey: string): Promise<TagAlias[]>;
   assignmentsForSong(musicId: string): Promise<SongTagAssignment[]>;
+  assignmentsForTag(tagKey: string, limit: number, offset: number): Promise<SongTagAssignment[]>;
   setAssignment(input: SongTagAssignment): Promise<SongTagAssignment>;
   removeAssignment(musicId: string, tagKey: string): Promise<void>;
 }

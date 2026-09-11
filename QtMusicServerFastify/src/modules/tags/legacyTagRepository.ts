@@ -223,6 +223,18 @@ export class LegacyTagRepository implements TagRepository {
         || right.weight - left.weight || left.tagKey.localeCompare(right.tagKey));
   }
 
+  async assignmentsForTag(
+    tagKey: string,
+    limit: number,
+    offset: number
+  ): Promise<SongTagAssignment[]> {
+    return (await this.store.musicTags()).filter((row) => row.tagKey === tagKey)
+      .map(assignment)
+      .sort((left, right) => right.weight - left.weight
+        || left.musicId.localeCompare(right.musicId))
+      .slice(offset, offset + limit);
+  }
+
   async setAssignment(input: SongTagAssignment): Promise<SongTagAssignment> {
     return this.store.update((data) => {
       const tag = data.tags.find((row) => row.tagKey === input.tagKey);

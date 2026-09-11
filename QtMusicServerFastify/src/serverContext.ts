@@ -12,6 +12,8 @@ import type { BootstrapService } from './modules/bootstrap/bootstrapService.js';
 import type { UploadIntakeService } from './modules/upload/uploadIntakeService.js';
 import type { UploadModerationService } from './modules/upload/uploadModerationService.js';
 import type { InboxService } from './modules/inbox/inboxService.js';
+import type { TagCatalogService } from './modules/tags/tagCatalogService.js';
+import type { TrackTagService } from './modules/tags/trackTagService.js';
 
 export interface ServerContext {
   config: AppConfig;
@@ -27,6 +29,8 @@ export interface ServerContext {
   uploadIntake: UploadIntakeService;
   uploadModeration: UploadModerationService;
   inbox: InboxService;
+  tagCatalog: TagCatalogService;
+  trackTags: TrackTagService;
   bootstrap?: BootstrapService;
 }
 
