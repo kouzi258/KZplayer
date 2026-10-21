@@ -1,11 +1,16 @@
 #ifndef LIBRARYTYPES_H
 #define LIBRARYTYPES_H
 
+#include "interface/AccountSyncTypes.h"
+
 #include <QDateTime>
 #include <QList>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+
+#include <functional>
 
 enum class LibraryRootKind
 {
@@ -29,6 +34,33 @@ enum class LibraryOpenStatus
     Failed
 };
 
+enum class UserSyncState
+{
+    LocalOnly,
+    Pending,
+    Synced,
+    Conflict,
+    Failed
+};
+
+struct PendingUserMutation
+{
+    QString mutationId;
+    QString accountId;
+    QString entityType;
+    QString entityId;
+    qint64 baseRevision = 0;
+    QJsonObject payload;
+};
+
+struct RemoteUserDataChange
+{
+    QString entityType;
+    QString entityId;
+    qint64 revision = 0;
+    QJsonObject payload;
+};
+
 struct LibraryRootSpec
 {
     QString rootId;
@@ -50,6 +82,14 @@ struct LibraryRoot
     int protocolVersion = 0;
 };
 
+struct LibraryMediaMetadata
+{
+    QString title;
+    QString artist;
+    QString album;
+    qint64 durationMs = 0;
+};
+
 struct LibraryTrack
 {
     QString assetId;
@@ -67,12 +107,17 @@ struct LibraryTrack
     QString etag;
     QString lastModified;
     QString versionTag;
+    QString contentHash;
     QString requestContextId;
     qint64 durationMs = 0;
     qint64 fileSize = -1;
     bool acceptsRanges = false;
     bool favorite = false;
     bool available = false;
+    bool hasLocalSource = false;
+    bool hasServerSource = false;
+    bool downloadComplete = false;
+    QString favoriteSyncState = QStringLiteral("local_only");
     QDateTime playedAt;
 };
 
@@ -110,6 +155,12 @@ struct LibraryPlaylistItem
     QString artist;
     QString album;
     QString sourceUrl;
+    QString coverUrl;
+    QString lyricUrl;
+    QString downloadUrl;
+    QString quality;
+    QString requestContextId;
+    qint64 durationMs = 0;
     int position = 0;
     QString addedAt;
 };
@@ -120,6 +171,7 @@ struct LibraryOpenOptions
     QList<LibraryRootSpec> roots;
     QStringList legacyDatabasePaths;
     QStringList legacyPlaylistDatabasePaths;
+    std::function<LibraryMediaMetadata(const QUrl&)> metadataReader;
     bool readOnly = false;
 };
 

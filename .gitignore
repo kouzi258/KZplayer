@@ -20,6 +20,7 @@
 core
 !core/
 tags
+!/QtMusicServerFastify/src/modules/tags/
 .DS_Store
 .directory
 *.debug
@@ -88,6 +89,8 @@ config.ini
 /QtMusicServerFastify/.env
 /QtMusicServerFastify/.env.*
 !/QtMusicServerFastify/.env.example
+/QtMusicServerFastify/deployment/.env
+/QtMusicServerFastify/deployment/music/
 
 # Binaries
 # --------

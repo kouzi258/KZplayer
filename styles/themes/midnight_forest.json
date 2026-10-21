@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "id": "midnight_forest",
+  "displayName": "午夜森林",
+  "colors": {
+    "window": "#0D1917",
+    "panel": "#142823",
+    "elevated": "#203A32",
+    "accent": "#81D8AD",
+    "accentSecondary": "#D7BB7A",
+    "textPrimary": "#EFF7EF",
+    "textSecondary": "#ADC4B7",
+    "border": "#4A7160",
+    "frameBorder": "#7CA68E",
+    "divider": "#385B4C",
+    "scrollTrack": "#10201B",
+    "scrollHandle": "#527A66",
+    "lyricText": "#FFFFFF",
+    "secondary": "#D7BB7A",
+    "playerRecordBase": "#080F0C",
+    "playerRecordHighlight": "#294638",
+    "playerRecordSpindle": "#EFF7EF",
+    "buttonHover": "rgba(129, 216, 173, 38)",
+    "listHover": "rgba(129, 216, 173, 24)",
+    "listSelected": "rgba(129, 216, 173, 46)",
+    "danger": "#FF9E94",
+    "dangerText": "#FFC0B6",
+    "dangerBackground": "rgba(216, 79, 69, 28)",
+    "dangerHover": "rgba(216, 79, 69, 44)"
+  },
+  "metrics": {
+    "radiusSm": 5, "radiusMd": 10, "radiusLg": 16,
+    "spacingSm": 8, "spacingMd": 12, "spacingLg": 18,
+    "controlHeightMd": 34
+  },
+  "fonts": {
+    "display": "Microsoft YaHei UI",
+    "body": "Microsoft YaHei",
+    "utility": "Consolas"
+  }
+}

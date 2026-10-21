@@ -21,6 +21,14 @@ void QtMusicShell::setupUi(QWidget* host)
     like = m_generatedUi->like;
     likePage = m_generatedUi->likePage;
     lineEdit = m_generatedUi->lineEdit;
+    mailbox = m_generatedUi->mailbox;
+    accountButton = new QPushButton(tr("登录账户"), host);
+    accountButton->setObjectName(QStringLiteral("accountEntryButton"));
+    accountButton->setMinimumHeight(36);
+    accountButton->setMaximumWidth(150);
+    accountButton->setCursor(Qt::PointingHandCursor);
+    m_generatedUi->headerLayout->insertWidget(
+        m_generatedUi->headerLayout->indexOf(mailbox), accountButton);
     local = m_generatedUi->local;
     localPage = m_generatedUi->localPage;
     lrcWord = m_generatedUi->lrcWord;
@@ -57,6 +65,14 @@ void QtMusicShell::setupUi(QWidget* host)
     volume = m_generatedUi->volume;
 
     pluginSettings->setIconStem(QStringLiteral("settings"));
+    mailbox->setIconStem(QStringLiteral("Email"));
+    mailbox->setProperty("chromeIconButton", true);
+    mailboxUnreadBadge = new QLabel(mailbox);
+    mailboxUnreadBadge->setObjectName(QStringLiteral("mailboxUnreadBadge"));
+    mailboxUnreadBadge->setAttribute(Qt::WA_TransparentForMouseEvents);
+    mailboxUnreadBadge->setFixedSize(10, 10);
+    mailboxUnreadBadge->move(mailbox->width() - 10, 1);
+    mailboxUnreadBadge->hide();
     skin->setIconStem(QStringLiteral("skin"));
     m_generatedUi->addLocal->setIconStem(QStringLiteral("add"));
     playMode->setIconStem(QStringLiteral("shuffle_2"));
@@ -71,4 +87,34 @@ void QtMusicShell::setupUi(QWidget* host)
 QWidget* QtMusicShell::rootWidget() const
 {
     return m_host;
+}
+
+void QtMusicShell::setUnreadInboxCount(int count)
+{
+    m_unreadInboxCount = qMax(0, count);
+    if (!mailbox || !mailboxUnreadBadge) return;
+    mailboxUnreadBadge->setVisible(m_unreadInboxCount > 0);
+    mailbox->setToolTip(m_unreadInboxCount > 0
+        ? tr("站内信（%1 封未读）").arg(m_unreadInboxCount)
+        : tr("站内信"));
+    mailboxUnreadBadge->raise();
+}
+
+int QtMusicShell::unreadInboxCount() const
+{
+    return m_unreadInboxCount;
+}
+
+void QtMusicShell::setAccountSnapshot(const AccountSessionSnapshot& account)
+{
+    if (!accountButton) return;
+    const bool hasAccount = account.state == AccountSessionState::SignedIn
+        || account.state == AccountSessionState::Refreshing
+        || (account.state == AccountSessionState::Failed && !account.userId.isEmpty());
+    const QString name = account.displayName.isEmpty() ? account.userId : account.displayName;
+    accountButton->setText(hasAccount
+        ? accountButton->fontMetrics().elidedText(name.isEmpty() ? tr("我的账户") : name, Qt::ElideRight, 120)
+        : account.state == AccountSessionState::Authenticating ? tr("正在登录…") : tr("登录账户"));
+    accountButton->setToolTip(hasAccount ? tr("我的账户：%1\n服务器：%2").arg(name, account.serverId)
+        : tr("登录账户，同步收藏、歌单和站内信"));
 }

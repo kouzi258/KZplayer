@@ -2,11 +2,14 @@
 #define UPLOADPLUGIN_H
 
 #include "interface/IBasePlugin.h"
+#include "interface/IAccountSessionService.h"
+#include "interface/IMusicUploadService.h"
+#include "interface/IMusicTagService.h"
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
 
-#include <QObject>
 #include <QPointer>
+#include <QSet>
 
 class UploadModulePage;
 
@@ -46,16 +49,22 @@ public:
     QIcon widgetIcon() const override;
     QString widgetIconStem() const override;
 
-public slots:
-    void onSessionChanged(const QString& eventType, const QVariantMap& data);
-
 private:
-    void applySession();
+    void render();
     void requestClose();
 
-private:
-    IBasePlugin* m_core;
+    IBasePlugin* m_core = nullptr;
     QPointer<UploadModulePage> m_page;
+    QPointer<QObject> m_serviceObject;
+    QPointer<QObject> m_tagServiceObject;
+    QPointer<QObject> m_accountObject;
+    QPointer<QObject> m_observationContext;
+    IMusicUploadService* m_service = nullptr;
+    IMusicTagService* m_tagService = nullptr;
+    IAccountSessionService* m_account = nullptr;
+    bool m_hasAccountCapability = false;
+    QSet<QString> m_notifiedUploadIds;
+    bool m_started = false;
 };
 
 #endif // UPLOADPLUGIN_H

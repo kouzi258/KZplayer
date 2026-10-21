@@ -27,6 +27,11 @@ private:
     void calculateBeat(float energy,
                        float* strength,
                        float* confidence);
+    void calculateVisualSpectrum(
+        const std::array<std::complex<float>, FftSize>& values,
+        int sampleRate,
+        std::array<float, VisualSpectrumBandCount>* bands,
+        std::array<float, VisualSpectrumBandCount>* magnitudes) const;
 
     std::array<float, EnergyHistorySize> m_energyHistory{};
     int m_energyHistoryIndex = 0;

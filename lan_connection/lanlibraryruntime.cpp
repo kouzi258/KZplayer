@@ -5,6 +5,7 @@
 #include "library_core/librarycore.h"
 
 #include <QUrl>
+#include <QThread>
 
 #include <algorithm>
 
@@ -143,6 +144,10 @@ LanLibrarySnapshot LanLibraryRuntime::lanLibrarySnapshot() const
         item.media = hostTrack(track, m_preferredQualityProfile);
         item.available = track.available;
         item.favorite = track.favorite;
+        item.hasLocalSource = track.hasLocalSource;
+        item.hasServerSource = track.hasServerSource;
+        item.downloadComplete = track.downloadComplete;
+        item.favoriteSyncState = track.favoriteSyncState;
         snapshot.tracks.append(item);
         ++trackCounts[track.requestContextId];
     }
@@ -203,8 +208,48 @@ LanLibrarySnapshot LanLibraryRuntime::lanLibrarySnapshot() const
     return snapshot;
 }
 
+bool LanLibraryRuntime::acceptingRequests() const
+{
+    return m_suspensions.isEmpty();
+}
+
+bool LanLibraryRuntime::suspendRequests(QObject* owner)
+{
+    if (!owner || QThread::currentThread() != thread() || owner->thread() != thread()) return false;
+    if (!m_suspensions.contains(owner)) {
+        m_suspensions.insert(owner, connect(owner, &QObject::destroyed, this, [this, owner] {
+            resumeRequests(owner);
+        }));
+    }
+    return true;
+}
+
+void LanLibraryRuntime::resumeRequests(QObject* owner)
+{
+    const auto found = m_suspensions.find(owner);
+    if (found == m_suspensions.end()) return;
+    disconnect(found.value());
+    m_suspensions.erase(found);
+    if (acceptingRequests()) publishSnapshot();
+}
+
+int LanLibraryRuntime::pendingOperationCount() const
+{
+    const int connections = m_connections ? m_connections->pendingOperationCount() : 0;
+    if (connections < 0) return -1;
+    return connections + (m_catalog ? m_catalog->pendingOperationCount() : 0);
+}
+
+void LanLibraryRuntime::cancelPendingOperations()
+{
+    // Playback and media-cache requests use other clients and are not cancelled.
+    if (m_catalog) m_catalog->cancelPendingOperations();
+    if (m_connections) m_connections->cancelPendingOperations();
+}
+
 void LanLibraryRuntime::startDiscovery()
 {
+    if (!acceptingRequests()) return;
     if (m_connections)
     {
         m_connections->startDiscovery();
@@ -214,6 +259,7 @@ void LanLibraryRuntime::startDiscovery()
 
 void LanLibraryRuntime::addManualAddress(const QString& address)
 {
+    if (!acceptingRequests()) return;
     if (m_connections)
     {
         m_connections->addManualAddress(address);
@@ -222,6 +268,7 @@ void LanLibraryRuntime::addManualAddress(const QString& address)
 
 void LanLibraryRuntime::setActiveServer(const QString& serverId)
 {
+    if (!acceptingRequests()) return;
     if (m_activeServerId == serverId)
     {
         return;
@@ -232,6 +279,7 @@ void LanLibraryRuntime::setActiveServer(const QString& serverId)
 
 void LanLibraryRuntime::connectToServer(const QString& serverId)
 {
+    if (!acceptingRequests()) return;
     if (!m_connections)
     {
         return;
@@ -245,6 +293,7 @@ void LanLibraryRuntime::pair(
     const QString& code,
     bool acceptObservedFingerprint)
 {
+    if (!acceptingRequests()) return;
     if (m_connections)
     {
         m_activeServerId = serverId;
@@ -256,6 +305,7 @@ void LanLibraryRuntime::pair(
 
 void LanLibraryRuntime::forget(const QString& serverId)
 {
+    if (!acceptingRequests()) return;
     if (!m_connections)
     {
         return;
@@ -271,6 +321,7 @@ void LanLibraryRuntime::forget(const QString& serverId)
 
 void LanLibraryRuntime::synchronize(const QString& serverId)
 {
+    if (!acceptingRequests()) return;
     if (!m_catalog || !m_library || !m_library->isReady())
     {
         setStatus(serverId, tr("本地资料库尚未就绪"));
@@ -312,6 +363,7 @@ void LanLibraryRuntime::synchronize(const QString& serverId)
 void LanLibraryRuntime::setPreferredQualityProfile(
     const QString& profile)
 {
+    if (!acceptingRequests()) return;
     const QString normalized = normalizedQuality(profile);
     if (normalized == m_preferredQualityProfile)
     {

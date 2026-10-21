@@ -19,6 +19,7 @@ public:
     QSize sizeHint() const override;
 
 signals:
+    void seekPreviewed(float ratio);
     void setMusicSliderPositon(float ratio);
 
 protected:

@@ -8,8 +8,10 @@
 
 namespace AudioAnalysis
 {
-constexpr int PcmSampleCapacity = 8192;
+// A 4096-frame FLAC block at 44.1 kHz expands to ~4458 stereo frames at 48 kHz.
+constexpr int PcmSampleCapacity = 9216;
 constexpr int SpectrumBandCount = 8;
+constexpr int VisualSpectrumBandCount = 32;
 
 struct PcmFrame
 {
@@ -28,6 +30,9 @@ struct Frame
     float rms = 0.0F;
     float peak = 0.0F;
     std::array<float, SpectrumBandCount> bands{};
+    std::array<float, VisualSpectrumBandCount> visualBands{};
+    // Linear FFT amplitudes before the visual soft knee, for transient detection.
+    std::array<float, VisualSpectrumBandCount> spectralMagnitudes{};
     float beatStrength = 0.0F;
     float beatConfidence = 0.0F;
 };

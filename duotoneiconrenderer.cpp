@@ -96,6 +96,32 @@ QPixmap DuotoneIconRenderer::render(const QString& stem,
         return cached;
     }
 
+    if (stem == QStringLiteral("mv"))
+    {
+        QPixmap result(pixelSize);
+        result.fill(Qt::transparent);
+        {
+            QPainter painter(&result);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.scale(pixelSize.width() / 24.0, pixelSize.height() / 24.0);
+            painter.setPen(QPen(primaryColor, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(QRectF(2.5, 4.5, 19, 15), 2, 2);
+            painter.drawLine(QPointF(6, 5), QPointF(6, 19));
+            painter.drawLine(QPointF(18, 5), QPointF(18, 19));
+            for (int y : {9, 15}) {
+                painter.drawLine(QPointF(3, y), QPointF(5.5, y));
+                painter.drawLine(QPointF(18.5, y), QPointF(21, y));
+            }
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(accentColor);
+            painter.drawPolygon(QPolygonF{QPointF(10, 8), QPointF(15.5, 12), QPointF(10, 16)});
+        }
+        result.setDevicePixelRatio(ratio);
+        QPixmapCache::insert(cacheKey, result);
+        return result;
+    }
+
     const QString basePath = QStringLiteral(
         ":/images/generated_duotone/%1").arg(stem);
     QPixmap primary = tintedMask(

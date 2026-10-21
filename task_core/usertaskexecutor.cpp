@@ -64,6 +64,31 @@ QJsonObject reservationMap(const QJsonObject& checkpoint)
     return checkpoint.value(QStringLiteral("reservations")).toObject();
 }
 
+bool sameFileContent(const QString& first, const QString& second)
+{
+    const QFileInfo firstInfo(first);
+    const QFileInfo secondInfo(second);
+    if (!firstInfo.isFile() || !secondInfo.isFile())
+        return false;
+    if (firstInfo.canonicalFilePath() == secondInfo.canonicalFilePath())
+        return true;
+    if (firstInfo.size() != secondInfo.size())
+        return false;
+
+    QFile input(first);
+    QFile existing(second);
+    if (!input.open(QIODevice::ReadOnly)
+        || !existing.open(QIODevice::ReadOnly))
+        return false;
+    while (!input.atEnd())
+    {
+        if (input.read(1024 * 1024)
+            != existing.read(1024 * 1024))
+            return false;
+    }
+    return existing.atEnd();
+}
+
 QString reserveDestination(const QString& source,
                            const QString& destinationDirectory,
                            const QString& taskId,
@@ -73,6 +98,10 @@ QString reserveDestination(const QString& source,
     QDir destination(destinationDirectory);
     const QString plain = destination.filePath(sourceInfo.fileName());
     if (!QFileInfo::exists(plain))
+    {
+        return plain;
+    }
+    if (sameFileContent(source, plain))
     {
         return plain;
     }
@@ -92,7 +121,10 @@ bool copyAtomically(const QString& source,
 {
     if (QFileInfo::exists(destination))
     {
-        return true;
+        if (sameFileContent(source, destination))
+            return true;
+        *error = QStringLiteral("导入目标已存在且内容不同：%1").arg(destination);
+        return false;
     }
     if (!QDir().mkpath(stagingDirectory))
     {

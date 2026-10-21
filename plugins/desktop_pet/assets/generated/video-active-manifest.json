@@ -1,0 +1,455 @@
+{
+  "style": "whale-girl-video-restored",
+  "resources": {
+    "idle.png": {
+      "source": "assets/idle.png",
+      "size": [
+        768,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "167c517559b67414a2ca63b7ca15e0fbb2f6f9b9f49881ba9f8872e18374831d"
+    },
+    "celebrate.png": {
+      "source": "assets/celebrate.png",
+      "size": [
+        768,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "19409dac7980956fdb592225e881bc52e25bba6ee25b89ae5c98a4f794e2f002"
+    },
+    "joy.png": {
+      "source": "assets/joy.png",
+      "size": [
+        512,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "b30a1faf223a8eb5c816ef18a48498e7195524742427ad9399c031a4012d7a2d"
+    },
+    "eat.png": {
+      "source": "assets/eat.png",
+      "size": [
+        768,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "7d107c43a51243444835c821690dc3a54b35d373fed0f904ad7de09d537da463"
+    },
+    "play.png": {
+      "source": "assets/play.png",
+      "size": [
+        768,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "bb40c8fd15ae3bfcad401dff190a6700877d23c1a005636976d068ab70cfe7d5"
+    },
+    "drag.png": {
+      "source": "assets/drag.png",
+      "size": [
+        256,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "ccda06aebd20c773f1bc21e2ffd4d73aba304bb7fbcc28e05f8e0914258e9e3f"
+    },
+    "sleep.png": {
+      "source": "assets/sleep.png",
+      "size": [
+        512,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "0eaef41f9ab268c0f939d7b4a6c56d468cc0ea1bc70134e25fb927e08dbba96c"
+    },
+    "wake.png": {
+      "source": "assets/wake.png",
+      "size": [
+        512,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "6a30558a92244f166c1bcdfabb759fbaa63e44a592ccfa6c498b1746eca6312e"
+    },
+    "welcome.png": {
+      "source": "assets/welcome.png",
+      "size": [
+        512,
+        256
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "f968d7cdd771410c3276864995983523e5eeea6a7bfd2bb66d1134329979672e"
+    },
+    "dance-side-step.gif": {
+      "source": "assets/generated/side-step-final/dance.gif",
+      "size": [
+        320,
+        320
+      ],
+      "frames": 12,
+      "durationMs": 3000,
+      "sha256": "f394e069b9cc8adf648a231b8387a06335ab70dc15a747cd0b5537242c916eba"
+    },
+    "dance-hand-wave.gif": {
+      "source": "assets/generated/hand-wave-final/dance.gif",
+      "size": [
+        320,
+        320
+      ],
+      "frames": 12,
+      "durationMs": 3000,
+      "sha256": "5c5cdcb7d651574d157d0619bc50d1178e199935fdf758d5db1c23495f7f0398"
+    },
+    "anim/dance-in.webp": {
+      "source": "assets/generated/ai-video/dance-in.webp",
+      "size": [
+        255,
+        320
+      ],
+      "frames": 27,
+      "durationMs": 1208,
+      "sha256": "5531bf1bc6e776c63da6f0955e1c700d21769031438e46e611e1ad4036379ce7"
+    },
+    "anim/dance-loop.webp": {
+      "source": "assets/generated/ai-video/dance-loop.webp",
+      "size": [
+        255,
+        320
+      ],
+      "frames": 48,
+      "durationMs": 2167,
+      "sha256": "97a8b29570c39dfc21f154181220f1667a12363ce0552acb30374851054daed4"
+    },
+    "anim/dance-end.webp": {
+      "source": "assets/generated/ai-video/dance-end.webp",
+      "size": [
+        255,
+        320
+      ],
+      "frames": 43,
+      "durationMs": 1792,
+      "sha256": "f7505e890fca413a0bff62e3b239a9bcc799782fc3b88e983b342325a22d90ed"
+    },
+    "anim/eat.webp": {
+      "source": "assets/generated/ai-video/eat.webp",
+      "size": [
+        253,
+        320
+      ],
+      "frames": 75,
+      "durationMs": 3125,
+      "sha256": "b21ec183b574f794487fdd29a1f3fcb6914312fbf7cfb3e719489934759f1428"
+    },
+    "anim/eat-entry.webp": {
+      "source": "assets/generated/ai-video/eat-entry.webp",
+      "size": [
+        320,
+        320
+      ],
+      "frames": 6,
+      "durationMs": 1120,
+      "sha256": "3f76412a616e44af1b22fd5695cdcad5cb736f3b3d3247c6aee80357647d9d80"
+    },
+    "anim/eat-return.webp": {
+      "source": "assets/generated/ai-video/eat-return.webp",
+      "size": [
+        320,
+        320
+      ],
+      "frames": 6,
+      "durationMs": 1400,
+      "sha256": "8e3cb31a35d56cf5c1cb4162f2faef0453b6ae638f2308176d9a7650ee8e3af3"
+    },
+    "anim/sit-return.webp": {
+      "source": "assets/generated/ai-video/sit-return.webp",
+      "size": [
+        320,
+        320
+      ],
+      "frames": 6,
+      "durationMs": 1400,
+      "sha256": "fbdad226f87c0886001e8e4c0eb21ba91694b636b7f64f79f0ce1b381636006b"
+    },
+    "anim/tumble-return.webp": {
+      "source": "assets/generated/ai-video/tumble-return.webp",
+      "size": [
+        320,
+        320
+      ],
+      "frames": 6,
+      "durationMs": 1400,
+      "sha256": "0b2c6d33fa706fbcc09717a41a3aa78f6179ad5144d62085d9ac933198f401ae"
+    },
+    "anim/sing.webp": {
+      "source": "assets/generated/ai-video/sing.webp",
+      "size": [
+        257,
+        320
+      ],
+      "frames": 81,
+      "durationMs": 3375,
+      "sha256": "04849a77f6c559237b8a2fdcafcdb32ffea1e45bddeaeca96f8d70710097ec33"
+    },
+    "anim/sleep-in.webp": {
+      "source": "assets/generated/ai-video/sleep-in.webp",
+      "size": [
+        256,
+        320
+      ],
+      "frames": 19,
+      "durationMs": 2375,
+      "sha256": "6e4eb9d30ee6c02a88b6539f4231c65fb713b83cd1e3f53fa11e08f6370ba62e"
+    },
+    "anim/sleep-loop.webp": {
+      "source": "assets/generated/ai-video/sleep-loop.webp",
+      "size": [
+        256,
+        320
+      ],
+      "frames": 14,
+      "durationMs": 1750,
+      "sha256": "f899031c94fdf9830f7f0e36b728158813c9ee67a698218a4fece94361f010ac"
+    },
+    "anim/pet.webp": {
+      "source": "assets/generated/ai-video/pet.webp",
+      "size": [
+        244,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "fae4d3f7bdd2e08e33aa7d33b162ffac212835c65f257451568c23c17d8b3815"
+    },
+    "anim/drag.webp": {
+      "source": "assets/generated/ai-video/drag.webp",
+      "size": [
+        295,
+        320
+      ],
+      "frames": 49,
+      "durationMs": 2042,
+      "sha256": "e1cf34a7d38364eb62e02cc51bfa1f34e3f0a3a423be94756a7b4ee3f8b330d5"
+    },
+    "anim/walk-left.webp": {
+      "source": "assets/generated/ai-video/walk-left.webp",
+      "size": [
+        252,
+        320
+      ],
+      "frames": 81,
+      "durationMs": 3375,
+      "sha256": "2dce9c5bf02f430d96a9ac09b792703ef56673801059634ca5dbbef690973464"
+    },
+    "anim/walk-right.webp": {
+      "source": "assets/generated/ai-video/walk-right.webp",
+      "size": [
+        252,
+        320
+      ],
+      "frames": 81,
+      "durationMs": 3375,
+      "sha256": "1738b64edc5d7704eecdb0b2f0bd90c4a3cb0466fe66180e37ba5fb79f3da005"
+    },
+    "anim/peek.webp": {
+      "source": "assets/generated/ai-video/peek.webp",
+      "size": [
+        291,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "8b59d458ff14d226506b2a196ec3fb323e4b095dc2edbf551aeba6aa4bd83059"
+    },
+    "anim/peek-top.webp": {
+      "source": "assets/generated/ai-video/peek-top.webp",
+      "size": [
+        198,
+        145
+      ],
+      "frames": 41,
+      "durationMs": 1722,
+      "sha256": "e4c703c74b2a8dbdf9490a3bd2b6eab5ae0f40f2e781d467bbc825b6e71970a4"
+    },
+    "anim/sit-idle.webp": {
+      "source": "assets/generated/ai-video/sit-idle.webp",
+      "size": [
+        303,
+        320
+      ],
+      "frames": 109,
+      "durationMs": 4542,
+      "sha256": "81c7655f2073807d2c7635e867b433d9649b992bb6d66f5b3de442434f0a6ad4"
+    },
+    "anim/nod.webp": {
+      "source": "assets/generated/ai-video/nod.webp",
+      "size": [
+        235,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "406e5aa8139e778950dc91be398d668a185c1f0560f59fd90be5cc80a1ae394a"
+    },
+    "anim/stretch.webp": {
+      "source": "assets/generated/ai-video/stretch.webp",
+      "size": [
+        246,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "45eaecc1c0b8afc2cb11e6c2abd6a775bc2c3880f761421ebcaaae67902217d0"
+    },
+    "anim/yawn.webp": {
+      "source": "assets/generated/ai-video/yawn.webp",
+      "size": [
+        255,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "5c567b74474a940811752ab54f2fcdc3f609ef764a05311c8f04946afcb30b86"
+    },
+    "anim/think.webp": {
+      "source": "assets/generated/ai-video/think.webp",
+      "size": [
+        238,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "fb98c7e7480d68f466d87f4142f860d2a4c3192073d94df7cb3d8671b654ef17"
+    },
+    "anim/startled.webp": {
+      "source": "assets/generated/ai-video/startled.webp",
+      "size": [
+        256,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "d3bbdbc2233326c3eb26ba79eb94eb84d50f3a0dc8ad5ceae0bbad34b8716ba7"
+    },
+    "anim/cheer.webp": {
+      "source": "assets/generated/ai-video/cheer.webp",
+      "size": [
+        236,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "4fb9a471283b94e71efc5249086c6df31e2600bf4064e9b6e6d9694ad543c5fb"
+    },
+    "anim/stomp.webp": {
+      "source": "assets/generated/ai-video/stomp.webp",
+      "size": [
+        246,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "393c1663b996292269cdba4aae89079f23e389f262b09d97e9fcf5ec8a01a2e1"
+    },
+    "anim/tumble.webp": {
+      "source": "assets/generated/ai-video/tumble.webp",
+      "size": [
+        273,
+        320
+      ],
+      "frames": 121,
+      "durationMs": 5042,
+      "sha256": "e5c2f940fc291c82130af1118ef01495790c25e4ad85d73c8d76f90c3cfc64d7"
+    },
+    "anim/peek-side-left.webp": {
+      "source": "assets/generated/ai-video/peek-side-left.webp",
+      "size": [
+        160,
+        320
+      ],
+      "frames": 5,
+      "durationMs": 7200,
+      "sha256": "e328bb613dfb2280f559dcf54fa4617258008f25f223ae2a53ef616ed1fc3e75"
+    },
+    "anim/peek-side-right.webp": {
+      "source": "assets/generated/ai-video/peek-side-right.webp",
+      "size": [
+        160,
+        320
+      ],
+      "frames": 5,
+      "durationMs": 7200,
+      "sha256": "6ff16b4095e88fc96400e52607b3f9cbbdeed4c80ca2d979c0ab902cd4ac92bb"
+    },
+    "stickers/happy.png": {
+      "source": "assets/stickers/happy.png",
+      "size": [
+        512,
+        512
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "44be7a4d513f7ab64ca8294bb0354b1f0014d55f72db92ebf3236cd6810f3ee0"
+    },
+    "stickers/angry.png": {
+      "source": "assets/stickers/angry.png",
+      "size": [
+        512,
+        512
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "5052b76af77fec71999d2c4b210b8a289bd49571291a9aca418a825254fd7b69"
+    },
+    "stickers/sad.png": {
+      "source": "assets/stickers/sad.png",
+      "size": [
+        512,
+        512
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "198a89e79afdf71331edf61b72aa1fe9694100e5e9d090a393f55c856e1f251a"
+    },
+    "stickers/joy.png": {
+      "source": "assets/stickers/joy.png",
+      "size": [
+        512,
+        512
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "23b43d94d322fbde2779f5b976e9f11ecf422da76f522e170a390f1ebe0bb491"
+    },
+    "stickers/surprised.png": {
+      "source": "assets/stickers/surprised.png",
+      "size": [
+        512,
+        512
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "f94c5978758265578c40c62bb612603cdd5158959ab33f60cd23bebaecaa48dc"
+    },
+    "stickers/cry.png": {
+      "source": "assets/stickers/cry.png",
+      "size": [
+        512,
+        512
+      ],
+      "frames": 1,
+      "durationMs": 0,
+      "sha256": "86cd7df1a0105fa974e5f08cb57d74db789289d3bac48d3ca91e9a900eb504df"
+    }
+  }
+}

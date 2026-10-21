@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 2,
+  "id": "cyberpunk",
+  "displayName": "赛博朋克",
+  "scene": { "image": ":/styles/scenes/cyberpunk-city.png" },
+  "colors": {
+    "window": "#090D1B",
+    "panel": "#11182B",
+    "elevated": "#19213A",
+    "accent": "#55F4FF",
+    "accentSecondary": "#FF70CE",
+    "textPrimary": "#F2F5FF",
+    "textSecondary": "#AABAD6",
+    "border": "#42668B",
+    "frameBorder": "#70C9DF",
+    "divider": "#2C3F60",
+    "scrollTrack": "#0C1122",
+    "scrollHandle": "#496687",
+    "lyricText": "#FFFFFF",
+    "secondary": "#FF70CE",
+    "playerRecordBase": "#050812",
+    "playerRecordHighlight": "#20304E",
+    "playerRecordSpindle": "#55F4FF",
+    "buttonHover": "rgba(85, 244, 255, 32)",
+    "listHover": "rgba(85, 244, 255, 20)",
+    "listSelected": "rgba(85, 244, 255, 40)",
+    "danger": "#FF708D",
+    "dangerText": "#FFB0C0",
+    "dangerBackground": "rgba(255, 70, 110, 28)",
+    "dangerHover": "rgba(255, 70, 110, 44)"
+  },
+  "metrics": {
+    "radiusSm": 2, "radiusMd": 4, "radiusLg": 8,
+    "spacingSm": 8, "spacingMd": 12, "spacingLg": 18,
+    "controlHeightMd": 34
+  },
+  "fonts": {
+    "display": "Microsoft YaHei UI",
+    "body": "Microsoft YaHei",
+    "utility": "Consolas"
+  }
+}

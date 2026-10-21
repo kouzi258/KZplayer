@@ -12,6 +12,7 @@
 class QLabel;
 class QPushButton;
 class QVBoxLayout;
+class QGridLayout;
 class QWidget;
 
 class ThemeSwitcherPlugin : public QObject,
@@ -56,6 +57,7 @@ private:
     void buildPage();
     void rebuildThemeChoices();
     void applyTheme(const QString& themeId);
+    void chooseBackgroundImage();
     void refreshState();
     void setChoiceState(const QString& themeId);
     QString displayNameForTheme(const QString& themeId) const;
@@ -64,7 +66,7 @@ private:
     IBasePlugin* m_core;
     QPointer<QWidget> m_page;
     QPointer<QLabel> m_currentLabel;
-    QVBoxLayout* m_choicesLayout = nullptr;
+    QGridLayout* m_choicesLayout = nullptr;
     QHash<QString, QPointer<QPushButton>> m_themeButtons;
 };
 

@@ -11,9 +11,21 @@
 #include <QSettings>
 #include <QStringList>
 #include <QtGlobal>
+#include <QStandardPaths>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QImageReader>
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QRegularExpression>
 
 namespace QtMusicTheme
 {
+QString themeOverrideDirectory()
+{
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
+        .filePath(QStringLiteral("styles/themes"));
+}
 namespace
 {
 QString themeSettingsPath()
@@ -39,6 +51,7 @@ QStringList assetCandidates(const QString& relativePath, const QString& resource
     };
 
     const QDir appDir(QCoreApplication::applicationDirPath());
+    appendCandidate(QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(relativePath));
     appendCandidate(appDir.filePath(relativePath));
     appendCandidate(QDir::current().filePath(relativePath));
 
@@ -68,6 +81,7 @@ QStringList themeDirectoryCandidates()
     };
 
     const QDir appDir(QCoreApplication::applicationDirPath());
+    appendCandidate(themeOverrideDirectory());
     appendCandidate(appDir.filePath(QStringLiteral("styles/themes")));
     appendCandidate(QDir::current().filePath(QStringLiteral("styles/themes")));
 
@@ -85,7 +99,7 @@ QStringList themeDirectoryCandidates()
     return candidates;
 }
 
-QByteArray loadAsset(const QString& relativePath, const QString& resourcePath)
+QString assetPath(const QString& relativePath, const QString& resourcePath)
 {
     const QStringList candidates = assetCandidates(relativePath, resourcePath);
     for (const QString& path : candidates)
@@ -93,11 +107,17 @@ QByteArray loadAsset(const QString& relativePath, const QString& resourcePath)
         QFile file(path);
         if (file.open(QFile::ReadOnly | QFile::Text))
         {
-            return file.readAll();
+            return path;
         }
     }
 
     return {};
+}
+
+QByteArray loadAsset(const QString& relativePath, const QString& resourcePath)
+{
+    QFile file(assetPath(relativePath, resourcePath));
+    return file.open(QFile::ReadOnly) ? file.readAll() : QByteArray();
 }
 
 QString colorToCss(const QColor& color)
@@ -306,6 +326,14 @@ ThemeConfig loadJsonTheme(const QString& themeId, const ThemeConfig& fallback)
     theme.displayFont = fonts.value(QStringLiteral("display")).toString(fallback.displayFont);
     theme.bodyFont = fonts.value(QStringLiteral("body")).toString(fallback.bodyFont);
     theme.utilityFont = fonts.value(QStringLiteral("utility")).toString(fallback.utilityFont);
+    const QString scene = root.value(QStringLiteral("scene")).toObject().value(QStringLiteral("image")).toString();
+    const QString sourcePath = assetPath(relativePath, resourcePath);
+    if (scene.startsWith(QStringLiteral(":/styles/scenes/")) && QFile::exists(scene)) {
+        theme.sceneImage = scene;
+    } else if (!scene.isEmpty() && !sourcePath.startsWith(QLatin1Char(':'))) {
+        const QString localImage = QFileInfo(QFileInfo(sourcePath).dir(),scene).absoluteFilePath();
+        if (QFileInfo(localImage).isFile()) theme.sceneImage = localImage;
+    }
     return theme;
 }
 
@@ -360,6 +388,54 @@ ThemeConfig studioLightTheme()
     theme.listSelectedColor = rgbaToCss(theme.accentColor, 46);
     return theme;
 }
+}
+
+bool setThemeBackgroundImage(const QString& themeId, const QString& filePath, QString* error)
+{
+    if (error) error->clear();
+    const auto fail = [&](const QString& message) { if (error) *error = message; return false; };
+    if (!QRegularExpression(QStringLiteral("^[a-z0-9_]+$")).match(themeId).hasMatch())
+        return fail(QStringLiteral("主题标识无效。"));
+    const QByteArray original = loadAsset(QStringLiteral("styles/themes/%1.json").arg(themeId),
+                                         QStringLiteral(":/styles/themes/%1.json").arg(themeId));
+    QJsonDocument document = QJsonDocument::fromJson(original);
+    if (!document.isObject() || document.object().value(QStringLiteral("id")).toString() != themeId)
+        return fail(QStringLiteral("无法读取当前主题配置。"));
+    QFile input(filePath);
+    if (!input.open(QFile::ReadOnly)) return fail(QStringLiteral("无法打开所选图片。"));
+    if (input.size() > 32*1024*1024) return fail(QStringLiteral("请选择小于 32 MB 的图片。"));
+    QByteArray bytes = input.readAll();
+    if (input.error() != QFileDevice::NoError) return fail(QStringLiteral("读取图片失败。"));
+    QBuffer buffer(&bytes); buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    const QByteArray format = reader.format().toLower();
+    if (format != "png" && format != "jpeg" && format != "webp" && format != "bmp")
+        return fail(QStringLiteral("请选择 PNG、JPG、WebP 或 BMP 图片。"));
+    const QSize dimensions = reader.size();
+    if (!dimensions.isValid() || qint64(dimensions.width())*dimensions.height() > 40000000
+        || reader.read().isNull()) return fail(QStringLiteral("图片无效、已损坏或尺寸过大。"));
+
+    const QDir themes(themeOverrideDirectory());
+    const QString images = themes.filePath(QStringLiteral("../scenes"));
+    if (!QDir().mkpath(themes.path()) || !QDir().mkpath(images))
+        return fail(QStringLiteral("无法创建主题保存目录。"));
+    const QString imageName = QStringLiteral("background-%1.%2")
+        .arg(QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()),
+             QString::fromLatin1(format));
+    const QString imagePath = QDir(images).filePath(imageName);
+    QSaveFile savedImage(imagePath);
+    if (!savedImage.open(QFile::WriteOnly) || savedImage.write(bytes) != bytes.size() || !savedImage.commit())
+        return fail(QStringLiteral("保存背景图片失败，原背景保持不变。"));
+    QJsonObject root = document.object();
+    QJsonObject scene = root.value(QStringLiteral("scene")).toObject();
+    scene.insert(QStringLiteral("image"),QStringLiteral("../scenes/%1").arg(imageName));
+    root.insert(QStringLiteral("scene"),scene);
+    document.setObject(root);
+    const QByteArray json = document.toJson(QJsonDocument::Indented);
+    QSaveFile savedTheme(themes.filePath(themeId+QStringLiteral(".json")));
+    if (!savedTheme.open(QFile::WriteOnly) || savedTheme.write(json) != json.size() || !savedTheme.commit())
+        return fail(QStringLiteral("保存主题 JSON 失败，原背景保持不变。"));
+    return true;
 }
 
 ThemeConfig defaultTheme()
@@ -491,6 +567,7 @@ QVariantMap tokenMap(const ThemeConfig& theme)
     tokens.insert(QStringLiteral("color.dangerText"), colorToCss(theme.dangerTextColor));
     tokens.insert(QStringLiteral("color.dangerBackground"), theme.dangerBackgroundColor);
     tokens.insert(QStringLiteral("color.dangerHover"), theme.dangerHoverColor);
+    tokens.insert(QStringLiteral("scene.image"), theme.sceneImage);
     tokens.insert(QStringLiteral("geometry.radiusSm"), theme.radiusSm);
     tokens.insert(QStringLiteral("geometry.radiusMd"), theme.radiusMd);
     tokens.insert(QStringLiteral("geometry.radiusLg"), theme.radiusLg);

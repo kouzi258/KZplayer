@@ -1,0 +1,10 @@
+{
+  "id": "qt_music.visualizer",
+  "name": "音乐可视化",
+  "version": "1.0.0",
+  "description": "嵌入歌词页的实时频谱、星环脉冲与粒子音浪，复用宿主音频分析。",
+  "author": "QtMusic",
+  "defaultEnabled": true,
+  "navigationPlacement": "hidden",
+  "requiresSession": false
+}

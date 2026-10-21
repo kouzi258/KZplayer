@@ -8,7 +8,55 @@ cmake_path(ABSOLUTE_PATH QTMUSIC_SOURCE_DIR
            NORMALIZE
            OUTPUT_VARIABLE project_root)
 
-function(assert_plugin_disabled relative_path expected_id)
+function(assert_tree_no_match relative_root pattern)
+    cmake_path(ABSOLUTE_PATH relative_root
+               BASE_DIRECTORY "${project_root}"
+               NORMALIZE
+               OUTPUT_VARIABLE search_root)
+    file(GLOB_RECURSE candidate_files LIST_DIRECTORIES false
+         "${search_root}/*")
+    foreach(candidate IN LISTS candidate_files)
+        file(READ "${candidate}" contents)
+        if(contents MATCHES "${pattern}")
+            file(RELATIVE_PATH matching_file "${project_root}" "${candidate}")
+            string(REPLACE "\\" "/" matching_file "${matching_file}")
+            message(FATAL_ERROR
+                    "Forbidden architecture pattern '${pattern}' in ${matching_file}")
+        endif()
+    endforeach()
+endfunction()
+
+function(assert_file_no_match relative_path pattern)
+    cmake_path(ABSOLUTE_PATH relative_path
+               BASE_DIRECTORY "${project_root}"
+               NORMALIZE
+               OUTPUT_VARIABLE candidate)
+    if(NOT EXISTS "${candidate}")
+        return()
+    endif()
+    file(READ "${candidate}" contents)
+    if(contents MATCHES "${pattern}")
+        file(RELATIVE_PATH matching_file "${project_root}" "${candidate}")
+        string(REPLACE "\\" "/" matching_file "${matching_file}")
+        message(FATAL_ERROR
+                "Forbidden architecture pattern '${pattern}' in ${matching_file}")
+    endif()
+endfunction()
+
+assert_tree_no_match(
+    "plugins"
+    "CREATE[ \\t\\r\\n]+TABLE[ \\t\\r\\n]+IF[ \\t\\r\\n]+NOT[ \\t\\r\\n]+EXISTS[ \\t\\r\\n]+inbox_messages")
+assert_tree_no_match(
+    "QtMusicServerFastify/src/modules"
+    "userForToken\\(")
+assert_tree_no_match(
+    "QtMusicServerFastify/src/modules"
+    "query[^;]*user_id")
+assert_file_no_match("authsession.cpp" "auth/token")
+assert_file_no_match("interface/IHttpClientManager.h" "setToken")
+assert_file_no_match("plugincore.cpp" "Authorization")
+
+function(assert_plugin_default relative_path expected_id expected_enabled)
     set(path "${project_root}/${relative_path}")
     if(NOT EXISTS "${path}")
         message(FATAL_ERROR "Missing plugin metadata: ${relative_path}")
@@ -26,21 +74,24 @@ function(assert_plugin_disabled relative_path expected_id)
         message(FATAL_ERROR
                 "Unexpected plugin id in ${relative_path}: ${plugin_id}")
     endif()
-    if(default_enabled)
+    if(NOT "${default_enabled}" STREQUAL "${expected_enabled}")
         message(FATAL_ERROR
-                "Postponed plugin must be disabled by default: ${plugin_id}")
+                "Unexpected default activation for ${plugin_id}: ${default_enabled}")
     endif()
 endfunction()
 
-assert_plugin_disabled(
+assert_plugin_default(
     "plugins/online_music/onlinemusicplugin.json"
-    "qt_music.online_music")
-assert_plugin_disabled(
+    "qt_music.online_music" ON)
+assert_plugin_default(
     "plugins/upload/uploadplugin.json"
-    "qt_music.upload")
-assert_plugin_disabled(
+    "qt_music.upload" ON)
+assert_plugin_default(
     "plugins/mailbox/mailboxplugin.json"
-    "qt_music.mailbox")
+    "qt_music.mailbox" ON)
+assert_plugin_default(
+    "plugins/admin/adminplugin.json"
+    "qt_music.admin" ON)
 
 file(GLOB_RECURSE production_cpp LIST_DIRECTORIES false
      "${project_root}/*.cpp")
@@ -100,7 +151,6 @@ set(allowed_legacy_ddl_files
     "library_core/librarycore.cpp"
     "media_cache/cacheindex.cpp"
     "playlist_module/playliststore.cpp"
-    "plugins/mailbox/mailboxmodulepage.cpp"
     "qtmusic_library.cpp"
     "task_core/usertaskstore.cpp")
 list(SORT legacy_ddl_files)
@@ -277,4 +327,36 @@ if(transcode_smoke_error OR NOT transcode_smoke_command STREQUAL
             "Server package no longer exposes the expected smoke:transcoding command")
 endif()
 
+file(READ "${project_root}/pluginmanager.h" manager_header)
+if(NOT manager_header MATCHES "resolvedCapabilities"
+   OR NOT manager_header MATCHES "failedSourceDigest"
+   OR NOT manager_header MATCHES "pluginDiagnosticsChanged")
+    message(FATAL_ERROR "Plugin manager lifecycle diagnostics are incomplete")
+endif()
+file(GLOB_RECURSE lifecycle_sources "${project_root}/*.cpp" "${project_root}/*.h")
+list(FILTER lifecycle_sources EXCLUDE REGEX
+     "[/\\](build|tests|VLC|Thired-party|QtMusicServerFastify|\\.git)[/\\]")
+file(GLOB_RECURSE plugin_sources "${project_root}/plugins/*.cpp" "${project_root}/plugins/*.h")
+set(supervisor_owners 0)
+foreach(source IN LISTS lifecycle_sources)
+    file(READ "${source}" contents)
+    if(source IN_LIST plugin_sources AND contents MATCHES "PluginLifecycleSupervisor")
+        message(FATAL_ERROR "Plugin must not own or access the lifecycle supervisor: ${source}")
+    endif()
+    if(contents MATCHES "new[ \t\r\n]+PluginLifecycleSupervisor"
+       AND NOT source STREQUAL "${project_root}/pluginmanager.cpp")
+        message(FATAL_ERROR "Only PluginManager may construct the lifecycle supervisor: ${source}")
+    endif()
+    if(contents MATCHES "new[ \t\r\n]+PluginLifecycleSupervisor")
+        math(EXPR supervisor_owners "${supervisor_owners} + 1")
+    endif()
+endforeach()
+if(NOT supervisor_owners EQUAL 1)
+    message(FATAL_ERROR "Expected one lifecycle supervisor owner")
+endif()
+string(FIND "${cmake_contents}" "add_library(\${target} MODULE \${QTMUSIC_LAN_PLUGIN_SOURCES})" fixture_source_use)
+string(FIND "${cmake_contents}" "add_library(QtMusicLanLibraryPlugin SHARED\n    \${QTMUSIC_LAN_PLUGIN_SOURCES}" production_source_use)
+if(fixture_source_use LESS 0 OR production_source_use LESS 0)
+    message(FATAL_ERROR "LAN upgrade fixtures must share the production plugin sources")
+endif()
 message(STATUS "QtMusic execution baseline check passed")

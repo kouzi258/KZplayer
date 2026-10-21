@@ -33,6 +33,12 @@ public:
     virtual QVariant token(const QString &name, const QVariant &fallback = QVariant()) const = 0;
     virtual QString loadFile(const QString &relativePath) const = 0;
     virtual void registerWidget(const QString &ownerId, QWidget *widget) = 0;
+    virtual bool setBackgroundImage(const QString& filePath, QString* error = nullptr)
+    {
+        Q_UNUSED(filePath);
+        if (error) *error = QStringLiteral("当前宿主不支持更换背景图。");
+        return false;
+    }
 };
 
 #define ITHEMEMANAGER_IID "com.qtmusic.IThemeManager/2.0"

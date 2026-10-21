@@ -20,6 +20,7 @@ public:
         ILanLibraryService* service,
         QWidget* parent = nullptr);
     ~LanLibraryPage() override;
+    void setAcceptingRequests(bool accepting);
 
 signals:
     void playRequested(const QList<HostMediaTrack>& tracks,
@@ -29,6 +30,7 @@ signals:
                            bool favorite);
 
 private:
+    bool acceptsCommands() const;
     void render(const LanLibrarySnapshot& snapshot);
     void rebuildServers();
     void rebuildTracks();
@@ -39,6 +41,8 @@ private:
     Ui::LanLibraryPage* ui;
     ILanLibraryService* m_service;
     LanLibraryModel m_model;
+    bool m_acceptingRequests = true;
+    QMetaObject::Connection m_observation;
 };
 
 #endif // LANLIBRARYPAGE_H

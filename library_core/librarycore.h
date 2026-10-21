@@ -13,6 +13,7 @@ public:
 
     LibraryOpenResult open(const LibraryOpenOptions& options);
     bool isReady() const;
+    bool isReadOnly() const { return m_readOnly; }
     QString databasePath() const;
 
     QList<LibraryTrack> tracks(
@@ -88,6 +89,7 @@ public:
 
 private:
     QString m_databasePath;
+    std::function<LibraryMediaMetadata(const QUrl&)> m_metadataReader;
     bool m_ready = false;
     bool m_readOnly = false;
 };

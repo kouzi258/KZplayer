@@ -28,6 +28,11 @@ public:
         QObject* parent = nullptr);
 
     LanLibrarySnapshot lanLibrarySnapshot() const override;
+    bool acceptingRequests() const override;
+    bool suspendRequests(QObject* owner) override;
+    void resumeRequests(QObject* owner) override;
+    int pendingOperationCount() const override;
+    void cancelPendingOperations() override;
     void startDiscovery() override;
     void addManualAddress(const QString& address) override;
     void setActiveServer(const QString& serverId) override;
@@ -61,6 +66,7 @@ private:
     QHash<QString, QString> m_statusMessages;
     QString m_preferredQualityProfile;
     std::function<bool(const QString&)> m_preferenceWriter;
+    QHash<QObject*, QMetaObject::Connection> m_suspensions;
 };
 
 #endif // LANLIBRARYRUNTIME_H

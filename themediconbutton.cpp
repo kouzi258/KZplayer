@@ -119,10 +119,26 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
                 palette().color(QPalette::LinkVisited));
             const bool primaryTransport =
                 property("primaryTransport").toBool();
-            const bool framed = !isFlat()
-                || property("playlistAddCoverButton").toBool();
+            const bool playlistAdd = property("playlistAddCoverButton").toBool();
+            const bool framed = !isFlat() || playlistAdd;
             QColor fill = mixedColor(primary, accent, m_hoverProgress);
-            if (framed && !primaryTransport)
+            QColor outline = mixedColor(primary, accent, m_hoverProgress);
+            if (playlistAdd)
+            {
+                const QColor surface = applicationColor(
+                    "qtMusicTheme.color.panelBg",
+                    palette().color(QPalette::Base));
+                const QColor border = applicationColor(
+                    "qtMusicTheme.color.border",
+                    palette().color(QPalette::Mid));
+                fill = mixedColor(surface,
+                                  primary,
+                                  0.08 + 0.08 * m_hoverProgress);
+                outline = mixedColor(border,
+                                     primary,
+                                     0.45 + 0.25 * m_hoverProgress);
+            }
+            else if (framed && !primaryTransport)
             {
                 fill = mixedColor(
                     palette().color(QPalette::Button),
@@ -136,15 +152,14 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
                         ? 0.12 + 0.12 * m_hoverProgress
                         : 0.04 + 0.13 * m_hoverProgress);
             }
-            QColor outline = mixedColor(primary, accent, m_hoverProgress);
-            if (framed && !primaryTransport)
+            if (!playlistAdd && framed && !primaryTransport)
             {
                 outline = mixedColor(
                     palette().color(QPalette::Mid),
                     outline,
                     0.25 + 0.45 * m_hoverProgress);
             }
-            else
+            else if (!playlistAdd)
             {
                 outline.setAlphaF(
                     primaryTransport

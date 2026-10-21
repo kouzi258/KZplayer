@@ -1,13 +1,47 @@
 #include "pluginmanager.h"
+#include "interface/IHostMusicCommands.h"
+#include "interface/IHostAssistantChat.h"
+#include "interface/IMvLibraryService.h"
 
 #include "interface/IPluginWidget.h"
+#include "interface/IHostCapabilityProvider.h"
+#include "interface/ILanLibraryService.h"
+#include "interface/IAccountSessionService.h"
+#include "interface/IUserDataSyncService.h"
+#include "interface/IServerAdministrationService.h"
+#include "interface/IMusicUploadService.h"
+#include "interface/IMusicTagService.h"
+#include "interface/PluginCapabilities.h"
 #include "plugincorepaths.h"
 #include "plugindependencyresolver.h"
 
 #include <QDir>
+#include <QDebug>
 #include <QFileInfo>
 #include <QPluginLoader>
 #include <QTimer>
+
+namespace {
+const char* lifecycleStateName(PluginLifecycleState state)
+{
+    switch (state) {
+    case PluginLifecycleState::Discovered: return "Discovered";
+    case PluginLifecycleState::Loaded: return "Loaded";
+    case PluginLifecycleState::Initialized: return "Initialized";
+    case PluginLifecycleState::Starting: return "Starting";
+    case PluginLifecycleState::Started: return "Started";
+    case PluginLifecycleState::Staging: return "Staging";
+    case PluginLifecycleState::Quiescing: return "Quiescing";
+    case PluginLifecycleState::Stopping: return "Stopping";
+    case PluginLifecycleState::Stopped: return "Stopped";
+    case PluginLifecycleState::Unloading: return "Unloading";
+    case PluginLifecycleState::RollingBack: return "RollingBack";
+    case PluginLifecycleState::Failed: return "Failed";
+    case PluginLifecycleState::Disabled: return "Disabled";
+    }
+    return "Unknown";
+}
+}
 
 PluginManager::PluginManager(QObject* parent)
     : QObject(parent)
@@ -17,7 +51,25 @@ PluginManager::PluginManager(QObject* parent)
     , m_watcher(new PluginHotReloadWatcher(this))
     , m_autoLoadEnabled(true)
     , m_hotReloadEnabled(true)
+    , m_supervisor(new PluginLifecycleSupervisor({}, this))
 {
+    connect(m_supervisor, &PluginLifecycleSupervisor::transactionCompleted,
+            this, &PluginManager::finishReload);
+    connect(m_supervisor, &PluginLifecycleSupervisor::transitionRecorded, this,
+            [this](const PluginLifecycleTransition& transition) {
+        const auto tx = m_transactions.value(transition.pluginId);
+        if (tx) tx->state = transition.nextState;
+        if (transition.role == PluginLifecycleRole::Active
+            && transition.nextState == PluginLifecycleState::Quiescing)
+            m_capabilityRegistry.deactivateGeneration(transition.pluginId, transition.generation);
+        qInfo().noquote() << "Plugin lifecycle" << transition.pluginId
+                          << "transaction" << transition.transactionId
+                          << "generation" << transition.generation
+                          << (transition.role == PluginLifecycleRole::Active ? "active" : "candidate")
+                          << lifecycleStateName(transition.previousState) << "->"
+                          << lifecycleStateName(transition.nextState);
+        emit pluginDiagnosticsChanged(transition.pluginId);
+    });
     connect(m_watcher, &PluginHotReloadWatcher::pluginFileChanged, this, &PluginManager::onPluginFileChanged);
     connect(m_watcher, &PluginHotReloadWatcher::pluginDirectoryChanged, this, &PluginManager::onPluginDirectoryChanged);
     m_activationOverrides = m_persistentState.activationOverrides();
@@ -25,12 +77,57 @@ PluginManager::PluginManager(QObject* parent)
 
 PluginManager::~PluginManager()
 {
+    shutdownTransactions();
     unloadAll();
+    for (const auto& record : m_plugins) {
+        if (record.loader) {
+            record.loader->setLoadHints(record.loader->loadHints() | QLibrary::PreventUnloadHint);
+            record.loader->setParent(nullptr);
+        }
+    }
 }
 
 void PluginManager::setCorePlugin(IBasePlugin* core)
 {
     m_core = core;
+    const QString hostId = QStringLiteral("qt_music.host");
+    m_capabilityRegistry.removeGeneration(hostId, 0);
+    QList<PluginCapabilityProvision> provisions;
+    if (core && core->hostMediaActions())
+        provisions.append({PluginCapabilities::HostMediaActions, QVersionNumber(1, 0, 0)});
+    auto* provider = dynamic_cast<IHostCapabilityProvider*>(core);
+    if (provider && qobject_cast<IMvLibraryService*>(provider->hostCapability(PluginCapabilities::MvLibrary)))
+        provisions.append({PluginCapabilities::MvLibrary, QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IHostAssistantChat*>(provider->hostCapability(PluginCapabilities::AssistantChat)))
+        provisions.append({PluginCapabilities::AssistantChat, QVersionNumber(1, 0, 0)});
+    if (provider && provider->hostCapability(PluginCapabilities::AssistantVoice))
+        provisions.append({PluginCapabilities::AssistantVoice, QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IHostMusicCommands*>(provider->hostCapability(PluginCapabilities::MusicCommands)))
+        provisions.append({PluginCapabilities::MusicCommands, QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IServerAdministrationService*>(
+            provider->hostCapability(PluginCapabilities::ServerAdministration)))
+        provisions.append({PluginCapabilities::ServerAdministration,
+                           QVersionNumber(1, 1, 0)});
+    if (provider && qobject_cast<IMusicUploadService*>(
+            provider->hostCapability(PluginCapabilities::MusicUpload)))
+        provisions.append({PluginCapabilities::MusicUpload,
+                           QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IMusicTagService*>(
+            provider->hostCapability(PluginCapabilities::MusicTags)))
+        provisions.append({PluginCapabilities::MusicTags,
+                           QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<ILanLibraryService*>(provider->hostCapability(PluginCapabilities::LanLibrary)))
+        provisions.append({PluginCapabilities::LanLibrary, QVersionNumber(2, 0, 0)});
+    if (provider && qobject_cast<IAccountSessionService*>(
+            provider->hostCapability(PluginCapabilities::AccountSession)))
+        provisions.append({PluginCapabilities::AccountSession, QVersionNumber(1, 1, 0)});
+    if (provider && qobject_cast<IUserDataSyncService*>(
+            provider->hostCapability(PluginCapabilities::UserDataSync)))
+        provisions.append({PluginCapabilities::UserDataSync, QVersionNumber(1, 1, 0)});
+    if (!provisions.isEmpty()) {
+        m_capabilityRegistry.stageGeneration(hostId, 0, provisions);
+        m_capabilityRegistry.commitGeneration(hostId, 0);
+    }
 }
 
 IBasePlugin* PluginManager::corePlugin() const
@@ -166,6 +263,16 @@ PluginManager::PluginInfo PluginManager::pluginInfo(const QString& pluginId) con
     return toPluginInfo(pluginRecord(pluginId));
 }
 
+QObject* PluginManager::pluginCapability(const QString& capability, const QString& versionRange) const
+{
+    const auto resolved = m_capabilityRegistry.resolve({capability, versionRange, true});
+    if (!resolved.resolved || m_transactions.contains(resolved.provider.providerId)) return nullptr;
+    const auto record = m_plugins.constFind(resolved.provider.providerId);
+    if (record == m_plugins.cend() || record->state != PluginState::Started
+        || record->artifact.generation != resolved.provider.generation) return nullptr;
+    return record->instance.data();
+}
+
 IPluginWidget* PluginManager::pluginWidget(const QString& pluginId) const
 {
     const PluginRecord record = m_plugins.value(pluginId);
@@ -174,8 +281,7 @@ IPluginWidget* PluginManager::pluginWidget(const QString& pluginId) const
         return nullptr;
     }
 
-    QObject* instance = record.loader->instance();
-    return qobject_cast<IPluginWidget*>(instance);
+    return qobject_cast<IPluginWidget*>(record.instance.data());
 }
 
 PluginManager::PluginRecord PluginManager::pluginRecord(const QString& pluginId) const
@@ -249,7 +355,9 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
         return false;
     }
 
-    const QString loaderPath = m_loadCache.prepareForLoading(path, errorString);
+    const PluginLoadArtifact artifact = m_loadCache.stage(
+        path, metadata.id, m_nextGeneration++, errorString);
+    const QString loaderPath = artifact.cachedPath;
     if (loaderPath.isEmpty())
     {
         rememberFailure(metadata, errorString ? *errorString : QString());
@@ -257,7 +365,34 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
         return false;
     }
 
+    // Validate the exact snapshot that will be loaded, not the mutable source.
+    PluginMetadata stagedMetadata = readPluginMetadata(loaderPath);
+    if (!stagedMetadata.valid || stagedMetadata.id != metadata.id
+        || !isPluginEnabled(stagedMetadata.id, stagedMetadata.defaultEnabled)
+        || !dependenciesSatisfied(stagedMetadata.dependencies, errorString))
+    {
+        const QString error = tr("Staged plugin metadata is invalid or incompatible: %1")
+                                  .arg(metadata.id);
+        if (errorString) *errorString = error;
+        rememberFailure(metadata, error);
+        emit pluginLoadFailed(path, error);
+        m_loadCache.removeIfCached(loaderPath);
+        return false;
+    }
+    stagedMetadata.filePath = path;
+    metadata = stagedMetadata;
+
+    PluginRecord validation;
+    validation.dependencies = metadata.dependencies;
+    validation.requirements = metadata.requirements;
+    if (!requirementsSatisfied(validation, errorString)) {
+        m_loadCache.removeIfCached(loaderPath);
+        rememberFailure(metadata, errorString ? *errorString : QString());
+        return false;
+    }
+
     auto* loader = new QPluginLoader(loaderPath, this);
+    loader->setLoadHints(QLibrary::LoadHints{});
     QObject* instance = loader->instance();
     if (!instance)
     {
@@ -291,6 +426,12 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
     {
         metadata.dependencies = plugin->dependencies();
     }
+    // Runtime strings may point at QStringLiteral storage inside the DLL.
+    metadata.name.detach();
+    metadata.version.detach();
+    metadata.description.detach();
+    metadata.author.detach();
+    for (auto& dependency : metadata.dependencies) dependency.detach();
 
     if (!dependenciesSatisfied(metadata.dependencies, errorString))
     {
@@ -310,16 +451,21 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
         if (errorString) *errorString = error;
         rememberFailure(metadata, error);
         emit pluginLoadFailed(path, error);
-        loader->unload();
-        loader->deleteLater();
-        m_loadCache.removeIfCached(loaderPath);
+        PluginRecord failed;
+        failed.id = metadata.id;
+        failed.artifact = artifact;
+        failed.loader = loader;
+        failed.instance = instance;
+        failed.plugin = plugin;
+        failed.state = PluginState::Loaded;
+        if (!disposeGeneration(failed, nullptr)) m_retainedGenerations.append(failed);
         return false;
     }
 
     PluginRecord record;
     record.id = metadata.id;
     record.filePath = path;
-    record.loadedFilePath = loaderPath;
+    record.artifact = artifact;
     record.name = metadata.name;
     record.version = metadata.version;
     record.description = metadata.description;
@@ -327,6 +473,8 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
     record.dependencies = metadata.dependencies;
     record.capabilities = metadata.capabilities;
     record.metadataWarnings = metadata.warnings;
+    record.requirements = metadata.requirements;
+    record.provisions = metadata.providedCapabilities;
     record.navigationPlacement = metadata.navigationPlacement;
     record.defaultEnabled = metadata.defaultEnabled;
     record.requiresSession = metadata.requiresSession;
@@ -338,6 +486,7 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
     record.loadedAt = QDateTime::currentDateTime();
     record.plugin = plugin;
     record.loader = loader;
+    record.instance = instance;
     record.state = PluginState::Initialized;
 
     m_plugins.insert(record.id, record);
@@ -357,6 +506,10 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
 
 bool PluginManager::startPlugin(const QString& pluginId, QString* errorString)
 {
+    if (m_transactions.contains(pluginId)) {
+        if (errorString) *errorString = tr("Plugin upgrade is in progress.");
+        return false;
+    }
     if (!m_plugins.contains(pluginId))
     {
         if (errorString) *errorString = tr("Plugin is not loaded: %1").arg(pluginId);
@@ -364,11 +517,15 @@ bool PluginManager::startPlugin(const QString& pluginId, QString* errorString)
     }
 
     PluginRecord& record = m_plugins[pluginId];
+    if (record.cleaned) {
+        if (errorString) *errorString = tr("Plugin has been cleaned up; unload it before loading again.");
+        return false;
+    }
     if (record.state == PluginState::Started)
     {
         return true;
     }
-    if (!dependenciesSatisfied(record.dependencies, errorString))
+    if (!requirementsSatisfied(record, errorString))
     {
         record.errorString = errorString ? *errorString : QString();
         setRecordState(pluginId, PluginState::Failed);
@@ -383,6 +540,13 @@ bool PluginManager::startPlugin(const QString& pluginId, QString* errorString)
     }
 
     record.startedAt = QDateTime::currentDateTime();
+    if (!record.provisions.isEmpty()) {
+        m_capabilityRegistry.stageGeneration(pluginId, record.artifact.generation, record.provisions);
+        // A stopped generation is already committed but unavailable. Starting
+        // it again must restore its capability bindings, not stage it again.
+        if (!m_capabilityRegistry.commitGeneration(pluginId, record.artifact.generation))
+            m_capabilityRegistry.restoreGeneration(pluginId, record.artifact.generation);
+    }
     setRecordState(pluginId, PluginState::Started);
     emit pluginStarted(pluginId);
     return true;
@@ -390,6 +554,10 @@ bool PluginManager::startPlugin(const QString& pluginId, QString* errorString)
 
 bool PluginManager::stopPlugin(const QString& pluginId, QString* errorString)
 {
+    if (m_transactions.contains(pluginId)) {
+        if (errorString) *errorString = tr("Plugin upgrade is in progress.");
+        return false;
+    }
     if (!m_plugins.contains(pluginId))
     {
         if (errorString) *errorString = tr("Plugin is not loaded: %1").arg(pluginId);
@@ -413,10 +581,12 @@ bool PluginManager::stopPlugin(const QString& pluginId, QString* errorString)
     {
         record.errorString = tr("Plugin stop failed: %1").arg(record.name);
         if (errorString) *errorString = record.errorString;
+        m_capabilityRegistry.deactivateGeneration(pluginId, record.artifact.generation);
         setRecordState(pluginId, PluginState::Failed);
         return false;
     }
 
+    m_capabilityRegistry.deactivateGeneration(pluginId, record.artifact.generation);
     setRecordState(pluginId, PluginState::Stopped);
     emit pluginStopped(pluginId);
     return true;
@@ -424,6 +594,10 @@ bool PluginManager::stopPlugin(const QString& pluginId, QString* errorString)
 
 bool PluginManager::unloadPlugin(const QString& pluginId, QString* errorString, bool force)
 {
+    if (m_transactions.contains(pluginId)) {
+        if (errorString) *errorString = tr("Plugin upgrade is in progress.");
+        return false;
+    }
     if (!m_plugins.contains(pluginId))
     {
         if (errorString) *errorString = tr("Plugin is not loaded: %1").arg(pluginId);
@@ -438,83 +612,37 @@ bool PluginManager::unloadPlugin(const QString& pluginId, QString* errorString, 
     }
 
     emit pluginAboutToUnload(pluginId);
-    PluginRecord record = m_plugins.take(pluginId);
+    PluginRecord record = m_plugins.value(pluginId);
+    if (!disposeGeneration(record, errorString)) {
+        m_plugins[pluginId] = record;
+        m_plugins[pluginId].errorString = errorString ? *errorString : tr("DLL retained after cleanup failure.");
+        m_capabilityRegistry.deactivateGeneration(pluginId, record.artifact.generation);
+        setRecordState(pluginId, PluginState::Failed);
+        return false;
+    }
+    m_plugins.remove(pluginId);
     m_pathToId.remove(record.filePath);
     refreshWatcher();
-
-    if (record.plugin)
-    {
-        if (record.state == PluginState::Started)
-        {
-            emit pluginAboutToStop(pluginId);
-            record.plugin->stopPlugin();
-            emit pluginStopped(pluginId);
-        }
-        record.plugin->cleanup();
-    }
-
-    bool unloaded = true;
-    if (record.loader)
-    {
-        const QString loadedFile = record.loader->fileName();
-        unloaded = record.loader->unload();
-        if (!unloaded && errorString)
-        {
-            *errorString = record.loader->errorString();
-        }
-        record.loader->deleteLater();
-        m_loadCache.removeIfCached(loadedFile);
-    }
-
-    record.plugin = nullptr;
-    record.loader = nullptr;
-    record.state = unloaded ? PluginState::Stopped : PluginState::Failed;
+    m_capabilityRegistry.removeGeneration(pluginId, record.artifact.generation);
+    record.artifact = {};
+    record.state = PluginState::Stopped;
     m_knownRecords.insert(pluginId, record);
     emit pluginUnloaded(pluginId);
     emit pluginStateChanged(pluginId, record.state);
-    return unloaded;
+    return true;
 }
 
 bool PluginManager::reloadPlugin(const QString& pluginId, QString* errorString)
 {
-    const PluginRecord record = pluginRecord(pluginId);
-    if (record.id.isEmpty() || record.filePath.isEmpty())
-    {
-        if (errorString) *errorString = tr("Plugin is unknown: %1").arg(pluginId);
-        return false;
-    }
-
-    const QStringList dependents = loadedDependentsRecursive(pluginId);
-    QList<PluginRecord> dependentRecords;
-    if (!dependents.isEmpty())
-    {
-        for (const QString& dependentId : dependents)
-        {
-            dependentRecords.append(pluginRecord(dependentId));
-            unloadPlugin(dependentId, nullptr, true);
-        }
-    }
-
-    if (m_plugins.contains(pluginId) && !unloadPlugin(pluginId, errorString, true))
-    {
-        return false;
-    }
-
-    const bool ok = loadPlugin(record.filePath, errorString);
-    if (ok)
-    {
-        for (auto it = dependentRecords.crbegin(); it != dependentRecords.crend(); ++it)
-        {
-            QString dependentError;
-            loadPlugin(it->filePath, &dependentError);
-        }
-        emit pluginReloaded(pluginId);
-    }
-    return ok;
+    return requestReload(pluginId, errorString);
 }
 
 bool PluginManager::enablePlugin(const QString& pluginId, QString* errorString)
 {
+    if (m_transactions.contains(pluginId)) {
+        if (errorString) *errorString = tr("Plugin upgrade is in progress.");
+        return false;
+    }
     PluginRecord record = m_knownRecords.value(pluginId);
     if (record.id.isEmpty() || record.filePath.isEmpty())
     {
@@ -556,6 +684,7 @@ bool PluginManager::disablePlugin(const QString& pluginId, QString* errorString)
 
 void PluginManager::unloadAll()
 {
+    if (!m_transactions.isEmpty()) return;
     QStringList ids = m_plugins.keys();
     while (!ids.isEmpty())
     {
@@ -565,15 +694,14 @@ void PluginManager::unloadAll()
             if (!hasLoadedDependents(id))
             {
                 QString error;
-                unloadPlugin(id, &error, true);
-                unloadedAny = true;
+                unloadedAny = unloadPlugin(id, &error, true) || unloadedAny;
             }
         }
         if (!unloadedAny)
         {
             const QString id = ids.first();
             QString error;
-            unloadPlugin(id, &error, true);
+            if (!unloadPlugin(id, &error, true)) break;
         }
         ids = m_plugins.keys();
     }
@@ -594,9 +722,13 @@ void PluginManager::onPluginFileChanged(const QString& path)
         return;
     }
 
+    if (m_scheduledReloads.contains(pluginId)) return;
+    m_scheduledReloads.insert(pluginId);
     QTimer::singleShot(500, this, [this, pluginId]() {
+        m_scheduledReloads.remove(pluginId);
+        if (!m_hotReloadEnabled) return;
         QString error;
-        reloadPlugin(pluginId, &error);
+        enqueueReload(pluginId, true, &error);
         refreshWatcher();
     });
 }
@@ -618,7 +750,8 @@ void PluginManager::onPluginDirectoryChanged(const QString& path)
                 continue;
             }
             QString error;
-            loadPlugin(metadata.filePath, &error);
+            if (m_plugins.contains(metadata.id)) onPluginFileChanged(metadata.filePath);
+            else loadPlugin(metadata.filePath, &error);
         }
         refreshWatcher();
     });
@@ -652,7 +785,9 @@ bool PluginManager::dependenciesSatisfied(const QStringList& dependencies, QStri
 {
     for (const QString& dependency : dependencies)
     {
-        if (!dependency.trimmed().isEmpty() && !m_plugins.contains(dependency.trimmed()))
+        if (!dependency.trimmed().isEmpty()
+            && (!m_plugins.contains(dependency.trimmed())
+                || m_plugins.value(dependency.trimmed()).state != PluginState::Started))
         {
             if (errorString) *errorString = tr("Missing dependency: %1").arg(dependency);
             return false;
@@ -666,7 +801,14 @@ bool PluginManager::hasLoadedDependents(const QString& pluginId, QStringList* de
     QHash<QString, QStringList> dependenciesByPlugin;
     for (const PluginRecord& record : m_plugins)
     {
-        dependenciesByPlugin.insert(record.id, record.dependencies);
+        QStringList dependencies = record.dependencies;
+        for (const auto& requirement : record.requirements) {
+            const auto resolution = m_capabilityRegistry.resolve(requirement);
+            if (resolution.resolved && resolution.provider.providerId != record.id)
+                dependencies.append(resolution.provider.providerId);
+        }
+        dependencies.removeDuplicates();
+        dependenciesByPlugin.insert(record.id, dependencies);
     }
     return PluginDependencyResolver::hasDependents(pluginId, dependenciesByPlugin, dependents);
 }
@@ -739,17 +881,59 @@ PluginManager::PluginInfo PluginManager::toPluginInfo(const PluginRecord& record
     info.loadedAt = record.loadedAt;
     info.startedAt = record.startedAt;
     info.state = record.state;
+    info.activeGeneration = record.artifact.generation;
+    info.sourceDigest = record.artifact.sourceDigest;
+    info.transactionPending = m_transactions.contains(record.id);
+    info.rollbackDiagnostic = m_rollbackDiagnostics.value(record.id);
+    info.failedSourceDigest = m_failedDigests.value(record.id);
+    const auto startedProviders = m_capabilityRegistry.startedProviders();
+    for (const auto& provision : record.provisions) {
+        bool published = false;
+        for (const auto& provider : startedProviders) {
+            if (provider.providerId == record.id && provider.generation == record.artifact.generation
+                && provider.capabilityId == provision.capabilityId) published = true;
+        }
+        info.providedCapabilities.append(QStringLiteral("%1@%2 [%3]")
+            .arg(provision.capabilityId, provision.version.toString(),
+                 published ? QStringLiteral("Started") : QStringLiteral("unpublished")));
+    }
+    for (const auto& requirement : record.requirements) {
+        const auto resolution = m_capabilityRegistry.resolve(requirement);
+        const QString target = resolution.resolved
+            ? QStringLiteral("%1@%2 (generation %3)")
+                .arg(resolution.provider.providerId, resolution.provider.version.toString())
+                .arg(resolution.provider.generation)
+            : resolution.diagnostic;
+        info.resolvedCapabilities.append(QStringLiteral("%1 %2 [%3] -> %4")
+            .arg(requirement.capabilityId, requirement.versionRange,
+                 requirement.required ? QStringLiteral("required") : QStringLiteral("optional"), target));
+    }
+    if (info.transactionPending) info.lifecycleState = m_transactions.value(record.id)->state;
+    else if (record.state == PluginState::Started) info.lifecycleState = PluginLifecycleState::Started;
+    else if (record.state == PluginState::Failed) info.lifecycleState = PluginLifecycleState::Failed;
+    else if (record.state == PluginState::Stopped) info.lifecycleState = PluginLifecycleState::Stopped;
+    else if (record.state == PluginState::Disabled) info.lifecycleState = PluginLifecycleState::Disabled;
+    else if (record.state == PluginState::Loaded) info.lifecycleState = PluginLifecycleState::Loaded;
+    else if (record.state == PluginState::Initialized) info.lifecycleState = PluginLifecycleState::Initialized;
     return info;
 }
 
 QList<PluginManager::PluginMetadata> PluginManager::sortedByDependencies(const QList<PluginMetadata>& plugins) const
 {
-    QSet<QString> available;
-    for (auto it = m_plugins.keyBegin(); it != m_plugins.keyEnd(); ++it)
-    {
-        available.insert(*it);
+    PluginCapabilityRegistry available = m_capabilityRegistry;
+    for (const auto& record : m_plugins) {
+        if (record.state != PluginState::Started) continue;
+        const QString identity = QStringLiteral("plugin.identity/%1").arg(record.id);
+        available.stageGeneration(identity, 0, {{identity, QVersionNumber(0, 0, 0)}});
+        available.commitGeneration(identity, 0);
     }
-    return PluginDependencyResolver::sortForLoad(plugins, available);
+    const auto plan = PluginDependencyResolver::buildPlan(plugins, available);
+    QList<PluginMetadata> result;
+    for (const auto& id : plan.startOrder) {
+        for (const auto& metadata : plugins)
+            if (metadata.id == id) { result.append(metadata); break; }
+    }
+    return result;
 }
 
 bool PluginManager::isPluginEnabled(const QString& pluginId, bool defaultEnabled) const
@@ -760,6 +944,7 @@ bool PluginManager::isPluginEnabled(const QString& pluginId, bool defaultEnabled
 
 void PluginManager::rememberDiscovered(const PluginMetadata& metadata)
 {
+    if (m_plugins.contains(metadata.id)) return;
     const bool loaded = m_plugins.contains(metadata.id);
     PluginRecord record = loaded
         ? m_plugins.value(metadata.id)

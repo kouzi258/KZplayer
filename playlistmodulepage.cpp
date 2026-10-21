@@ -24,9 +24,12 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QFrame>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QSize>
 #include <QStackedWidget>
+#include <QStyle>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -55,6 +58,8 @@ QString playlistCoverDir()
 
 QPixmap roundedPixmap(const QString& imagePath, const QSize& size)
 {
+    const qreal ratio = qApp ? qApp->devicePixelRatio() : 1.0;
+    const QSize pixelSize(qRound(size.width() * ratio), qRound(size.height() * ratio));
     QPixmap source;
     if (!imagePath.isEmpty())
     {
@@ -62,32 +67,49 @@ QPixmap roundedPixmap(const QString& imagePath, const QSize& size)
     }
     if (source.isNull())
     {
-        source.load(QStringLiteral(":/images/default_cover.png"));
-    }
-    if (source.isNull())
-    {
-        source = QPixmap(size);
-        source.fill(qApp
-                        ? qApp->palette().color(QPalette::AlternateBase)
-                        : QColor(QStringLiteral("#EEF1F6")));
+        const QPalette palette = qApp->palette();
+        source = QPixmap(pixelSize);
+        source.fill(palette.color(QPalette::AlternateBase));
+        QPainter art(&source);
+        art.setRenderHint(QPainter::Antialiasing);
+        art.scale(ratio, ratio);
+        const QPointF center(size.width() / 2.0, size.height() / 2.0);
+        const qreal radius = qMin(size.width(), size.height()) * 0.36;
+        QColor ink = palette.color(QPalette::Text);
+        ink.setAlpha(28);
+        art.setPen(Qt::NoPen);
+        art.setBrush(ink);
+        art.drawEllipse(center, radius, radius);
+        ink.setAlpha(40);
+        art.setPen(QPen(ink, 1.0));
+        art.setBrush(Qt::NoBrush);
+        for (const qreal groove : {0.85, 0.72, 0.59})
+            art.drawEllipse(center, radius * groove, radius * groove);
+        art.setPen(Qt::NoPen);
+        art.setBrush(palette.color(QPalette::Highlight));
+        art.drawEllipse(center, radius * 0.3, radius * 0.3);
+        art.setBrush(palette.color(QPalette::Base));
+        art.drawEllipse(center, radius * 0.06, radius * 0.06);
     }
 
-    QPixmap scaled = source.scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-    const QRect crop((scaled.width() - size.width()) / 2,
-                     (scaled.height() - size.height()) / 2,
-                     size.width(),
-                     size.height());
+    QPixmap scaled = source.scaled(pixelSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    const QRect crop((scaled.width() - pixelSize.width()) / 2,
+                     (scaled.height() - pixelSize.height()) / 2,
+                     pixelSize.width(),
+                     pixelSize.height());
     scaled = scaled.copy(crop);
 
-    QPixmap rounded(size);
+    QPixmap rounded(pixelSize);
     rounded.fill(Qt::transparent);
 
     QPainter painter(&rounded);
     painter.setRenderHint(QPainter::Antialiasing);
     QPainterPath path;
-    path.addRoundedRect(QRectF(QPointF(0, 0), QSizeF(size)), 12, 12);
+    path.addRoundedRect(QRectF(QPointF(0, 0), QSizeF(pixelSize)), 12 * ratio, 12 * ratio);
     painter.setClipPath(path);
     painter.drawPixmap(0, 0, scaled);
+    painter.end();
+    rounded.setDevicePixelRatio(ratio);
     return rounded;
 }
 
@@ -116,6 +138,7 @@ PlaylistModulePage::PlaylistModulePage(IPlaylistLibrary* library, QWidget* paren
     , m_stack(nullptr)
     , m_gridPage(nullptr)
     , m_gridTitle(nullptr)
+    , m_gridSubtitle(nullptr)
     , m_scrollArea(nullptr)
     , m_gridContent(nullptr)
     , m_gridLayout(nullptr)
@@ -126,7 +149,9 @@ PlaylistModulePage::PlaylistModulePage(IPlaylistLibrary* library, QWidget* paren
     , m_songList(nullptr)
     , m_backButton(nullptr)
     , m_playAllButton(nullptr)
+    , m_deleteButton(nullptr)
     , m_currentPlaylistId(-1)
+    , m_gridColumns(1)
     , m_hasPendingMusic(false)
 {
     setObjectName(QStringLiteral("playlistModulePage"));
@@ -134,27 +159,41 @@ PlaylistModulePage::PlaylistModulePage(IPlaylistLibrary* library, QWidget* paren
     setProperty("modulePage", true);
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(28, 24, 28, 24);
+    root->setContentsMargins(30, 24, 30, 22);
     root->setSpacing(14);
 
     m_stack = new QStackedWidget(this);
     root->addWidget(m_stack, 1);
 
     m_gridPage = new QWidget(m_stack);
+    m_gridPage->setObjectName(QStringLiteral("playlistGridPage"));
     auto* gridPageLayout = new QVBoxLayout(m_gridPage);
     gridPageLayout->setContentsMargins(0, 0, 0, 0);
     gridPageLayout->setSpacing(10);
+    auto* gridHeader = new QFrame(m_gridPage);
+    gridHeader->setObjectName(QStringLiteral("playlistPageHeader"));
+    gridHeader->setProperty("pageHeader", true);
+    auto* gridHeaderLayout = new QVBoxLayout(gridHeader);
+    gridHeaderLayout->setContentsMargins(0, 0, 0, 16);
+    gridHeaderLayout->setSpacing(4);
     m_gridTitle = makeSectionTitle(QStringLiteral("我的歌单"));
-    gridPageLayout->addWidget(m_gridTitle);
+    m_gridSubtitle = new QLabel(QStringLiteral("整理你的本地与同步歌单"), gridHeader);
+    m_gridSubtitle->setObjectName(QStringLiteral("playlistPageSubtitle"));
+    gridHeaderLayout->addWidget(m_gridTitle);
+    gridHeaderLayout->addWidget(m_gridSubtitle);
+    gridPageLayout->addWidget(gridHeader);
 
     m_scrollArea = new QScrollArea(m_gridPage);
+    m_scrollArea->setObjectName(QStringLiteral("playlistGridScroll"));
     m_scrollArea->setWidgetResizable(true);
     m_scrollArea->setFrameShape(QFrame::NoFrame);
     m_gridContent = new QWidget(m_scrollArea);
+    m_gridContent->setObjectName(QStringLiteral("playlistGridContent"));
     m_gridLayout = new QGridLayout(m_gridContent);
-    m_gridLayout->setContentsMargins(0, 0, 0, 0);
-    m_gridLayout->setHorizontalSpacing(24);
-    m_gridLayout->setVerticalSpacing(18);
+    m_gridLayout->setContentsMargins(0, 18, 0, 0);
+    m_gridLayout->setHorizontalSpacing(18);
+    m_gridLayout->setVerticalSpacing(20);
+    m_gridLayout->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     m_scrollArea->setWidget(m_gridContent);
     gridPageLayout->addWidget(m_scrollArea, 1);
 
@@ -168,6 +207,9 @@ PlaylistModulePage::PlaylistModulePage(IPlaylistLibrary* library, QWidget* paren
     auto* detailTop = new QHBoxLayout;
     m_backButton = makePlainButton(QStringLiteral("返回"));
     m_playAllButton = makePlainButton(QStringLiteral("播放全部"));
+    m_deleteButton = makePlainButton(QStringLiteral("删除歌单"));
+    m_deleteButton->setObjectName(QStringLiteral("playlistDeleteButton"));
+    m_deleteButton->setIcon(style()->standardIcon(QStyle::SP_TrashIcon));
     m_detailCover = new QLabel(m_detailPage);
     m_detailCover->setObjectName(QStringLiteral("playlistDetailCover"));
     m_detailCover->setFixedSize(120, 120);
@@ -176,15 +218,22 @@ PlaylistModulePage::PlaylistModulePage(IPlaylistLibrary* library, QWidget* paren
     m_detailCover->installEventFilter(this);
     m_detailTitle = new QLabel(m_detailPage);
     m_detailTitle->setObjectName(QStringLiteral("playlistDetailTitle"));
+    m_detailTitle->setProperty("textRole", QStringLiteral("title"));
     m_detailHint = new QLabel(QStringLiteral("拖拽音乐文件到这里，会导入本地下载并加入当前歌单"), m_detailPage);
     m_detailHint->setObjectName(QStringLiteral("playlistHint"));
+    m_detailHint->setWordWrap(true);
+    m_detailTitle->setWordWrap(true);
 
     auto* titleBox = new QVBoxLayout;
     titleBox->addWidget(m_detailTitle);
     titleBox->addWidget(m_detailHint);
     titleBox->addStretch();
-    detailTop->addWidget(m_backButton);
-    detailTop->addWidget(m_playAllButton);
+    auto* detailActions = new QHBoxLayout;
+    detailActions->addWidget(m_backButton);
+    detailActions->addWidget(m_playAllButton);
+    detailActions->addWidget(m_deleteButton);
+    detailActions->addStretch();
+    detailLayout->addLayout(detailActions);
     detailTop->addWidget(m_detailCover);
     detailTop->addLayout(titleBox, 1);
     detailLayout->addLayout(detailTop);
@@ -198,6 +247,33 @@ PlaylistModulePage::PlaylistModulePage(IPlaylistLibrary* library, QWidget* paren
     m_stack->addWidget(m_detailPage);
 
     connect(m_backButton, &QPushButton::clicked, this, &PlaylistModulePage::showGridPage);
+    connect(m_deleteButton, &QPushButton::clicked, this, [this]() {
+        if (m_currentPlaylistId <= 0)
+        {
+            return;
+        }
+        const QString name = m_detailTitle->text();
+        if (QMessageBox::question(
+                this,
+                QStringLiteral("删除歌单"),
+                QStringLiteral("确定删除歌单“%1”吗？歌曲文件不会被删除。").arg(name),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No) != QMessageBox::Yes)
+        {
+            return;
+        }
+        if (!repository().deletePlaylist(m_currentPlaylistId))
+        {
+            QMessageBox::warning(
+                this,
+                QStringLiteral("删除失败"),
+                repository().lastError().isEmpty()
+                    ? QStringLiteral("暂时无法删除该歌单。")
+                    : repository().lastError());
+            return;
+        }
+        showGridPage();
+    });
     connect(m_playAllButton, &QPushButton::clicked, this, [this]() {
         if (m_currentPlaylistId <= 0)
         {
@@ -286,15 +362,26 @@ void PlaylistModulePage::updateGridTitle()
     if (m_hasPendingMusic)
     {
         m_gridTitle->setText(QStringLiteral("选择歌单：%1").arg(m_pendingMusic.getMusicName()));
+        m_gridSubtitle->setText(QStringLiteral("选择已有歌单，或新建后立即加入"));
     }
     else
     {
         m_gridTitle->setText(QStringLiteral("我的歌单"));
+        m_gridSubtitle->setText(QStringLiteral("整理你的本地与同步歌单"));
     }
 }
 
 void PlaylistModulePage::refreshPlaylistGrid()
 {
+    for (int column = 0; column < m_gridLayout->columnCount(); ++column) {
+        m_gridLayout->setColumnMinimumWidth(column, 0);
+        m_gridLayout->setColumnStretch(column, 0);
+    }
+    for (int row = 0; row < m_gridLayout->rowCount(); ++row) {
+        m_gridLayout->setRowMinimumHeight(row, 0);
+        m_gridLayout->setRowStretch(row, 0);
+    }
+    m_gridColumns = desiredGridColumns();
     while (QLayoutItem* item = m_gridLayout->takeAt(0))
     {
         if (item->widget())
@@ -309,31 +396,59 @@ void PlaylistModulePage::refreshPlaylistGrid()
     if (playlists.isEmpty())
     {
         m_gridLayout->addWidget(createAddPlaylistCard(), 0, 0, Qt::AlignLeft | Qt::AlignTop);
+        m_gridLayout->setRowStretch(1, 1);
         return;
     }
 
     for (const PlaylistInfo& info : playlists)
     {
-        m_gridLayout->addWidget(createPlaylistCard(info), index / 4, index % 4, Qt::AlignLeft | Qt::AlignTop);
+        m_gridLayout->addWidget(createPlaylistCard(info),
+                                index / m_gridColumns,
+                                index % m_gridColumns,
+                                Qt::AlignLeft | Qt::AlignTop);
         ++index;
     }
-    m_gridLayout->addWidget(createAddPlaylistCard(), index / 4, index % 4, Qt::AlignLeft | Qt::AlignTop);
-    m_gridLayout->setRowStretch(index / 4 + 1, 1);
+    m_gridLayout->addWidget(createAddPlaylistCard(),
+                            index / m_gridColumns,
+                            index % m_gridColumns,
+                            Qt::AlignLeft | Qt::AlignTop);
+    m_gridLayout->setRowStretch(index / m_gridColumns + 1, 1);
+}
+
+int PlaylistModulePage::desiredGridColumns() const
+{
+    const int viewportWidth = m_scrollArea
+        ? m_scrollArea->viewport()->width()
+        : width();
+    const int availableWidth = qMax(176, viewportWidth);
+    return qMax(1, (availableWidth + 18) / 194);
+}
+
+void PlaylistModulePage::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    QTimer::singleShot(0, this, [this]() {
+        if (m_gridLayout && desiredGridColumns() != m_gridColumns)
+        {
+            refreshPlaylistGrid();
+        }
+    });
 }
 
 QWidget* PlaylistModulePage::createPlaylistCard(const PlaylistInfo& info)
 {
     auto* card = new QWidget(m_gridContent);
-    card->setFixedSize(150, 200);
+    card->setObjectName(QStringLiteral("playlistCard"));
+    card->setFixedSize(176, 222);
     card->setCursor(Qt::PointingHandCursor);
     auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(8, 8, 8, 10);
     layout->setSpacing(8);
 
     auto* imageButton = new QPushButton(card);
-    imageButton->setFixedSize(150, 150);
-    imageButton->setIcon(QIcon(roundedPixmap(info.coverPath, QSize(150, 150))));
-    imageButton->setIconSize(QSize(150, 150));
+    imageButton->setFixedSize(160, 160);
+    imageButton->setIcon(QIcon(roundedPixmap(info.coverPath, QSize(160, 160))));
+    imageButton->setIconSize(QSize(160, 160));
     imageButton->setCursor(Qt::PointingHandCursor);
     imageButton->setProperty("playlistCoverButton", true);
 
@@ -362,13 +477,14 @@ QWidget* PlaylistModulePage::createPlaylistCard(const PlaylistInfo& info)
 QWidget* PlaylistModulePage::createAddPlaylistCard()
 {
     auto* card = new QWidget(m_gridContent);
-    card->setFixedSize(150, 200);
+    card->setObjectName(QStringLiteral("playlistAddCard"));
+    card->setFixedSize(176, 222);
     auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(8, 8, 8, 10);
     layout->setSpacing(8);
 
     auto* addButton = new ThemedIconButton(card);
-    addButton->setFixedSize(150, 150);
+    addButton->setFixedSize(160, 160);
     addButton->setIconStem(QStringLiteral("add"));
     addButton->setIconSize(QSize(48, 48));
     addButton->setCursor(Qt::PointingHandCursor);
@@ -615,10 +731,16 @@ PlaylistSong PlaylistModulePage::songFromMusic(const Music& music) const
 {
     PlaylistSong song;
     song.musicId = music.getMusicId();
+    song.libraryEntryId = music.getLibraryEntryId();
     song.title = music.getMusicName();
     song.artist = music.getMusicSinger();
     song.album = music.getMusicAlbum();
     song.sourceUrl = music.getMusicUrl().toString(QUrl::FullyEncoded);
+    song.coverUrl = music.getCoverUrl();
+    song.lyricUrl = music.getLyricUrl();
+    song.downloadUrl = music.getDownloadUrl();
+    song.quality = music.getQuality();
+    song.durationMs = music.getMusicDuration();
     return song;
 }
 

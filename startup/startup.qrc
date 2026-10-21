@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/startup">
+        <file alias="loading.gif">../images/loading/qt_music_loading.gif</file>
+    </qresource>
+</RCC>

@@ -1,9 +1,6 @@
 #include "qtmusic.h"
 
 #include "qtmusicshell.h"
-#include "library_core/librarycore.h"
-
-#include <QDebug>
 
 void QtMusic::onHostFavoriteProjectionChanged(
     const HostMediaTrack& track,
@@ -25,18 +22,6 @@ void QtMusic::onHostFavoriteProjectionChanged(
         updateMatch(musicList);
     const bool recentChanged =
         updateMatch(recentMusicList);
-
-    if (libraryCore && libraryCore->isReady()
-        && (localChanged || recentChanged))
-    {
-        QString error;
-        if (!libraryCore->setFavorite(track.mediaId, liked, &error))
-        {
-            qWarning() << "Unable to persist host favorite projection:" << error;
-            reloadLibraryProjections();
-            return;
-        }
-    }
 
     if (!localChanged && !recentChanged)
     {

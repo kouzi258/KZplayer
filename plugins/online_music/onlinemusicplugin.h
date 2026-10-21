@@ -4,15 +4,17 @@
 #include "interface/IBasePlugin.h"
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
-#include "interface/HostMediaTrack.h"
+#include "interface/ILanLibraryService.h"
+#include "interface/IAccountSessionService.h"
+#include "interface/IUserDataSyncService.h"
 
-#include <QObject>
 #include <QPointer>
+#include <QSet>
+#include <QHash>
 #include <QVariantMap>
 
-class OnlineFavoriteController;
 class OnlineMusicPage;
-class OnlineMusicRepository;
+class AccountPanel;
 
 class OnlineMusicPlugin final
     : public QObject,
@@ -21,19 +23,12 @@ class OnlineMusicPlugin final
       public IPluginWidgetPresentation
 {
     Q_OBJECT
-    Q_PLUGIN_METADATA(
-        IID IBASEPLUGIN_IID
-        FILE "onlinemusicplugin.json")
-    Q_INTERFACES(
-        IBasePlugin
-        IPluginWidget
-        IPluginWidgetPresentation)
+    Q_PLUGIN_METADATA(IID IBASEPLUGIN_IID FILE "onlinemusicplugin.json")
+    Q_INTERFACES(IBasePlugin IPluginWidget IPluginWidgetPresentation)
 
 public:
-    explicit OnlineMusicPlugin(
-        QObject* parent = nullptr);
+    explicit OnlineMusicPlugin(QObject* parent = nullptr);
     ~OnlineMusicPlugin() override;
-
     QString name() const override;
     QString version() const override;
     QString description() const override;
@@ -47,42 +42,44 @@ public:
     IHttpClientManager* httpClientManager() const override;
     IConfigManager* configManager() const override;
     IThemeManager* themeManager() const override;
-    IUserSessionService* userSessionService() const override;
     IHostMediaActions* hostMediaActions() const override;
     bool initialize() override;
     bool startPlugin() override;
     bool stopPlugin() override;
     void cleanup() override;
-
     QWidget* widget() const override;
     QString widgetTitle() const override;
     QIcon widgetIcon() const override;
     QString widgetIconStem() const override;
 
 public slots:
-    void onSearchRequested(
-        const QString& eventType,
-        const QVariantMap& data);
-    void onSessionChanged(
-        const QString& eventType,
-        const QVariantMap& data);
-    void onFavoriteRequested(
-        const QString& eventType,
-        const QVariantMap& data);
+    void onSearchRequested(const QString& eventType, const QVariantMap& data);
 
 private:
-    bool networkEnabled() const;
-    void loadList();
-    void search(const QString& keyword);
+    void refreshFromHost(const LanLibrarySnapshot& snapshot);
+    void applySearch(const QString& keyword);
     void publishSearchAccepted();
+    void reportActionError(const QString& error);
+    void refreshAccountPresentation();
 
-    IBasePlugin* m_core;
+    IBasePlugin* m_core = nullptr;
     QPointer<OnlineMusicPage> m_page;
-    QPointer<OnlineMusicRepository> m_repository;
-    QPointer<OnlineFavoriteController> m_favorites;
-    QList<HostMediaTrack> m_visibleTracks;
-    quint64 m_activeGeneration = 0;
+    QPointer<AccountPanel> m_accountPanel;
+    QPointer<QObject> m_serviceObject;
+    QPointer<QObject> m_accountObject;
+    QPointer<QObject> m_syncObject;
+    QPointer<QObject> m_accountObservationContext;
+    QString m_presentedAccountId;
+    QString m_presentedServerId;
+    ILanLibraryService* m_service = nullptr;
+    IAccountSessionService* m_account = nullptr;
+    IUserDataSyncService* m_sync = nullptr;
+    QMetaObject::Connection m_observation;
+    LanLibrarySnapshot m_snapshot;
+    QSet<QString> m_pendingFavoriteIds;
+    QHash<QString, bool> m_optimisticFavorites;
+    QSet<QString> m_deviceOnlyFavoriteIds;
     bool m_started = false;
 };
 
-#endif // ONLINEMUSICPLUGIN_H
+#endif

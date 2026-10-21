@@ -1,0 +1,15 @@
+{
+  "id": "qt_music.admin",
+  "name": "服务器管理",
+  "version": "0.3.0",
+  "description": "Administrator-only console for the current signed-in QtMusic server.",
+  "author": "QtMusic",
+  "capabilities": ["server.administration.ui"],
+  "requires": [
+    {"capability": "server.administration", "version": ">=1.1.0 <2.0.0"},
+    {"capability": "music.tags", "version": ">=1.0.0 <2.0.0"}
+  ],
+  "defaultEnabled": true,
+  "navigationPlacement": "my_music",
+  "requiresSession": true
+}

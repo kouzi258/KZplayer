@@ -9,7 +9,6 @@
 #include <QSet>
 #include <QStringList>
 #include <QVariantMap>
-#include "authsession.h"
 #include "volumetool.h"
 #include "musiclist.h"
 #include "commonpage.h"
@@ -18,21 +17,21 @@
 #include "playbackcoordinator.h"
 #include "playbackhistory.h"
 #include "interface/HostMediaTrack.h"
-#ifdef HAVE_WEBSOCKETS
-#include "wsclient.h"
-#endif
 #include <QSqlDatabase>
 #include <QHash>
+#include <functional>
 
 
 class DownloadPage;
 class CorePluginAdapter;
+class MusicCommandRuntime;
+class AssistantChatRuntime;
+class AssistantVoiceRuntime;
 class PluginControlPage;
 class PluginManager;
 class PluginWidgetHost;
 class QtMusicShell;
 class ImmersivePlaybackPage;
-class UserSessionService;
 class DownloadRuntime;
 class HostMediaActionsAdapter;
 class AudioOutputController;
@@ -40,11 +39,18 @@ class VlcAudioOutputAdapter;
 class PlaybackAudioOutputSessionSwitcher;
 class AudioOutputHotplugMonitor;
 class LibraryCore;
+class MvLibraryBridge;
 class LibraryScanController;
 class LibraryPlaylistBridge;
+class LibraryUserDataCoordinator;
 class UserTaskRuntime;
 class ILanConnectionService;
 class ILanLibraryService;
+class AccountSessionRuntime;
+class UserDataSyncRuntime;
+class ServerAdministrationRuntime;
+class MusicUploadRuntime;
+class MusicTagRuntime;
 namespace AudioAnalysis
 {
 class AudioAnalysisRuntime;
@@ -75,7 +81,8 @@ public:
         LibraryCore* libraryCore = nullptr,
         ILanConnectionService* lanConnectionService = nullptr,
         ILanLibraryService* lanLibraryService = nullptr,
-        QWidget* parent = nullptr);
+        QWidget* parent = nullptr,
+        std::function<void(int, const QString&)> startupProgress = {});
     ~QtMusic();
 
     void initUi();
@@ -85,8 +92,6 @@ public:
     void initMusicList();
 
     void initPlayer();
-    void initWebSocket();
-
     QJsonArray randomPiction();
 
     void connectSignalAndSlots();
@@ -95,16 +100,9 @@ public:
 
     void onQtMusicQuit();
 
-    void initAuthPage();
     void initDownloadPage();
     void initModulePages();
-    void setAuthMode(bool enabled);
     void showMainPage();
-    void updateAuthStatus(const QString& text, bool isError = false);
-    void sendAuthRequest(const QString& type, const QJsonObject& payload);
-    bool sendWebSocketRequest(const QString& type, const QJsonObject& payload, QString* requestId = nullptr);
-    bool isUserLoggedIn() const;
-    QString currentLoginUsername() const;
     PluginManager* pluginManager() const;
     bool loadPluginManually(const QString& filePath, QString* errorString = nullptr);
     bool reloadPluginManually(const QString& pluginId, QString* errorString = nullptr);
@@ -157,11 +155,6 @@ private slots:
     void onMusicSliderChanged(float ration);
     void onPlaybackMetadataAvailableChanged(bool available);
     void on_skin_clicked();
-    void onAuthLoginClicked();
-    void onAuthRegisterClicked();
-    void onAuthSkipClicked();
-    void onWebSocketMessageReceived(const QJsonObject& message);
-
     void on_min_clicked();
     void on_max_clicked();
 
@@ -179,16 +172,16 @@ private:
     void returnFromDownloadPage();
     void showModulePage(QWidget* page);
     void returnFromModulePage();
-    void showLoginPage();
     void refreshLikePage();
-    bool promptLoginRequired(const QString& actionText);
     void importLocalMusicPaths(const QStringList& paths, int targetPlaylistId = -1);
     void reloadLocalMusicLibrary(bool switchToLocalPage);
     void appendImportedLocalMusic(const QStringList& importedPaths, bool switchToLocalPage = true);
     void reloadLibraryProjections();
+    void playBoundMv(const QString& audioAssetId);
     void requestLibraryScan(bool switchToLocalPage);
+    void refreshUnreadInboxIndicator();
+    void refreshAdministratorAccess();
     void initPluginSystem();
-    void publishUserSessionChanged();
     void initImmersivePlaybackPage();
     void showImmersivePlaybackPage();
     void hideImmersivePlaybackPage();
@@ -200,6 +193,13 @@ private:
 
 private:
     LibraryCore* libraryCore;
+    MvLibraryBridge* mvLibrary = nullptr;
+    LibraryUserDataCoordinator* libraryUserDataCoordinator;
+    AccountSessionRuntime* accountSessionRuntime;
+    UserDataSyncRuntime* userDataSyncRuntime;
+    ServerAdministrationRuntime* serverAdministrationRuntime;
+    MusicUploadRuntime* musicUploadRuntime;
+    MusicTagRuntime* musicTagRuntime;
     UserTaskRuntime* userTaskRuntime;
     ILanConnectionService* lanConnectionService;
     ILanLibraryService* lanLibraryService;
@@ -227,31 +227,7 @@ private:
 
     LyricsTimeline lyricsTimeline;
 
-#ifdef HAVE_WEBSOCKETS
-    WebSocketClient* wsClient;
-#endif
-
-    QWidget* authPage;
-    QTabWidget* authTabs;
-    QLineEdit* loginUsernameEdit;
-    QLineEdit* loginPasswordEdit;
-    QCheckBox* loginRememberCheck;
-    QLineEdit* registerUsernameEdit;
-    QLineEdit* registerPasswordEdit;
-    QLineEdit* registerConfirmPasswordEdit;
-    QLineEdit* registerNicknameEdit;
-    QLineEdit* registerEmailEdit;
-    QLineEdit* registerPhoneEdit;
-    QLabel* authStatusLabel;
-
-    QString pendingAuthRequestId;
-    QString pendingAuthType;
-    AuthSession authSession;
-    UserSessionService* userSessionService;
-    bool authMode;
-
     QString mediaBaseUrl;
-    QString wsUrlText;
 
     CommonPage* currentPage;
     PlaybackHistory playbackHistory;
@@ -265,6 +241,9 @@ private:
     QWidget* pageBeforeModule;
 
     CorePluginAdapter* corePluginAdapter;
+    MusicCommandRuntime* musicCommandRuntime = nullptr;
+    AssistantChatRuntime* assistantChatRuntime = nullptr;
+    AssistantVoiceRuntime* assistantVoiceRuntime = nullptr;
     PluginManager* pluginSystem;
     PluginWidgetHost* pluginWidgetHost;
 };

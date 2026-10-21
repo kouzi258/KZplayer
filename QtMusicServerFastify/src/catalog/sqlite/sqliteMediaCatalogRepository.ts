@@ -12,7 +12,7 @@ import type {
 } from '../catalogTypes.js';
 import type { MediaCatalogRepository } from '../mediaCatalogRepository.js';
 
-const schemaVersion = 1;
+const schemaVersion = 2;
 
 type TrackRow = {
   media_id: string;
@@ -26,6 +26,7 @@ type TrackRow = {
   modified_ms: number;
   last_modified: string;
   version_tag: string;
+  content_hash: string;
   quality: string;
   available: number;
   created_at: string;
@@ -63,6 +64,7 @@ function trackFromRow(row: TrackRow): CatalogTrack {
     modifiedMs: row.modified_ms,
     lastModified: row.last_modified,
     versionTag: row.version_tag,
+    contentHash: row.content_hash,
     quality: row.quality,
     available: row.available !== 0,
     createdAt: row.created_at,
@@ -91,6 +93,7 @@ function sameTrack(track: CatalogTrack, observation: CatalogObservation): boolea
     && track.modifiedMs === observation.modifiedMs
     && track.lastModified === observation.lastModified
     && track.versionTag === observation.versionTag
+    && track.contentHash === observation.contentHash
     && track.quality === observation.quality;
 }
 
@@ -123,6 +126,7 @@ export class SqliteMediaCatalogRepository implements MediaCatalogRepository {
         modified_ms INTEGER NOT NULL,
         last_modified TEXT NOT NULL,
         version_tag TEXT NOT NULL,
+        content_hash TEXT NOT NULL DEFAULT '',
         quality TEXT NOT NULL,
         available INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
@@ -154,7 +158,12 @@ export class SqliteMediaCatalogRepository implements MediaCatalogRepository {
     const version = Number((database.prepare(
       `SELECT value FROM catalog_meta WHERE key = 'schema_version'`
     ).get() as { value: string }).value);
-    if (version !== schemaVersion) {
+    if (version === 1) {
+      database.exec(`ALTER TABLE catalog_tracks ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''`);
+      database.prepare(
+        `UPDATE catalog_meta SET value = ? WHERE key = 'schema_version'`
+      ).run(String(schemaVersion));
+    } else if (version !== schemaVersion) {
       database.close();
       throw new Error(`Unsupported media catalog schema version: ${version}`);
     }
@@ -211,11 +220,11 @@ export class SqliteMediaCatalogRepository implements MediaCatalogRepository {
       const upsert = database.prepare(`
         INSERT INTO catalog_tracks(
           media_id, relative_path, title, artist, album, duration_ms, file_size,
-          content_type, modified_ms, last_modified, version_tag, quality,
+          content_type, modified_ms, last_modified, version_tag, content_hash, quality,
           available, created_at, updated_at
         ) VALUES (
           @mediaId, @relativePath, @title, @artist, @album, @durationMs, @fileSize,
-          @contentType, @modifiedMs, @lastModified, @versionTag, @quality,
+          @contentType, @modifiedMs, @lastModified, @versionTag, @contentHash, @quality,
           @available, @createdAt, @updatedAt
         )
         ON CONFLICT(media_id) DO UPDATE SET
@@ -229,6 +238,7 @@ export class SqliteMediaCatalogRepository implements MediaCatalogRepository {
           modified_ms=excluded.modified_ms,
           last_modified=excluded.last_modified,
           version_tag=excluded.version_tag,
+          content_hash=excluded.content_hash,
           quality=excluded.quality,
           available=excluded.available,
           updated_at=excluded.updated_at

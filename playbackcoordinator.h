@@ -57,6 +57,7 @@ struct PlaybackError
 
 struct PlaybackSnapshot
 {
+    quint64 controlRevision = 0;
     PlaybackStatus status = PlaybackStatus::Empty;
     PlaybackMode mode = PlaybackMode::Random;
     PlaybackQueueItem currentItem;
@@ -69,6 +70,7 @@ struct PlaybackSnapshot
     bool muted = false;
     bool hasCurrent = false;
     bool metadataAvailable = false;
+    bool seeking = false;
     int recoveryAttempt = 0;
     int recoveryMaxAttempts = 0;
     int nextRetryDelayMs = 0;
@@ -128,6 +130,7 @@ public:
     void setPlaybackMode(PlaybackMode mode);
     void seekTo(qint64 positionMs);
     void seekRatio(qreal ratio);
+    void previewSeekRatio(qreal ratio);
     void setVolume(int volume);
     void setMuted(bool muted);
     void reopenForAudioOutput(quint64 transactionId,
@@ -140,6 +143,7 @@ public:
         ILanConnectionService* service);
 
 signals:
+    void controlIntentChanged(quint64 revision);
     void snapshotChanged(const PlaybackSnapshot& snapshot);
     void queueSnapshotChanged(const PlaybackQueueSnapshot& snapshot);
     void currentItemChanged(const PlaybackQueueItem& item);
@@ -157,6 +161,7 @@ signals:
     void mediaExportFailed(quint64 operationId, const MediaCacheError& error);
 
 private:
+    void noteControlIntent();
     enum class TransportIntent
     {
         Play,

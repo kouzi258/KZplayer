@@ -7,6 +7,7 @@
 
 class DownloadRuntime;
 class PlaybackCoordinator;
+class LibraryUserDataCoordinator;
 
 class HostMediaActionsAdapter final
     : public QObject,
@@ -19,6 +20,11 @@ public:
         PlaybackCoordinator* playback,
         DownloadRuntime* downloads,
         QObject* parent = nullptr);
+    HostMediaActionsAdapter(
+        PlaybackCoordinator* playback,
+        DownloadRuntime* downloads,
+        LibraryUserDataCoordinator* userData,
+        QObject* parent);
 
     bool playQueue(
         const QList<HostMediaTrack>& tracks,
@@ -40,6 +46,7 @@ signals:
 private:
     PlaybackCoordinator* m_playback;
     DownloadRuntime* m_downloads;
+    LibraryUserDataCoordinator* m_userData;
 };
 
 #endif // HOSTMEDIAACTIONADAPTER_H

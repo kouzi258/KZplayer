@@ -91,7 +91,7 @@ VlcAnalysisTap::VlcAnalysisTap(PcmFrameQueue* queue,
     , d(std::make_unique<Impl>())
 {
     d->queue = queue;
-    d->instance = qtMusicVlcInstance();
+    d->instance = queue ? qtMusicVlcInstance() : nullptr;
 }
 
 VlcAnalysisTap::~VlcAnalysisTap()

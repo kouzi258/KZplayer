@@ -6,6 +6,7 @@
 #include "musicslider.h"
 #include "recbox.h"
 #include "themediconbutton.h"
+#include "interface/AccountSyncTypes.h"
 
 #include <QLabel>
 #include <QLineEdit>
@@ -36,6 +37,9 @@ public:
     BtForm* like = nullptr;
     CommonPage* likePage = nullptr;
     QLineEdit* lineEdit = nullptr;
+    ThemedIconButton* mailbox = nullptr;
+    QPushButton* accountButton = nullptr;
+    QLabel* mailboxUnreadBadge = nullptr;
     BtForm* local = nullptr;
     CommonPage* localPage = nullptr;
     QPushButton* lrcWord = nullptr;
@@ -69,9 +73,14 @@ public:
     QLabel* totalTime = nullptr;
     ThemedIconButton* volume = nullptr;
 
+    void setUnreadInboxCount(int count);
+    int unreadInboxCount() const;
+    void setAccountSnapshot(const AccountSessionSnapshot& account);
+
 private:
     QWidget* m_host = nullptr;
     std::unique_ptr<Ui::QtMusic> m_generatedUi;
+    int m_unreadInboxCount = 0;
 };
 
 #endif // QTMUSICSHELL_H

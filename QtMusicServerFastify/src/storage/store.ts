@@ -15,6 +15,7 @@ import type {
 } from './types.js';
 
 export interface Store {
+  health(): Promise<boolean>;
   read(): Promise<DatabaseShape>;
   write(data: DatabaseShape): Promise<void>;
   update<T>(mutator: (data: DatabaseShape) => T | Promise<T>): Promise<T>;

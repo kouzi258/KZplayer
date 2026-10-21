@@ -4,6 +4,8 @@
 #include "interface/IBasePlugin.h"
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
+#include "interface/IAccountSessionService.h"
+#include "interface/IUserDataSyncService.h"
 
 #include <QObject>
 #include <QPointer>
@@ -46,17 +48,26 @@ public:
     QIcon widgetIcon() const override;
     QString widgetIconStem() const override;
 
-public slots:
-    void onSessionChanged(const QString& eventType, const QVariantMap& data);
-    void onUploadCompleted(const QString& eventType, const QVariantMap& data);
-
 private:
-    void applyRuntimeContext(bool refresh);
+    void render();
+    void applyAction(const std::function<bool(QString*)>& action);
+    void requestLogin();
     void requestClose();
 
 private:
-    IBasePlugin* m_core;
+    IBasePlugin* m_core = nullptr;
     QPointer<MailboxModulePage> m_page;
+    QPointer<QObject> m_serviceObject;
+    QPointer<QObject> m_accountObject;
+    QPointer<QObject> m_observationContext;
+    IUserDataSyncService* m_service = nullptr;
+    IAccountSessionService* m_account = nullptr;
+    QString m_actionError;
+    QString m_presentedAccountId;
+    bool m_hasAccountCapability = false;
+    bool m_signedIn = false;
+    bool m_projectionReady = false;
+    bool m_started = false;
 };
 
 #endif // MAILBOXPLUGIN_H

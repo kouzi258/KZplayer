@@ -89,9 +89,6 @@ void BasicHttpClientManager::setServerUrl(const QString& ip, int port) { m_serve
 QString BasicHttpClientManager::serverUrl() const { return m_serverUrl; }
 void BasicHttpClientManager::setTimeout(int seconds) { m_timeoutSeconds = seconds; }
 int BasicHttpClientManager::timeout() const { return m_timeoutSeconds; }
-void BasicHttpClientManager::setToken(const QString& token) { m_token = token; }
-QString BasicHttpClientManager::getToken() const { return m_token; }
-bool BasicHttpClientManager::isLoggedIn() const { return !m_token.isEmpty(); }
 QString BasicHttpClientManager::lastError() const { return m_lastError; }
 int BasicHttpClientManager::lastStatusCode() const { return m_lastStatusCode; }
 bool BasicHttpClientManager::lastResponseSuccess() const { return m_lastResponseSuccess; }
@@ -99,10 +96,6 @@ bool BasicHttpClientManager::lastResponseSuccess() const { return m_lastResponse
 void BasicHttpClientManager::get(const QString& apiPath, const QJsonObject& params, std::function<void(QJsonObject)> callback)
 {
     QNetworkRequest request(makeUrl(apiPath, params));
-    if (!m_token.isEmpty())
-    {
-        request.setRawHeader("Authorization", QByteArray("Bearer ") + m_token.toUtf8());
-    }
     QNetworkReply* reply = m_network->get(request);
     QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, callback]() {
         m_lastStatusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -121,10 +114,6 @@ void BasicHttpClientManager::post(const QString& apiPath, const QJsonObject& dat
 {
     QNetworkRequest request(makeUrl(apiPath));
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    if (!m_token.isEmpty())
-    {
-        request.setRawHeader("Authorization", QByteArray("Bearer ") + m_token.toUtf8());
-    }
     QNetworkReply* reply = m_network->post(request, QJsonDocument(data).toJson(QJsonDocument::Compact));
     QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, callback]() {
         m_lastStatusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -286,6 +275,13 @@ void BasicThemeManager::setTheme(const QString& themeName)
 
 QStringList BasicThemeManager::availableThemes() const { return QtMusicTheme::availableThemeIds(); }
 
+bool BasicThemeManager::setBackgroundImage(const QString& filePath, QString* error)
+{
+    if (!QtMusicTheme::setThemeBackgroundImage(m_currentTheme, filePath, error)) return false;
+    setTheme(m_currentTheme);
+    return true;
+}
+
 ThemeSnapshot BasicThemeManager::currentSnapshot() const
 {
     return snapshotForTheme(m_currentTheme);
@@ -384,7 +380,6 @@ CorePluginAdapter::CorePluginAdapter(QObject* parent)
     , m_httpClientManager(new BasicHttpClientManager(this))
     , m_configManager(new BasicConfigManager(this))
     , m_themeManager(new BasicThemeManager(this))
-    , m_userSessionService(nullptr)
     , m_hostMediaActions(nullptr)
 {
     m_themeManager->setEventBus(m_eventBus);
@@ -403,9 +398,7 @@ ILogManager* CorePluginAdapter::logManager() const { return m_logManager; }
 IHttpClientManager* CorePluginAdapter::httpClientManager() const { return m_httpClientManager; }
 IConfigManager* CorePluginAdapter::configManager() const { return m_configManager; }
 IThemeManager* CorePluginAdapter::themeManager() const { return m_themeManager; }
-IUserSessionService* CorePluginAdapter::userSessionService() const { return m_userSessionService; }
 IHostMediaActions* CorePluginAdapter::hostMediaActions() const { return m_hostMediaActions; }
-void CorePluginAdapter::setUserSessionService(IUserSessionService* service) { m_userSessionService = service; }
 void CorePluginAdapter::setHostMediaActions(IHostMediaActions* actions) { m_hostMediaActions = actions; }
 QObject* CorePluginAdapter::hostCapability(
     const QString& capability) const

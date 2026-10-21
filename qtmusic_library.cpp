@@ -2,6 +2,11 @@
 #include "qtmusicshell.h"
 #include "qtmusic_helpers.h"
 #include "library_core/librarycore.h"
+#include "library_core/mvlibrarybridge.h"
+#include "library_core/librarymvstore.h"
+#include "interface/IMvPlayerService.h"
+#include "interface/PluginCapabilities.h"
+#include "pluginmanager.h"
 #include "library_core/libraryprojectionadapter.h"
 #include "user_data/userdataruntimecontext.h"
 
@@ -124,6 +129,10 @@ void QtMusic::reloadLibraryProjections()
     }
 
     QString localError;
+    QSet<QString> mvAssets;
+    if (mvLibrary) for (const auto& mv : mvLibrary->videos())
+        if (!mv.audioAssetId.isEmpty() && !mv.preferredUrl().isEmpty()) mvAssets.insert(mv.audioAssetId);
+    for (auto* page : {ui->localPage, ui->likePage, ui->recentPage}) page->setMvAssets(mvAssets);
     const QList<LibraryTrack> localTracks = libraryCore->tracks(
         LibraryView::Local,
         &localError);
@@ -157,6 +166,29 @@ void QtMusic::reloadLibraryProjections()
 
     ui->recentPage->setMusicListType(PageType::HISTORY_PAGE);
     ui->recentPage->reFresh(recentMusicList);
+}
+
+void QtMusic::playBoundMv(const QString& audioAssetId)
+{
+    if (!libraryCore || !pluginSystem) return;
+    QString error;
+    const auto videos = LibraryMvStore(libraryCore->databasePath(), true).videos(&error);
+    QUrl source;
+    for (const auto& video : videos) if (video.audioAssetId == audioAssetId) { source = video.preferredUrl(); break; }
+    auto* object = pluginSystem->pluginCapability(PluginCapabilities::MvPlayer, QStringLiteral(">=1.0.0 <2.0.0"));
+    auto* service = object ? qobject_cast<IMvPlayerService*>(object) : nullptr;
+    if (error.isEmpty() && source.isEmpty()) error = QStringLiteral("本地 MV 不存在，也没有可用的 Web 地址，请打开 MV 视频库编辑绑定。");
+    if (error.isEmpty() && !service) error = QStringLiteral("请先在插件管理中启用 MV 播放器。");
+    if (error.isEmpty()) {
+        showPluginWidgetPage(QStringLiteral("qt_music.mv_player"));
+        if (service->executeVideoCommand(QStringLiteral("video.play"), {{"source", source.toString(QUrl::FullyEncoded)}}, &error)) {
+            playbackCoordinator->pause();
+            return;
+        }
+        error = QStringLiteral("无法打开 MV，请检查文件或网络地址。");
+    }
+    auto* prompt = new QMessageBox(QMessageBox::Information, QStringLiteral("MV"), error, QMessageBox::Ok, this);
+    prompt->setAttribute(Qt::WA_DeleteOnClose); prompt->open();
 }
 
 QJsonArray QtMusic::randomPiction()

@@ -32,8 +32,12 @@ export interface MusicRecord {
 export interface TagRecord {
   tagKey: string;
   title: string;
+  normalizedTitle?: string;
   description: string;
   color: string;
+  status?: 'active' | 'disabled' | 'merged';
+  createdByAccountId?: string;
+  mergedIntoTagKey?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -41,8 +45,36 @@ export interface TagRecord {
 export interface MusicTagRecord {
   musicId: string;
   tagKey: string;
+  prominence?: 'primary' | 'secondary';
   weight: number;
+  source?: 'moderation' | 'administrator' | 'migration';
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface TagAliasRecord {
+  aliasNormalized: string;
+  tagKey: string;
+  displayTitle: string;
+  createdByAccountId: string;
+  createdAt: string;
+}
+
+export interface TagProposalRecord {
+  proposalId: string;
+  operationId: string;
+  proposerAccountId: string;
+  uploadId: string;
+  musicId: string;
+  enteredTitle: string;
+  normalizedTitle: string;
+  requestedProminence: 'primary' | 'secondary';
+  state: 'pending' | 'accepted' | 'merged' | 'rejected' | 'cancelled';
+  resolvedTagKey: string;
+  reviewerAccountId: string;
+  reason: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface FavoriteRecord extends MusicRecord {
@@ -73,6 +105,19 @@ export interface UploadRecord {
   size: number;
   status: string;
   createdAt: string;
+  updatedAt?: string;
+  reviewerUserId?: string;
+  reviewDetail?: string;
+  publishedMediaId?: string;
+  currentOperationId?: string;
+}
+
+export interface UploadOperationRecord {
+  operationId: string;
+  uploadId: string;
+  state: string;
+  detail: string;
+  completedAt: string;
 }
 
 export interface ThemeRecord {
@@ -119,10 +164,13 @@ export interface DatabaseShape {
   favorites: FavoriteRecord[];
   inbox: InboxMessage[];
   uploads: UploadRecord[];
+  uploadOperations?: UploadOperationRecord[];
   themes: ThemeRecord[];
   musicThemes: MusicThemeRecord[];
   tags: TagRecord[];
   musicTags: MusicTagRecord[];
+  tagAliases: TagAliasRecord[];
+  tagProposals: TagProposalRecord[];
   playlists: PlaylistRecord[];
   playlistSongs: PlaylistSongRecord[];
 }

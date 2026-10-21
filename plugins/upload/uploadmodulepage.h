@@ -1,40 +1,52 @@
 #ifndef UPLOADMODULEPAGE_H
 #define UPLOADMODULEPAGE_H
 
-#include <QWidget>
+#include "interface/IMusicUploadService.h"
+#include "interface/IMusicTagService.h"
+#include "interface/AccountSyncTypes.h"
+
 #include <QHash>
-#include <QMap>
-#include <QSet>
+#include <QWidget>
 
 class QLabel;
 class QLineEdit;
+class QComboBox;
+class QListWidget;
 class QPushButton;
-class QScrollArea;
+class QProgressBar;
 class QVBoxLayout;
-class QNetworkAccessManager;
-class QNetworkReply;
-class QHttpMultiPart;
 
-class UploadModulePage : public QWidget
+class UploadModulePage final : public QWidget
 {
     Q_OBJECT
 
 public:
     explicit UploadModulePage(QWidget* parent = nullptr);
 
-    void setCurrentUsername(const QString& username);
-    void setAuthContext(const QString& authToken, const QString& userId);
-    QString currentUsername() const;
+    void setPolicy(const MusicUploadPolicy& policy);
+    void renderAccount(const AccountSessionSnapshot& account);
+    void setSelectedFile(const QString& filePath);
+    bool submitSelectedFile(QString* validationError = nullptr);
+    void renderTasks(const QList<MusicUploadSnapshot>& tasks);
+    void renderTags(const MusicTagServiceSnapshot& snapshot);
+    int taskProgress(const QString& taskId) const;
+    QString taskState(const QString& taskId) const;
+    void cancelTask(const QString& taskId);
 
 signals:
     void backRequested();
-    void uploadCompleted();
+    void loginRequested();
+    void uploadRequested(const QString& localPath);
+    void cancelRequested(const QString& taskId);
+    void tagSearchRequested(const QString& query);
+    void uploadTagProposalsRequested(const QString& uploadId);
+    void tagProposalRequested(const QString& uploadId,
+                              const QString& title,
+                              MusicTagProminence prominence);
 
 private slots:
     void chooseFile();
     void startUpload();
-    void refreshQuotaText();
-    void onBackClicked();
     void openFileFolder();
 
 private:
@@ -44,43 +56,41 @@ private:
         QLabel* title = nullptr;
         QLabel* detail = nullptr;
         QLabel* status = nullptr;
-        QLabel* progress = nullptr;
-        QWidget* progressBarOuter = nullptr;
-        QWidget* progressBarInner = nullptr;
+        QProgressBar* progress = nullptr;
+        QPushButton* cancel = nullptr;
+        QString state;
     };
 
-    void addTask(const QString& filePath, const QString& title, const QString& detail, const QString& statusText);
-    void updateTaskStatus(const QString& filePath, const QString& statusText);
-    void updateTaskProgress(const QString& filePath, int percent);
-    TaskWidgets createTaskCard();
-    QString uploadUrl() const;
-    bool quotaAllows(const QString& username, qint64 fileSize, QString* reason) const;
-    int usedToday(const QString& username) const;
-    void markUploadAccepted(const QString& username);
-    QString quotaKey(const QString& username) const;
-    QString todayKey() const;
-    QString defaultUsername() const;
+    QString validateSelectedFile() const;
+    TaskWidgets createTaskCard(const QString& taskId);
+    void renderTask(const MusicUploadSnapshot& snapshot);
+    void refreshPolicyText();
+    QString selectedUploadId() const;
 
-private:
-    QLabel* m_quotaLabel;
-    QLabel* m_directoryLabel;
-    QLineEdit* m_usernameEdit;
-    QLineEdit* m_fileEdit;
-    QPushButton* m_chooseButton;
-    QPushButton* m_uploadButton;
-    QPushButton* m_backButton;
-    QPushButton* m_openFolderButton;
-    QWidget* m_tasksContainer;
-    QVBoxLayout* m_tasksLayout;
-    QNetworkAccessManager* m_networkManager;
+    MusicUploadPolicy m_policy;
+    QLabel* m_policyLabel = nullptr;
+    QLabel* m_accountLabel = nullptr;
+    QPushButton* m_loginButton = nullptr;
+    QPushButton* m_chooseButton = nullptr;
+    QPushButton* m_openFolderButton = nullptr;
+    QLabel* m_directoryLabel = nullptr;
+    QLabel* m_validationLabel = nullptr;
+    QLineEdit* m_fileEdit = nullptr;
+    QPushButton* m_uploadButton = nullptr;
+    QWidget* m_tasksContainer = nullptr;
+    QVBoxLayout* m_tasksLayout = nullptr;
+    QLabel* m_emptyLabel = nullptr;
+    QWidget* m_tagPanel = nullptr;
+    QComboBox* m_tagUpload = nullptr;
+    QLineEdit* m_tagSearch = nullptr;
+    QComboBox* m_tagMatches = nullptr;
+    QLineEdit* m_tagTitle = nullptr;
+    QComboBox* m_tagProminence = nullptr;
+    QListWidget* m_tagProposals = nullptr;
+    QLabel* m_tagStatus = nullptr;
     QString m_selectedFile;
-    QString m_downloadFolder;
-    QString m_currentUsername;
-    QString m_authToken;
-    QString m_userId;
-    QMap<QString, TaskWidgets> m_tasks;
-    QHash<QNetworkReply*, QString> m_activeUploads;
-    QSet<QNetworkReply*> m_sessionCanceledReplies;
+    QHash<QString, TaskWidgets> m_tasks;
+    bool m_canUpload = true;
 };
 
 #endif // UPLOADMODULEPAGE_H

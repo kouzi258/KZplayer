@@ -35,7 +35,8 @@ export class MediaService {
       accepts_ranges: true,
       etag: `"${music.versionTag}"`,
       last_modified: music.lastModified,
-      version_tag: music.versionTag
+      version_tag: music.versionTag,
+      content_hash: music.contentHash
     };
   }
 }

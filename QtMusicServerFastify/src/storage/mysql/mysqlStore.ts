@@ -10,13 +10,21 @@ import type {
   MusicThemeRecord,
   PlaylistRecord,
   PlaylistSongRecord,
+  TagAliasRecord,
+  TagProposalRecord,
   TagRecord,
   ThemeRecord,
   Token,
+  UploadOperationRecord,
   UploadRecord,
   User
 } from '../types.js';
-import { schemaStatements } from './schema.js';
+import {
+  columnMigrations,
+  columnMigrationStatement,
+  schemaStatements,
+  type ColumnMigration
+} from './schema.js';
 
 type AnyRow = RowDataPacket & Record<string, unknown>;
 
@@ -27,10 +35,13 @@ const empty: DatabaseShape = {
   favorites: [],
   inbox: [],
   uploads: [],
+  uploadOperations: [],
   themes: [],
   musicThemes: [],
   tags: [],
   musicTags: [],
+  tagAliases: [],
+  tagProposals: [],
   playlists: [],
   playlistSongs: []
 };
@@ -56,8 +67,31 @@ export class MySqlStore implements Store {
     for (const statement of schemaStatements) {
       await this.pool.execute(statement);
     }
+    for (const migration of columnMigrations) {
+      await this.ensureColumn(migration);
+    }
     if (this.config.repairDanglingLinks) {
       await this.repairDanglingLinks();
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.writeQueue;
+    const pool = this.pool;
+    this.pool = null;
+    await pool?.end();
+  }
+
+  connectionPool(): Pool {
+    return this.requirePool();
+  }
+
+  async health(): Promise<boolean> {
+    try {
+      await this.requirePool().query({ sql: 'SELECT 1', timeout: 2000 });
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -73,10 +107,13 @@ export class MySqlStore implements Store {
       favorites,
       inbox,
       uploads,
+      uploadOperations,
       themes,
       musicThemes,
       tags,
       musicTags,
+      tagAliases,
+      tagProposals,
       playlists,
       playlistSongs
     ] = await Promise.all([
@@ -86,10 +123,13 @@ export class MySqlStore implements Store {
       pool.query<AnyRow[]>('SELECT * FROM user_favorites'),
       pool.query<AnyRow[]>('SELECT * FROM inbox_messages'),
       pool.query<AnyRow[]>('SELECT * FROM uploads'),
+      pool.query<AnyRow[]>('SELECT * FROM upload_operations'),
       pool.query<AnyRow[]>('SELECT * FROM themes'),
       pool.query<AnyRow[]>('SELECT * FROM music_themes'),
       pool.query<AnyRow[]>('SELECT * FROM tags'),
       pool.query<AnyRow[]>('SELECT * FROM song_tags'),
+      pool.query<AnyRow[]>('SELECT * FROM tag_aliases'),
+      pool.query<AnyRow[]>('SELECT * FROM tag_proposals'),
       pool.query<AnyRow[]>('SELECT * FROM playlists'),
       pool.query<AnyRow[]>('SELECT * FROM playlist_songs')
     ]);
@@ -101,10 +141,13 @@ export class MySqlStore implements Store {
       favorites: favorites[0].map((row) => this.mapFavorite(row)),
       inbox: inbox[0].map((row) => this.mapInboxMessage(row)),
       uploads: uploads[0].map((row) => this.mapUpload(row)),
+      uploadOperations: uploadOperations[0].map((row) => this.mapUploadOperation(row)),
       themes: themes[0].map((row) => this.mapTheme(row)),
       musicThemes: musicThemes[0].map((row) => this.mapMusicTheme(row)),
       tags: tags[0].map((row) => this.mapTag(row)),
       musicTags: musicTags[0].map((row) => this.mapMusicTag(row)),
+      tagAliases: tagAliases[0].map((row) => this.mapTagAlias(row)),
+      tagProposals: tagProposals[0].map((row) => this.mapTagProposal(row)),
       playlists: playlists[0].map((row) => this.mapPlaylist(row)),
       playlistSongs: playlistSongs[0].map((row) => this.mapPlaylistSong(row))
     });
@@ -121,12 +164,15 @@ export class MySqlStore implements Store {
       await this.insertTokens(connection, clean.tokens);
       await this.insertMusic(connection, clean.music);
       await this.insertTags(connection, clean.tags);
+      await this.insertTagAliases(connection, clean.tagAliases);
+      await this.insertTagProposals(connection, clean.tagProposals);
       await this.insertMusicTags(connection, clean.musicTags);
       await this.insertFavorites(connection, clean.favorites);
       await this.insertPlaylists(connection, clean.playlists);
       await this.insertPlaylistSongs(connection, clean.playlistSongs);
       await this.insertInbox(connection, clean.inbox);
       await this.insertUploads(connection, clean.uploads);
+      await this.insertUploadOperations(connection, clean.uploadOperations ?? []);
       await this.insertThemes(connection, clean.themes);
       await this.insertMusicThemes(connection, clean.musicThemes);
       await connection.commit();
@@ -188,11 +234,33 @@ export class MySqlStore implements Store {
     return this.pool;
   }
 
+  private async ensureColumn({ table, column, definition }: ColumnMigration): Promise<void> {
+    const pool = this.requirePool();
+    const [rows] = await pool.execute<RowDataPacket[]>(
+      `SELECT 1 FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1`,
+      [this.config.database, table, column]
+    );
+    if (rows.length > 0) return;
+
+    try {
+      await pool.execute(columnMigrationStatement({ table, column, definition }));
+    } catch (error) {
+      // Another server instance may have completed the same idempotent migration first.
+      if ((error as { code?: unknown })?.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
+  }
+
   private async repairDanglingLinks(): Promise<void> {
     const pool = this.requirePool();
     await pool.execute(
       `DELETE st FROM song_tags st
        LEFT JOIN tags t ON t.tag_key = st.tag_key
+       WHERE t.tag_key IS NULL`
+    );
+    await pool.execute(
+      `DELETE ta FROM tag_aliases ta
+       LEFT JOIN tags t ON t.tag_key = ta.tag_key
        WHERE t.tag_key IS NULL`
     );
     await pool.execute(
@@ -216,11 +284,23 @@ export class MySqlStore implements Store {
       ...data,
       tags: (data.tags ?? []).map((tag) => ({
         ...tag,
+        normalizedTitle: tag.normalizedTitle ?? normalizeStoredTagTitle(tag.title),
         description: tag.description ?? '',
         color: tag.color ?? '',
+        status: tag.status ?? 'active',
+        createdByAccountId: tag.createdByAccountId ?? '',
+        mergedIntoTagKey: tag.mergedIntoTagKey ?? '',
         updatedAt: tag.updatedAt || tag.createdAt
       })),
-      musicTags: (data.musicTags ?? []).filter((link) => tagKeys.has(link.tagKey)),
+      musicTags: (data.musicTags ?? [])
+        .filter((link) => tagKeys.has(link.tagKey))
+        .map((link) => ({
+          ...link,
+          source: link.source ?? 'migration',
+          updatedAt: link.updatedAt || link.createdAt
+        })),
+      tagAliases: (data.tagAliases ?? []).filter((alias) => tagKeys.has(alias.tagKey)),
+      tagProposals: data.tagProposals ?? [],
       musicThemes: (data.musicThemes ?? []).filter((link) => themeKeys.has(link.themeKey)),
       playlistSongs: (data.playlistSongs ?? []).filter((link) =>
         playlistIds.has(link.playlistId))
@@ -230,11 +310,14 @@ export class MySqlStore implements Store {
   private async clear(connection: PoolConnection): Promise<void> {
     for (const table of [
       'song_tags',
+      'tag_proposals',
+      'tag_aliases',
       'music_themes',
       'playlist_songs',
       'user_favorites',
       'user_tokens',
       'inbox_messages',
+      'upload_operations',
       'uploads',
       'tags',
       'themes',
@@ -292,9 +375,49 @@ export class MySqlStore implements Store {
   private async insertTags(connection: PoolConnection, rows: TagRecord[]): Promise<void> {
     for (const row of rows) {
       await connection.execute(
-        `INSERT INTO tags (tag_key, title, description, color, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [row.tagKey, row.title, row.description, row.color, mysqlDate(row.createdAt), mysqlDate(row.updatedAt)]
+        `INSERT INTO tags
+         (tag_key, title, normalized_title, description, color, status,
+          created_by_account_id, merged_into_tag_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [row.tagKey, row.title, row.normalizedTitle ?? normalizeStoredTagTitle(row.title),
+         row.description, row.color, row.status ?? 'active',
+         row.createdByAccountId ?? '', row.mergedIntoTagKey ?? '',
+         mysqlDate(row.createdAt), mysqlDate(row.updatedAt)]
+      );
+    }
+  }
+
+  private async insertTagAliases(
+    connection: PoolConnection,
+    rows: TagAliasRecord[]
+  ): Promise<void> {
+    for (const row of rows) {
+      await connection.execute(
+        `INSERT INTO tag_aliases
+         (alias_normalized, tag_key, display_title, created_by_account_id, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [row.aliasNormalized, row.tagKey, row.displayTitle,
+         row.createdByAccountId, mysqlDate(row.createdAt)]
+      );
+    }
+  }
+
+  private async insertTagProposals(
+    connection: PoolConnection,
+    rows: TagProposalRecord[]
+  ): Promise<void> {
+    for (const row of rows) {
+      await connection.execute(
+        `INSERT INTO tag_proposals
+         (proposal_id, operation_id, proposer_account_id, upload_id, music_id,
+          entered_title, normalized_title, requested_prominence, state,
+          resolved_tag_key, reviewer_account_id, reason, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [row.proposalId, row.operationId, row.proposerAccountId, row.uploadId,
+         row.musicId, row.enteredTitle, row.normalizedTitle,
+         row.requestedProminence, row.state, row.resolvedTagKey,
+         row.reviewerAccountId, row.reason, mysqlDate(row.createdAt),
+         mysqlDate(row.updatedAt)]
       );
     }
   }
@@ -302,8 +425,12 @@ export class MySqlStore implements Store {
   private async insertMusicTags(connection: PoolConnection, rows: MusicTagRecord[]): Promise<void> {
     for (const row of rows) {
       await connection.execute(
-        'INSERT INTO song_tags (music_id, tag_key, weight, created_at) VALUES (?, ?, ?, ?)',
-        [row.musicId, row.tagKey, row.weight, mysqlDate(row.createdAt)]
+        `INSERT INTO song_tags
+         (music_id, tag_key, prominence, weight, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [row.musicId, row.tagKey, row.prominence ?? null, row.weight,
+         row.source ?? 'migration', mysqlDate(row.createdAt),
+         mysqlDate(row.updatedAt || row.createdAt)]
       );
     }
   }
@@ -390,9 +517,31 @@ export class MySqlStore implements Store {
   private async insertUploads(connection: PoolConnection, rows: UploadRecord[]): Promise<void> {
     for (const row of rows) {
       await connection.execute(
-        `INSERT INTO uploads (upload_id, user_id, username, original_name, stored_name, size, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [row.uploadId, row.userId, row.username, row.originalName, row.storedName, row.size, row.status, mysqlDate(row.createdAt)]
+        `INSERT INTO uploads
+         (upload_id, user_id, username, original_name, stored_name, size, status,
+          created_at, updated_at, reviewer_user_id, review_detail,
+          published_media_id, current_operation_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [row.uploadId, row.userId, row.username, row.originalName, row.storedName,
+         row.size, row.status, mysqlDate(row.createdAt),
+         mysqlDate(row.updatedAt || row.createdAt), row.reviewerUserId ?? '',
+         row.reviewDetail ?? '', row.publishedMediaId ?? '',
+         row.currentOperationId || null]
+      );
+    }
+  }
+
+  private async insertUploadOperations(
+    connection: PoolConnection,
+    rows: UploadOperationRecord[]
+  ): Promise<void> {
+    for (const row of rows) {
+      await connection.execute(
+        `INSERT INTO upload_operations
+         (operation_id, upload_id, state, detail, completed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [row.operationId, row.uploadId, row.state, row.detail,
+         mysqlDate(row.completedAt)]
       );
     }
   }
@@ -482,7 +631,23 @@ export class MySqlStore implements Store {
       storedName: String(row.stored_name),
       size: Number(row.size ?? 0),
       status: String(row.status ?? ''),
-      createdAt: String(row.created_at)
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at ?? row.created_at),
+      reviewerUserId: String(row.reviewer_user_id ?? ''),
+      reviewDetail: String(row.review_detail ?? ''),
+      publishedMediaId: String(row.published_media_id ?? ''),
+      currentOperationId: row.current_operation_id
+        ? String(row.current_operation_id) : undefined
+    };
+  }
+
+  private mapUploadOperation(row: AnyRow): UploadOperationRecord {
+    return {
+      operationId: String(row.operation_id),
+      uploadId: String(row.upload_id),
+      state: String(row.state),
+      detail: String(row.detail ?? ''),
+      completedAt: String(row.completed_at)
     };
   }
 
@@ -512,8 +677,12 @@ export class MySqlStore implements Store {
     return {
       tagKey: String(row.tag_key),
       title: String(row.title),
+      normalizedTitle: String(row.normalized_title ?? ''),
       description: String(row.description ?? ''),
       color: String(row.color ?? ''),
+      status: tagStatus(row.status),
+      createdByAccountId: String(row.created_by_account_id ?? ''),
+      mergedIntoTagKey: String(row.merged_into_tag_key ?? ''),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at ?? row.created_at)
     };
@@ -523,8 +692,41 @@ export class MySqlStore implements Store {
     return {
       musicId: String(row.music_id),
       tagKey: String(row.tag_key),
+      prominence: tagProminence(row.prominence),
       weight: Number(row.weight ?? 0),
+      source: tagAssignmentSource(row.source),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at ?? row.created_at)
+    };
+  }
+
+  private mapTagAlias(row: AnyRow): TagAliasRecord {
+    return {
+      aliasNormalized: String(row.alias_normalized),
+      tagKey: String(row.tag_key),
+      displayTitle: String(row.display_title),
+      createdByAccountId: String(row.created_by_account_id ?? ''),
       createdAt: String(row.created_at)
+    };
+  }
+
+  private mapTagProposal(row: AnyRow): TagProposalRecord {
+    return {
+      proposalId: String(row.proposal_id),
+      operationId: String(row.operation_id),
+      proposerAccountId: String(row.proposer_account_id),
+      uploadId: String(row.upload_id ?? ''),
+      musicId: String(row.music_id ?? ''),
+      enteredTitle: String(row.entered_title),
+      normalizedTitle: String(row.normalized_title),
+      requestedProminence: row.requested_prominence === 'primary'
+        ? 'primary' : 'secondary',
+      state: tagProposalState(row.state),
+      resolvedTagKey: String(row.resolved_tag_key ?? ''),
+      reviewerAccountId: String(row.reviewer_account_id ?? ''),
+      reason: String(row.reason ?? ''),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at ?? row.created_at)
     };
   }
 
@@ -564,4 +766,30 @@ function parsePayload(value: unknown): Record<string, unknown> {
 
 function mysqlDate(value: string): string {
   return value.replace('T', ' ').replace('Z', '').slice(0, 23);
+}
+
+function normalizeStoredTagTitle(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+
+function tagStatus(value: unknown): TagRecord['status'] {
+  return value === 'disabled' || value === 'merged' ? value : 'active';
+}
+
+function tagProminence(value: unknown): MusicTagRecord['prominence'] {
+  if (value === 'primary' || value === 'secondary') return value;
+  return undefined;
+}
+
+function tagAssignmentSource(value: unknown): MusicTagRecord['source'] {
+  if (value === 'moderation' || value === 'administrator') return value;
+  return 'migration';
+}
+
+function tagProposalState(value: unknown): TagProposalRecord['state'] {
+  if (value === 'accepted' || value === 'merged' || value === 'rejected'
+      || value === 'cancelled') {
+    return value;
+  }
+  return 'pending';
 }

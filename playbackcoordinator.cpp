@@ -167,6 +167,11 @@ PlaybackSnapshot PlaybackCoordinator::snapshot() const
 {
     return m_snapshot;
 }
+void PlaybackCoordinator::noteControlIntent()
+{
+    ++m_snapshot.controlRevision;
+    emit controlIntentChanged(m_snapshot.controlRevision);
+}
 
 PlaybackQueueSnapshot PlaybackCoordinator::queueSnapshot() const
 {
@@ -258,6 +263,7 @@ void PlaybackCoordinator::replaceQueue(
     const QVector<PlaybackQueueItem>& items,
     int currentIndex)
 {
+    noteControlIntent();
     cancelAudioOutputReopen(
         QStringLiteral("播放队列已被替换。"));
     m_snapshotPublishingSuspended = true;
@@ -286,6 +292,7 @@ void PlaybackCoordinator::replaceQueue(
 
 void PlaybackCoordinator::clearQueue()
 {
+    noteControlIntent();
     cancelAudioOutputReopen(
         QStringLiteral("播放队列已清空。"));
     m_snapshotPublishingSuspended = true;
@@ -302,6 +309,7 @@ void PlaybackCoordinator::clearQueue()
 
 void PlaybackCoordinator::play()
 {
+    noteControlIntent();
     if (m_audioOutputReopenActive)
     {
         m_audioOutputRestoreIntent = TransportIntent::Play;
@@ -339,6 +347,7 @@ void PlaybackCoordinator::play()
 
 void PlaybackCoordinator::pause()
 {
+    noteControlIntent();
     if (m_audioOutputReopenActive)
     {
         m_audioOutputRestoreIntent = TransportIntent::Pause;
@@ -377,6 +386,7 @@ void PlaybackCoordinator::pause()
 
 void PlaybackCoordinator::stop()
 {
+    noteControlIntent();
     cancelAudioOutputReopen(
         QStringLiteral("播放已停止。"));
     if (!ensureCurrentMedia(QStringLiteral("停止")))
@@ -419,6 +429,7 @@ void PlaybackCoordinator::togglePlayback()
 
 void PlaybackCoordinator::previous()
 {
+    noteControlIntent();
     if (!ensureCurrentMedia(QStringLiteral("切换到上一首")))
     {
         return;
@@ -431,6 +442,7 @@ void PlaybackCoordinator::previous()
 
 void PlaybackCoordinator::next()
 {
+    noteControlIntent();
     if (!ensureCurrentMedia(QStringLiteral("切换到下一首")))
     {
         return;
@@ -452,6 +464,7 @@ void PlaybackCoordinator::next()
 
 void PlaybackCoordinator::playIndex(int index)
 {
+    noteControlIntent();
     selectIndex(index, TransportIntent::Play);
 }
 
@@ -473,6 +486,7 @@ void PlaybackCoordinator::cyclePlaybackMode()
 
 void PlaybackCoordinator::setPlaybackMode(PlaybackMode mode)
 {
+    noteControlIntent();
     if (m_snapshot.mode == mode)
     {
         return;
@@ -492,6 +506,7 @@ void PlaybackCoordinator::setPlaybackMode(PlaybackMode mode)
 
 void PlaybackCoordinator::seekTo(qint64 positionMs)
 {
+    noteControlIntent();
     if (!ensureCurrentMedia(QStringLiteral("跳转")))
     {
         return;
@@ -510,6 +525,7 @@ void PlaybackCoordinator::seekTo(qint64 positionMs)
             : qMax<qint64>(0, positionMs);
     m_snapshot.positionMs =
         qBound<qint64>(0, positionMs, upperBound);
+    m_snapshot.seeking = false;
     m_snapshot.errorText.clear();
     m_backend->seek(m_snapshot.positionMs);
     publishSnapshot();
@@ -530,8 +546,29 @@ void PlaybackCoordinator::seekRatio(qreal ratio)
     seekTo(qRound64(m_snapshot.durationMs * boundedRatio));
 }
 
+void PlaybackCoordinator::previewSeekRatio(qreal ratio)
+{
+    if (m_snapshot.durationMs <= 0 || !m_activeMediaValid)
+    {
+        return;
+    }
+
+    const qreal boundedRatio = qBound<qreal>(0.0, ratio, 1.0);
+    const qint64 positionMs =
+        qRound64(m_snapshot.durationMs * boundedRatio);
+    if (m_snapshot.seeking && m_snapshot.positionMs == positionMs)
+    {
+        return;
+    }
+    m_snapshot.positionMs = positionMs;
+    m_snapshot.seeking = true;
+    m_snapshot.errorText.clear();
+    publishSnapshot();
+}
+
 void PlaybackCoordinator::setVolume(int volume)
 {
+    noteControlIntent();
     m_snapshot.volume = qBound(0, volume, 100);
     m_backend->setVolume(m_snapshot.volume);
     publishSnapshot();
@@ -539,6 +576,7 @@ void PlaybackCoordinator::setVolume(int volume)
 
 void PlaybackCoordinator::setMuted(bool muted)
 {
+    noteControlIntent();
     if (m_snapshot.muted == muted)
     {
         return;
@@ -755,6 +793,7 @@ void PlaybackCoordinator::invalidateSession()
 void PlaybackCoordinator::resetMediaState()
 {
     m_snapshot.positionMs = 0;
+    m_snapshot.seeking = false;
     m_snapshot.durationMs =
         m_queue.currentItem()
             ? qMax<qint64>(
@@ -1278,12 +1317,14 @@ void PlaybackCoordinator::onMediaResolveFailed(
         return;
     }
 
-    if (error.code
-            == MediaResolveErrorCode::NetworkUnavailable
+    const PlaybackQueueItem* item = m_queue.currentItem();
+    const bool remoteContextUnavailable = item
+        && !item->requestContextId.isEmpty()
+        && error.code == MediaResolveErrorCode::AuthenticationRequired;
+    if ((error.code == MediaResolveErrorCode::NetworkUnavailable
+         || remoteContextUnavailable)
         && m_cacheGateway)
     {
-        const PlaybackQueueItem* item =
-            m_queue.currentItem();
         if (item)
         {
             PlayableMedia offlineTemplate;
@@ -1427,6 +1468,10 @@ void PlaybackCoordinator::onBackendPositionChanged(
     qint64 positionMs)
 {
     if (!acceptsSession(sessionId))
+    {
+        return;
+    }
+    if (m_snapshot.seeking)
     {
         return;
     }

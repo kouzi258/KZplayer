@@ -1,6 +1,7 @@
 #include "librarycore.h"
 
 #include <QCryptographicHash>
+#include <QCollator>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -15,10 +16,11 @@
 #include <QVariant>
 
 #include <memory>
+#include <algorithm>
 
 namespace
 {
-constexpr int kSchemaVersion = 2;
+constexpr int kSchemaVersion = 6;
 constexpr int kFingerprintChunkSize = 64 * 1024;
 constexpr int kHistoryLimit = 500;
 
@@ -266,6 +268,35 @@ QString sampledFingerprint(const QString& path, QString* errorMessage)
     return QString::fromLatin1(hash.result().toHex());
 }
 
+QString fullContentHash(const QString& path, QString* errorMessage)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        if (errorMessage)
+        {
+            *errorMessage = file.errorString();
+        }
+        return {};
+    }
+
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    while (!file.atEnd())
+    {
+        const QByteArray chunk = file.read(1024 * 1024);
+        if (file.error() != QFileDevice::NoError)
+        {
+            if (errorMessage)
+            {
+                *errorMessage = file.errorString();
+            }
+            return {};
+        }
+        hash.addData(chunk);
+    }
+    return QString::fromLatin1(hash.result().toHex());
+}
+
 void metadataFromFileName(
     const QString& path,
     QString* title,
@@ -314,6 +345,13 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
             "cover_url TEXT, lyric_url TEXT, quality TEXT, version_tag TEXT NOT NULL,"
             "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
         QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS mv_videos ("
+            "mv_id TEXT PRIMARY KEY, audio_asset_id TEXT UNIQUE REFERENCES media_assets(asset_id),"
+            "title TEXT NOT NULL, local_url TEXT NOT NULL DEFAULT '', web_url TEXT NOT NULL DEFAULT '',"
+            "manual_binding INTEGER NOT NULL DEFAULT 0 CHECK(manual_binding IN (0,1)),"
+            "updated_at TEXT NOT NULL)"),
+        QStringLiteral("CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_local ON mv_videos(local_url) WHERE local_url<>''"),
+        QStringLiteral(
             "CREATE TABLE IF NOT EXISTS library_roots ("
             "root_id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,"
             "recursive INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'available',"
@@ -335,6 +373,8 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS favorites ("
             "asset_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,"
+            "account_id TEXT NOT NULL DEFAULT '', sync_state TEXT NOT NULL DEFAULT 'local_only',"
+            "sync_revision INTEGER NOT NULL DEFAULT 0,"
             "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id))"),
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS playback_history ("
@@ -343,6 +383,8 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
             "snapshot_title TEXT NOT NULL, snapshot_artist TEXT, snapshot_album TEXT,"
             "snapshot_source_url TEXT, snapshot_cover_url TEXT, snapshot_lyric_url TEXT,"
             "duration_ms INTEGER NOT NULL DEFAULT 0,"
+            "account_id TEXT NOT NULL DEFAULT '', sync_state TEXT NOT NULL DEFAULT 'local_only',"
+            "sync_revision INTEGER NOT NULL DEFAULT 0,"
             "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id),"
             "FOREIGN KEY(entry_id) REFERENCES library_entries(entry_id))"),
         QStringLiteral(
@@ -354,20 +396,50 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS playlists ("
             "playlist_id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT,"
-            "cover_path TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"),
+            "cover_path TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,"
+            "account_id TEXT NOT NULL DEFAULT '', sync_state TEXT NOT NULL DEFAULT 'local_only',"
+            "sync_revision INTEGER NOT NULL DEFAULT 0)"),
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS playlist_items ("
             "item_id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL, entry_id TEXT,"
             "asset_id TEXT NOT NULL, position INTEGER NOT NULL, snapshot_title TEXT NOT NULL,"
             "snapshot_artist TEXT, snapshot_album TEXT, snapshot_source_url TEXT,"
-            "added_at TEXT NOT NULL, FOREIGN KEY(playlist_id) REFERENCES playlists(playlist_id)"
+            "added_at TEXT NOT NULL, account_id TEXT NOT NULL DEFAULT '',"
+            "sync_state TEXT NOT NULL DEFAULT 'local_only', sync_revision INTEGER NOT NULL DEFAULT 0,"
+            "FOREIGN KEY(playlist_id) REFERENCES playlists(playlist_id)"
             " ON DELETE CASCADE, FOREIGN KEY(entry_id) REFERENCES library_entries(entry_id),"
             "FOREIGN KEY(asset_id) REFERENCES media_assets(asset_id),"
             "UNIQUE(playlist_id, position))"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_entries_asset ON library_entries(asset_id)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_entries_root_state ON library_entries(root_id, state)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_history_played ON playback_history(played_at DESC)"),
-        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_playlist_items_asset ON playlist_items(asset_id)")
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_playlist_items_asset ON playlist_items(asset_id)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS account_sync_state ("
+            "account_id TEXT PRIMARY KEY, cursor_revision INTEGER NOT NULL DEFAULT 0,"
+            "updated_at TEXT NOT NULL)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS sync_outbox ("
+            "mutation_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, entity_type TEXT NOT NULL,"
+            "entity_id TEXT NOT NULL, base_revision INTEGER NOT NULL DEFAULT 0,"
+            "payload_json TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',"
+            "attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,"
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL,"
+            "UNIQUE(account_id, entity_type, entity_id))"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS inbox_projection ("
+            "message_id TEXT NOT NULL, account_id TEXT NOT NULL, title TEXT NOT NULL,"
+            "body TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',"
+            "sender TEXT NOT NULL DEFAULT '',received_at TEXT NOT NULL DEFAULT '',"
+            "is_read INTEGER NOT NULL DEFAULT 0,"
+            "is_archived INTEGER NOT NULL DEFAULT 0,is_deleted INTEGER NOT NULL DEFAULT 0,"
+            "revision INTEGER NOT NULL DEFAULT 0,"
+            "updated_at TEXT NOT NULL, PRIMARY KEY(message_id, account_id))"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS local_visibility_overrides ("
+            "account_id TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,"
+            "visible INTEGER NOT NULL, updated_at TEXT NOT NULL,"
+            "PRIMARY KEY(account_id, entity_type, entity_id))")
     };
 
     for (const QString& statement : statements)
@@ -398,7 +470,7 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         *errorMessage = readVersion.lastError().text();
         return false;
     }
-    const int version = readVersion.value(0).toInt();
+    int version = readVersion.value(0).toInt();
     if (version > kSchemaVersion)
     {
         *errorMessage = QStringLiteral("资料库 schema 版本高于当前客户端");
@@ -448,10 +520,132 @@ bool createSchema(QSqlDatabase& database, QString* errorMessage)
         QSqlQuery updateVersion(database);
         updateVersion.prepare(QStringLiteral(
             "UPDATE library_schema SET version=?, updated_at=? WHERE singleton_id=1"));
-        updateVersion.addBindValue(kSchemaVersion);
+        updateVersion.addBindValue(2);
         updateVersion.addBindValue(nowUtc());
         if (!updateVersion.exec())
         {
+            *errorMessage = updateVersion.lastError().text();
+            return false;
+        }
+        version = 2;
+    }
+
+    if (version == 2)
+    {
+        const bool migrated =
+            addColumnIfMissing(database, QStringLiteral("favorites"),
+                               QStringLiteral("account_id"),
+                               QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("favorites"),
+                                  QStringLiteral("sync_state"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("favorites"),
+                                  QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlists"),
+                                  QStringLiteral("account_id"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlists"),
+                                  QStringLiteral("sync_state"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlists"),
+                                  QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlist_items"),
+                                  QStringLiteral("account_id"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlist_items"),
+                                  QStringLiteral("sync_state"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playlist_items"),
+                                  QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playback_history"),
+                                  QStringLiteral("account_id"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playback_history"),
+                                  QStringLiteral("sync_state"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT 'local_only'"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("playback_history"),
+                                  QStringLiteral("sync_revision"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage);
+        if (!migrated)
+        {
+            return false;
+        }
+        QSqlQuery updateVersion(database);
+        updateVersion.prepare(QStringLiteral(
+            "UPDATE library_schema SET version=?, updated_at=? WHERE singleton_id=1"));
+        updateVersion.addBindValue(3);
+        updateVersion.addBindValue(nowUtc());
+        if (!updateVersion.exec())
+        {
+            *errorMessage = updateVersion.lastError().text();
+            return false;
+        }
+        version = 3;
+    }
+
+    if (version == 3)
+    {
+        const bool migrated =
+            addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                               QStringLiteral("is_archived"),
+                               QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                                  QStringLiteral("is_deleted"),
+                                  QStringLiteral("INTEGER NOT NULL DEFAULT 0"), errorMessage);
+        if (!migrated)
+        {
+            return false;
+        }
+        QSqlQuery updateVersion(database);
+        updateVersion.prepare(QStringLiteral(
+            "UPDATE library_schema SET version=?, updated_at=? WHERE singleton_id=1"));
+        updateVersion.addBindValue(4);
+        updateVersion.addBindValue(nowUtc());
+        if (!updateVersion.exec())
+        {
+            *errorMessage = updateVersion.lastError().text();
+            return false;
+        }
+        version = 4;
+    }
+
+    if (version == 4)
+    {
+        const bool migrated =
+            addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                               QStringLiteral("category"),
+                               QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                                  QStringLiteral("sender"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage)
+            && addColumnIfMissing(database, QStringLiteral("inbox_projection"),
+                                  QStringLiteral("received_at"),
+                                  QStringLiteral("TEXT NOT NULL DEFAULT ''"), errorMessage);
+        if (!migrated)
+        {
+            return false;
+        }
+        QSqlQuery updateVersion(database);
+        updateVersion.prepare(QStringLiteral(
+            "UPDATE library_schema SET version=?, updated_at=? WHERE singleton_id=1"));
+        updateVersion.addBindValue(5);
+        updateVersion.addBindValue(nowUtc());
+        if (!updateVersion.exec())
+        {
+            *errorMessage = updateVersion.lastError().text();
+            return false;
+        }
+        version = 5;
+    }
+    if (version == 5)
+    {
+        QSqlQuery updateVersion(database);
+        updateVersion.prepare(QStringLiteral("UPDATE library_schema SET version=6, updated_at=? WHERE singleton_id=1"));
+        updateVersion.addBindValue(nowUtc());
+        if (!updateVersion.exec()) {
             *errorMessage = updateVersion.lastError().text();
             return false;
         }
@@ -508,6 +702,7 @@ struct EntryInput
     QString relativePath;
     QString sourceUrl;
     QString fingerprint;
+    QString fullContentHash;
     QString legacyId;
     QString title;
     QString artist;
@@ -518,31 +713,120 @@ struct EntryInput
     qint64 durationMs = 0;
     qint64 fileSize = 0;
     qint64 modifiedMs = 0;
+    bool titleAuthoritative = false;
+    bool artistAuthoritative = false;
+    bool albumAuthoritative = false;
+    bool durationAuthoritative = false;
     bool available = false;
 };
 
+QString assetIdForInput(
+    QSqlDatabase& database,
+    const EntryInput& input,
+    QString* errorMessage)
+{
+    if (!input.fullContentHash.isEmpty())
+    {
+        QSqlQuery existing(database);
+        existing.prepare(QStringLiteral(
+            "SELECT asset_id FROM media_assets WHERE full_content_hash=? LIMIT 1"));
+        existing.addBindValue(input.fullContentHash);
+        if (!existing.exec())
+        {
+            if (errorMessage)
+            {
+                *errorMessage = existing.lastError().text();
+            }
+            return {};
+        }
+        if (existing.next())
+        {
+            return existing.value(0).toString();
+        }
+    }
+    if (!input.fingerprint.isEmpty())
+    {
+        QSqlQuery existing(database);
+        existing.prepare(QStringLiteral(
+            "SELECT asset_id,full_content_hash FROM media_assets "
+            "WHERE content_fingerprint=? LIMIT 1"));
+        existing.addBindValue(input.fingerprint);
+        if (!existing.exec())
+        {
+            if (errorMessage)
+            {
+                *errorMessage = existing.lastError().text();
+            }
+            return {};
+        }
+        if (existing.next())
+        {
+            const QString existingHash = existing.value(1).toString();
+            if (input.fullContentHash.isEmpty()
+                || existingHash.isEmpty()
+                || existingHash == input.fullContentHash)
+            {
+                return existing.value(0).toString();
+            }
+        }
+    }
+    const QString identity = input.fullContentHash.isEmpty()
+        ? input.fingerprint
+        : input.fullContentHash;
+    return deterministicId(QStringLiteral("asset_"), identity.toUtf8());
+}
+
 bool upsertAsset(QSqlDatabase& database, const EntryInput& input, QString* errorMessage)
 {
-    const QString assetId = deterministicId(QStringLiteral("asset_"), input.fingerprint.toUtf8());
+    const QString assetId = assetIdForInput(database, input, errorMessage);
+    if (assetId.isEmpty())
+    {
+        return false;
+    }
     const QString versionTag = QStringLiteral("%1:%2:%3")
         .arg(input.fingerprint)
         .arg(input.fileSize)
         .arg(input.modifiedMs);
+    QString persistedFingerprint = input.fingerprint;
+    QSqlQuery collision(database);
+    collision.prepare(QStringLiteral(
+        "SELECT asset_id,full_content_hash FROM media_assets "
+        "WHERE content_fingerprint=? LIMIT 1"));
+    collision.addBindValue(input.fingerprint);
+    if (!collision.exec())
+    {
+        *errorMessage = collision.lastError().text();
+        return false;
+    }
+    if (collision.next()
+        && collision.value(0).toString() != assetId
+        && !input.fullContentHash.isEmpty()
+        && !collision.value(1).toString().isEmpty()
+        && collision.value(1).toString() != input.fullContentHash)
+    {
+        persistedFingerprint = deterministicId(
+            QStringLiteral("sample_"),
+            (input.fingerprint + QLatin1Char('|') + input.fullContentHash).toUtf8());
+    }
     const QString now = nowUtc();
     QSqlQuery query(database);
     query.prepare(QStringLiteral(
-        "INSERT INTO media_assets(asset_id, content_fingerprint, legacy_id, title, artist, album, "
+        "INSERT INTO media_assets(asset_id, content_fingerprint, full_content_hash, legacy_id, title, artist, album, "
         "duration_ms, cover_url, lyric_url, quality, version_tag, created_at, updated_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(asset_id) DO UPDATE SET "
         "legacy_id=COALESCE(media_assets.legacy_id, excluded.legacy_id), "
-        "title=CASE WHEN media_assets.title='' THEN excluded.title ELSE media_assets.title END, "
-        "artist=CASE WHEN media_assets.artist='' THEN excluded.artist ELSE media_assets.artist END, "
-        "album=CASE WHEN media_assets.album='' THEN excluded.album ELSE media_assets.album END, "
-        "duration_ms=CASE WHEN media_assets.duration_ms=0 THEN excluded.duration_ms ELSE media_assets.duration_ms END, "
+        "title=CASE WHEN ?<>0 OR media_assets.title='' THEN excluded.title ELSE media_assets.title END, "
+        "artist=CASE WHEN ?<>0 OR media_assets.artist='' THEN excluded.artist ELSE media_assets.artist END, "
+        "album=CASE WHEN ?<>0 OR media_assets.album='' THEN excluded.album ELSE media_assets.album END, "
+        "duration_ms=CASE WHEN ?<>0 OR media_assets.duration_ms=0 THEN excluded.duration_ms ELSE media_assets.duration_ms END, "
+        "full_content_hash=COALESCE(media_assets.full_content_hash, excluded.full_content_hash), "
         "version_tag=excluded.version_tag, updated_at=excluded.updated_at"));
     query.addBindValue(assetId);
-    query.addBindValue(input.fingerprint);
+    query.addBindValue(persistedFingerprint);
+    query.addBindValue(input.fullContentHash.isEmpty()
+                           ? QVariant()
+                           : QVariant(input.fullContentHash));
     query.addBindValue(input.legacyId.isEmpty() ? QVariant() : QVariant(input.legacyId));
     query.addBindValue(input.title);
     query.addBindValue(input.artist);
@@ -554,6 +838,10 @@ bool upsertAsset(QSqlDatabase& database, const EntryInput& input, QString* error
     query.addBindValue(versionTag);
     query.addBindValue(now);
     query.addBindValue(now);
+    query.addBindValue(input.titleAuthoritative ? 1 : 0);
+    query.addBindValue(input.artistAuthoritative ? 1 : 0);
+    query.addBindValue(input.albumAuthoritative ? 1 : 0);
+    query.addBindValue(input.durationAuthoritative ? 1 : 0);
     if (!query.exec())
     {
         *errorMessage = query.lastError().text();
@@ -573,7 +861,11 @@ bool upsertEntry(
     {
         return false;
     }
-    const QString assetId = deterministicId(QStringLiteral("asset_"), input.fingerprint.toUtf8());
+    const QString assetId = assetIdForInput(database, input, errorMessage);
+    if (assetId.isEmpty())
+    {
+        return false;
+    }
     const QString state = input.available ? QStringLiteral("available") : QStringLiteral("offline");
     const QString now = nowUtc();
 
@@ -1255,8 +1547,30 @@ bool upsertRemoteEntry(
 {
     const QString rootId = remoteRootId(serverId);
     const QString entryId = remoteEntryId(serverId, entry.mediaId);
-    const QString assetId = remoteAssetId(
-        serverId, entry.mediaId, entry.versionTag);
+    QString assetId;
+    if (!entry.contentHash.isEmpty())
+    {
+        QSqlQuery exact(database);
+        exact.prepare(QStringLiteral(
+            "SELECT asset_id FROM media_assets WHERE full_content_hash=? LIMIT 1"));
+        exact.addBindValue(entry.contentHash);
+        if (!exact.exec())
+        {
+            if (errorMessage)
+            {
+                *errorMessage = exact.lastError().text();
+            }
+            return false;
+        }
+        if (exact.next())
+        {
+            assetId = exact.value(0).toString();
+        }
+    }
+    if (assetId.isEmpty())
+    {
+        assetId = remoteAssetId(serverId, entry.mediaId, entry.versionTag);
+    }
     const QString fingerprint = remoteFingerprint(
         serverId, entry.mediaId, entry.versionTag);
     const QString now = nowUtc();
@@ -1282,16 +1596,20 @@ bool upsertRemoteEntry(
     QSqlQuery asset(database);
     asset.prepare(QStringLiteral(
         "INSERT INTO media_assets("
-        "asset_id,content_fingerprint,legacy_id,title,artist,album,duration_ms,"
+        "asset_id,content_fingerprint,full_content_hash,legacy_id,title,artist,album,duration_ms,"
         "cover_url,lyric_url,quality,version_tag,created_at,updated_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
         "ON CONFLICT(asset_id) DO UPDATE SET "
         "title=excluded.title,artist=excluded.artist,album=excluded.album,"
         "duration_ms=excluded.duration_ms,cover_url=excluded.cover_url,"
         "lyric_url=excluded.lyric_url,quality=excluded.quality,"
+        "full_content_hash=COALESCE(media_assets.full_content_hash, excluded.full_content_hash),"
         "version_tag=excluded.version_tag,updated_at=excluded.updated_at"));
     asset.addBindValue(assetId);
     asset.addBindValue(fingerprint);
+    asset.addBindValue(entry.contentHash.isEmpty()
+                           ? QVariant()
+                           : QVariant(entry.contentHash));
     asset.addBindValue(entry.mediaId);
     asset.addBindValue(entry.title);
     asset.addBindValue(entry.artist);
@@ -1464,7 +1782,12 @@ LibraryTrack trackFromQuery(const QSqlQuery& query)
     track.etag = query.value(18).toString();
     track.lastModified = query.value(19).toString();
     track.versionTag = query.value(20).toString();
-    track.requestContextId = query.value(21).toString();
+    track.contentHash = query.value(21).toString();
+    track.requestContextId = query.value(22).toString();
+    track.hasLocalSource = query.value(23).toBool();
+    track.hasServerSource = query.value(24).toBool();
+    track.downloadComplete = query.value(25).toBool();
+    track.favoriteSyncState = query.value(26).toString();
     return track;
 }
 }
@@ -1477,6 +1800,7 @@ LibraryOpenResult LibraryCore::open(const LibraryOpenOptions& options)
     m_ready = false;
     m_readOnly = options.readOnly;
     m_databasePath = normalizedPath(options.databasePath);
+    m_metadataReader = options.metadataReader;
 
     if (!m_readOnly && !QDir().mkpath(QFileInfo(m_databasePath).absolutePath()))
     {
@@ -1636,7 +1960,11 @@ QList<LibraryTrack> LibraryCore::tracks(
             "COALESCE(e.state,'offline'), EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), "
             "h.played_at, COALESCE(e.download_url,''), e.file_size, COALESCE(e.content_type,''), "
             "COALESCE(e.accepts_ranges,0), COALESCE(e.etag,''), COALESCE(e.last_modified,''), "
-            "a.version_tag, COALESCE(r.server_id,'') "
+            "a.version_tag, COALESCE(a.full_content_hash,''), COALESCE(r.server_id,''), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='local' AND s.state='available'), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='remote' AND s.state<>'removed'), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='local' AND s.state='available'), "
+            "COALESCE((SELECT f.sync_state FROM favorites f WHERE f.asset_id=a.asset_id),'local_only') "
             "FROM playback_history h JOIN media_assets a ON a.asset_id=h.asset_id "
             "LEFT JOIN library_entries e ON e.entry_id=h.entry_id AND e.asset_id=h.asset_id "
             "LEFT JOIN library_roots r ON r.root_id=e.root_id "
@@ -1650,7 +1978,11 @@ QList<LibraryTrack> LibraryCore::tracks(
             "EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id), '', "
             "COALESCE(e.download_url,''), e.file_size, COALESCE(e.content_type,''), "
             "e.accepts_ranges, COALESCE(e.etag,''), COALESCE(e.last_modified,''), "
-            "a.version_tag, COALESCE(r.server_id,'') "
+            "a.version_tag, COALESCE(a.full_content_hash,''), COALESCE(r.server_id,''), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='local' AND s.state='available'), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='remote' AND s.state<>'removed'), "
+            "EXISTS(SELECT 1 FROM library_entries s WHERE s.asset_id=a.asset_id AND s.source_kind='local' AND s.state='available'), "
+            "COALESCE((SELECT f.sync_state FROM favorites f WHERE f.asset_id=a.asset_id),'local_only') "
             "FROM library_entries e JOIN media_assets a ON a.asset_id=e.asset_id "
             "LEFT JOIN library_roots r ON r.root_id=e.root_id ");
         if (view == LibraryView::Local)
@@ -1670,7 +2002,9 @@ QList<LibraryTrack> LibraryCore::tracks(
         {
             sql += QStringLiteral(
                 "WHERE EXISTS(SELECT 1 FROM favorites f WHERE f.asset_id=a.asset_id) "
-                "ORDER BY e.state='available' DESC, a.title COLLATE NOCASE");
+                "AND NOT EXISTS(SELECT 1 FROM local_visibility_overrides v "
+                "WHERE v.entity_type='favorite' AND v.entity_id=a.asset_id AND v.visible=0) "
+                "ORDER BY e.source_kind='local' DESC,e.state='available' DESC,a.title COLLATE NOCASE");
         }
     }
 
@@ -1694,6 +2028,51 @@ QList<LibraryTrack> LibraryCore::tracks(
         }
         emittedAssets.insert(track.assetId);
         result.append(track);
+    }
+    if (view != LibraryView::Recent)
+    {
+        QCollator collator;
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        collator.setNumericMode(true);
+        std::stable_sort(result.begin(), result.end(),
+                         [&collator, view](const LibraryTrack& left,
+                                           const LibraryTrack& right) {
+            if (view == LibraryView::Remote
+                && left.available != right.available)
+            {
+                return left.available;
+            }
+            if (view == LibraryView::Favorites)
+            {
+                const bool leftLocal = left.sourceUrl.isLocalFile();
+                const bool rightLocal = right.sourceUrl.isLocalFile();
+                if (leftLocal != rightLocal)
+                {
+                    return leftLocal;
+                }
+                if (left.available != right.available)
+                {
+                    return left.available;
+                }
+            }
+            const QString leftKey = left.sourceUrl.isLocalFile()
+                ? QFileInfo(left.sourceUrl.toLocalFile()).completeBaseName()
+                : left.title;
+            const QString rightKey = right.sourceUrl.isLocalFile()
+                ? QFileInfo(right.sourceUrl.toLocalFile()).completeBaseName()
+                : right.title;
+            const int titleOrder = collator.compare(leftKey, rightKey);
+            if (titleOrder != 0)
+            {
+                return titleOrder < 0;
+            }
+            const int artistOrder = collator.compare(left.artist, right.artist);
+            if (artistOrder != 0)
+            {
+                return artistOrder < 0;
+            }
+            return left.entryId < right.entryId;
+        });
     }
     return result;
 }
@@ -2132,11 +2511,17 @@ LibraryReconcileResult LibraryCore::reconcileRoot(
         QString path;
         QString relativePath;
         QString fingerprint;
+        QString contentHash;
         QString title;
         QString artist;
         QString album;
         qint64 size = 0;
         qint64 modifiedMs = 0;
+        bool titleAuthoritative = false;
+        bool artistAuthoritative = false;
+        bool albumAuthoritative = false;
+        bool durationAuthoritative = false;
+        qint64 durationMs = 0;
     };
     QList<Discovered> files;
     QDirIterator iterator(
@@ -2156,6 +2541,8 @@ LibraryReconcileResult LibraryCore::reconcileRoot(
             continue;
         }
         const QFileInfo info(path);
+        const QString normalizedFilePath = normalizedPath(path);
+        const QString relativePath = relativePathForRoot(normalizedFilePath, rootPath);
         QString fingerprintError;
         const QString fingerprint = sampledFingerprint(path, &fingerprintError);
         if (fingerprint.isEmpty())
@@ -2163,13 +2550,69 @@ LibraryReconcileResult LibraryCore::reconcileRoot(
             result.errors.append(QStringLiteral("%1: %2").arg(path, fingerprintError));
             continue;
         }
+        QString contentHash;
+        QSqlQuery cachedHash(database);
+        cachedHash.prepare(QStringLiteral(
+            "SELECT a.full_content_hash FROM library_entries e "
+            "JOIN media_assets a ON a.asset_id=e.asset_id "
+            "WHERE e.root_id=? AND e.relative_path=? AND e.file_size=? "
+            "AND e.modified_ms=? AND e.observed_fingerprint=? LIMIT 1"));
+        cachedHash.addBindValue(rootId);
+        cachedHash.addBindValue(relativePath);
+        cachedHash.addBindValue(info.size());
+        cachedHash.addBindValue(info.lastModified().toMSecsSinceEpoch());
+        cachedHash.addBindValue(fingerprint);
+        if (!cachedHash.exec())
+        {
+            result.errors.append(cachedHash.lastError().text());
+            continue;
+        }
+        if (cachedHash.next())
+        {
+            contentHash = cachedHash.value(0).toString();
+        }
+        if (contentHash.isEmpty())
+        {
+            contentHash = fullContentHash(path, &fingerprintError);
+            if (contentHash.isEmpty())
+            {
+                result.errors.append(QStringLiteral("%1: %2").arg(path, fingerprintError));
+                continue;
+            }
+        }
         Discovered file;
-        file.path = normalizedPath(path);
-        file.relativePath = relativePathForRoot(file.path, rootPath);
+        file.path = normalizedFilePath;
+        file.relativePath = relativePath;
         file.fingerprint = fingerprint;
+        file.contentHash = contentHash;
         file.size = info.size();
         file.modifiedMs = info.lastModified().toMSecsSinceEpoch();
         metadataFromFileName(path, &file.title, &file.artist, &file.album);
+        if (m_metadataReader)
+        {
+            const LibraryMediaMetadata metadata = m_metadataReader(
+                QUrl::fromLocalFile(normalizedFilePath));
+            if (!metadata.title.trimmed().isEmpty())
+            {
+                file.title = metadata.title.trimmed();
+                file.titleAuthoritative = true;
+            }
+            if (!metadata.artist.trimmed().isEmpty())
+            {
+                file.artist = metadata.artist.trimmed();
+                file.artistAuthoritative = true;
+            }
+            if (!metadata.album.trimmed().isEmpty())
+            {
+                file.album = metadata.album.trimmed();
+                file.albumAuthoritative = true;
+            }
+            if (metadata.durationMs > 0)
+            {
+                file.durationMs = metadata.durationMs;
+                file.durationAuthoritative = true;
+            }
+        }
         files.append(file);
     }
     result.discovered = files.size();
@@ -2240,11 +2683,17 @@ LibraryReconcileResult LibraryCore::reconcileRoot(
         input.relativePath = file.relativePath;
         input.sourceUrl = QUrl::fromLocalFile(file.path).toString(QUrl::FullyEncoded);
         input.fingerprint = file.fingerprint;
+        input.fullContentHash = file.contentHash;
         input.title = file.title;
         input.artist = file.artist;
         input.album = file.album;
+        input.durationMs = file.durationMs;
         input.fileSize = file.size;
         input.modifiedMs = file.modifiedMs;
+        input.titleAuthoritative = file.titleAuthoritative;
+        input.artistAuthoritative = file.artistAuthoritative;
+        input.albumAuthoritative = file.albumAuthoritative;
+        input.durationAuthoritative = file.durationAuthoritative;
         input.available = true;
         QString entryId;
         if (!upsertEntry(database, input, &result, &entryId, &error))
@@ -2529,9 +2978,17 @@ QList<LibraryPlaylistItem> LibraryCore::playlistItems(
     }
     QSqlQuery query(connection->database());
     query.prepare(QStringLiteral(
-        "SELECT item_id,playlist_id,COALESCE(entry_id,''),asset_id,snapshot_title,"
-        "snapshot_artist,snapshot_album,snapshot_source_url,position,added_at "
-        "FROM playlist_items WHERE playlist_id=? ORDER BY position,item_id"));
+        "SELECT pi.item_id,pi.playlist_id,COALESCE(pi.entry_id,''),pi.asset_id,"
+        "COALESCE(a.title,pi.snapshot_title),COALESCE(a.artist,pi.snapshot_artist),"
+        "COALESCE(a.album,pi.snapshot_album),COALESCE(e.source_url,pi.snapshot_source_url),"
+        "COALESCE(a.cover_url,''),COALESCE(a.lyric_url,''),COALESCE(e.download_url,''),"
+        "COALESCE(a.quality,''),COALESCE(r.server_id,''),COALESCE(a.duration_ms,0),"
+        "pi.position,pi.added_at "
+        "FROM playlist_items pi "
+        "LEFT JOIN media_assets a ON a.asset_id=pi.asset_id "
+        "LEFT JOIN library_entries e ON e.entry_id=pi.entry_id AND e.asset_id=pi.asset_id "
+        "LEFT JOIN library_roots r ON r.root_id=e.root_id "
+        "WHERE pi.playlist_id=? ORDER BY pi.position,pi.item_id"));
     query.addBindValue(playlistId.trimmed());
     if (!query.exec())
     {
@@ -2548,7 +3005,10 @@ QList<LibraryPlaylistItem> LibraryCore::playlistItems(
             query.value(2).toString(), query.value(3).toString(),
             query.value(4).toString(), query.value(5).toString(),
             query.value(6).toString(), query.value(7).toString(),
-            query.value(8).toInt(), query.value(9).toString()});
+            query.value(8).toString(), query.value(9).toString(),
+            query.value(10).toString(), query.value(11).toString(),
+            query.value(12).toString(), query.value(13).toLongLong(),
+            query.value(14).toInt(), query.value(15).toString()});
     }
     return result;
 }

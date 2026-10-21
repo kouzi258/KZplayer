@@ -1,11 +1,19 @@
 # QtMusicServerFastify
 
+## Docker Quick Start
+
+For one-command server + MySQL deployment, run `sh start.sh` (Linux) or
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1` (Windows) from
+`deployment/`. See [Docker deployment guide](deployment/README.md) for music mounts,
+   pairing, owner bootstrap, persistence, degraded mode and maintenance. Docker runtime
+   acceptance remains a release-host check because Docker is unavailable in this workspace.
+
 This is the more modular server version for the current QtMusic client. It uses Fastify + TypeScript because that gives the project a lightweight enterprise shape: plugins, schemas, lifecycle hooks, clear module registration, and low framework ceremony.
 
 ## Why This Version
 
-- Fastify keeps HTTP/WebSocket infrastructure small and fast.
-- Modules are split by domain: auth, media, favorites, upload, inbox, themes, websocket.
+- Fastify keeps the authenticated HTTP infrastructure small and fast.
+- Modules are split by domain: sessions, synchronization, media, upload, inbox, themes, and administration.
 - User data remains behind the legacy `Store` interface. The default adapter is MySQL; `QTMUSIC_STORAGE_DRIVER=json` remains available for local fallback.
 - Media discovery is owned by a separate revisioned SQLite catalog and never rewrites the complete user store.
 - Route schemas are centralized near route modules, giving the server room to grow safely.
@@ -21,7 +29,7 @@ QTMUSIC_CATALOG_DB=data/catalog.db
 QTMUSIC_CATALOG_RESCAN_SECONDS=30
 ```
 
-User accounts, favorites, playlist relationships, tags, uploads and inbox data
+User accounts, synchronized favorites, playlist relationships, tags, uploads and inbox data
 remain in MySQL. The server creates those tables on startup when the configured
 user has permission.
 
@@ -37,7 +45,7 @@ QTMUSIC_MYSQL_REPAIR_DANGLING_LINKS=true
 
 User-data tables:
 
-- `users`, `user_tokens`
+- `users`, device-bound account session records
 - `songs` (frozen compatibility snapshot; not the media catalog truth)
 - `tags`, `song_tags`
 - `playlists`, `playlist_songs`
@@ -52,10 +60,9 @@ User-data tables:
 
 ```ini
 [Network]
-MediaBaseUrl=http://<server-host>:9001/media
-UploadUrl=http://<server-host>:9001/upload
-MailboxBaseUrl=http://<server-host>:9001
-WebSocketUrl=ws://<server-host>:9001/ws
+  MediaBaseUrl=https://<server-host>:9001/media
+  UploadUrl=https://<server-host>:9001/upload
+  MailboxBaseUrl=https://<server-host>:9001
 ```
 
 ## Run
@@ -84,6 +91,7 @@ If pnpm runs inside a non-interactive automation shell and asks to purge `node_m
 
 ## Interfaces Implemented
 
+- `GET /health/live`
 - `GET /health`
 - `GET /catalog/snapshot`
 - `GET /catalog/changes?since=<revision>`
@@ -94,7 +102,8 @@ If pnpm runs inside a non-interactive automation shell and asks to purge `node_m
 - `GET /media/download/:musicId`
 - `GET /download/:musicId`
 - `POST /upload`
-- `GET /inbox/pull`
+- `GET /v1/inbox`
+- `POST /v1/admin/inbox`
 - `GET /themes`
 - `GET /themes/:themeKey/music`
 - `GET /tags`
@@ -103,14 +112,9 @@ If pnpm runs inside a non-interactive automation shell and asks to purge `node_m
 - `GET /media/:musicId/tags`
 - `POST /media/:musicId/tags/:tagKey`
 - `DELETE /media/:musicId/tags/:tagKey`
-- `GET /playlists`
-- `POST /playlists`
-- `PATCH /playlists/:playlistId`
-- `DELETE /playlists/:playlistId`
-- `GET /playlists/:playlistId/music`
-- `POST /playlists/:playlistId/music/:musicId`
-- `DELETE /playlists/:playlistId/music/:musicId`
-- `WebSocket /ws`
+- `GET /v1/playlists`
+- `POST /v1/sync/mutations`
+- `GET /v1/sync/changes`
 
 ## Media Streaming Contract
 
@@ -129,12 +133,6 @@ The stream and both download aliases share the same HEAD and Range contract.
 Media payloads include `file_size`, `content_type`, `accepts_ranges`, `etag`,
 `last_modified`, and `version_tag` for the client cache resolver.
 
-Playlist WebSocket messages:
-
-- `playlist.list`
-- `playlist.create`
-- `playlist.update`
-- `playlist.remove`
-- `playlist.music.list`
-- `playlist.music.add`
-- `playlist.music.remove`
+Playlist and favorite writes use UUID-addressed `/v1/sync/mutations`. Identity is
+always derived from the account access token; routes do not accept user IDs from
+query strings or request bodies.

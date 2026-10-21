@@ -5,6 +5,10 @@
 #include <QLayoutItem>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QGridLayout>
+#include <QScrollArea>
+#include <QFileDialog>
+#include <QMessageBox>
 #include <QWidget>
 
 ThemeSwitcherPlugin::ThemeSwitcherPlugin(QObject* parent)
@@ -119,15 +123,31 @@ void ThemeSwitcherPlugin::buildPage()
 
     auto* choices = new QWidget(page);
     choices->setObjectName(QStringLiteral("themeSwitcherChoices"));
-    m_choicesLayout = new QVBoxLayout(choices);
+    m_choicesLayout = new QGridLayout(choices);
     m_choicesLayout->setContentsMargins(0, 0, 0, 0);
-    m_choicesLayout->setSpacing(10);
+    m_choicesLayout->setSpacing(18);
+    m_choicesLayout->setColumnStretch(0,1);
+    m_choicesLayout->setColumnStretch(1,1);
+    m_choicesLayout->setAlignment(Qt::AlignTop);
+    auto* scroll = new QScrollArea(page);
+    scroll->setObjectName(QStringLiteral("themeChoicesScroll"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(choices);
 
-    layout->addWidget(title);
+    auto* heading = new QHBoxLayout;
+    heading->addWidget(title);
+    heading->addStretch();
+    auto* background = new QPushButton(QStringLiteral("更换背景图…"),page);
+    background->setObjectName(QStringLiteral("themeBackgroundButton"));
+    background->setToolTip(QStringLiteral("为当前主题选择图片，立即生效并保存到主题 JSON。"));
+    background->setEnabled(themeManager() != nullptr);
+    connect(background,&QPushButton::clicked,this,&ThemeSwitcherPlugin::chooseBackgroundImage);
+    heading->addWidget(background);
+    layout->addLayout(heading);
     layout->addWidget(subtitle);
     layout->addSpacing(10);
-    layout->addWidget(choices);
-    layout->addStretch(1);
+    layout->addWidget(scroll,1);
     layout->addWidget(m_currentLabel);
 
     rebuildThemeChoices();
@@ -150,6 +170,7 @@ void ThemeSwitcherPlugin::rebuildThemeChoices()
     const QStringList themeIds =
         themeManager() ? themeManager()->availableThemes()
                        : QStringList();
+    int choiceIndex = 0;
     for (const QString& themeId : themeIds)
     {
         const QString normalizedId =
@@ -160,17 +181,17 @@ void ThemeSwitcherPlugin::rebuildThemeChoices()
         }
 
         auto* button = new QPushButton(
-            QStringLiteral("%1\n%2")
-                .arg(displayNameForTheme(normalizedId),
-                     normalizedId),
+            displayNameForTheme(normalizedId).replace(QStringLiteral(" · "), QStringLiteral("\n")),
             m_page);
         button->setObjectName(
             QStringLiteral("themeChoiceButton"));
         button->setProperty("themeChoice", true);
         button->setProperty("themeId", normalizedId);
         button->setCheckable(true);
-        button->setMinimumHeight(62);
-        m_choicesLayout->addWidget(button);
+        button->setMinimumHeight(110);
+        button->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        m_choicesLayout->addWidget(button,choiceIndex/2,choiceIndex%2);
+        ++choiceIndex;
         m_themeButtons.insert(normalizedId, button);
         connect(button,
                 &QPushButton::clicked,
@@ -186,6 +207,20 @@ void ThemeSwitcherPlugin::applyTheme(const QString& themeId)
     if (themeManager())
     {
         themeManager()->setTheme(themeId);
+    }
+    refreshState();
+}
+
+void ThemeSwitcherPlugin::chooseBackgroundImage()
+{
+    if (!themeManager()) return;
+    const QString file = QFileDialog::getOpenFileName(m_page,QStringLiteral("选择当前主题的背景图"),{},
+        QStringLiteral("背景图片 (*.png *.jpg *.jpeg *.webp *.bmp)"));
+    if (file.isEmpty()) return;
+    QString error;
+    if (!themeManager()->setBackgroundImage(file,&error)) {
+        QMessageBox::warning(m_page,QStringLiteral("无法更换背景图"),error);
+        return;
     }
     refreshState();
 }
@@ -226,6 +261,12 @@ void ThemeSwitcherPlugin::setChoiceState(const QString& themeId)
 QString ThemeSwitcherPlugin::displayNameForTheme(
     const QString& themeId) const
 {
+    if (themeId == QStringLiteral("midnight_forest")) return QStringLiteral("午夜森林 · 松绿与柔金");
+    if (themeId == QStringLiteral("stage_dark")) return QStringLiteral("暗色舞台 · 经典深色与舞台蓝");
+    if (themeId == QStringLiteral("studio_light")) return QStringLiteral("明亮工作室 · 清爽浅色与自然光");
+    if (themeId == QStringLiteral("warm_paper")) return QStringLiteral("暖纸 · 奶油纸色与陶土红");
+    if (themeId == QStringLiteral("cyberpunk")) return QStringLiteral("赛博朋克 · 雨夜都市 / 霓虹玻璃");
+    if (themeId == QStringLiteral("tavern_adventure")) return QStringLiteral("酒馆冒险 · 深木棕与烛光金");
     QStringList words =
         themeId.split(QLatin1Char('_'), Qt::SkipEmptyParts);
     for (QString& word : words)

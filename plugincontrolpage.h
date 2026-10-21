@@ -8,6 +8,7 @@ class QLabel;
 class PluginManager;
 class QPushButton;
 class QTableWidget;
+class QPlainTextEdit;
 
 class PluginControlPage : public QWidget
 {
@@ -17,6 +18,7 @@ public:
     explicit PluginControlPage(QWidget* parent = nullptr);
 
     void setPluginManager(PluginManager* manager);
+    void setAdministrator(bool administrator);
 
 signals:
     void backRequested();
@@ -38,12 +40,14 @@ private slots:
 private:
     QString selectedPluginId() const;
     void runPluginAction(const PluginAdminModel::ActionResult& result);
+    void updateSelection();
 
 private:
     PluginManager* m_manager;
     PluginAdminModel m_model;
     QLabel* m_summaryLabel;
     QTableWidget* m_table;
+    QPlainTextEdit* m_details;
     QPushButton* m_loadButton;
     QPushButton* m_refreshButton;
     QPushButton* m_startButton;

@@ -4,6 +4,8 @@
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPlainTextEdit>
+#include <QSignalBlocker>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QAbstractItemView>
@@ -54,17 +56,23 @@ PluginControlPage::PluginControlPage(QWidget* parent)
         QStringLiteral("名称"),
         QStringLiteral("版本"),
         QStringLiteral("状态"),
-        QStringLiteral("依赖"),
-        QStringLiteral("路径"),
-        QStringLiteral("作者"),
+        QStringLiteral("代次"),
+        QStringLiteral("生命周期"),
+        QStringLiteral("事务"),
         QStringLiteral("错误")
     });
     m_table->horizontalHeader()->setStretchLastSection(true);
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setMaximumSectionSize(260);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->verticalHeader()->hide();
+    m_details = new QPlainTextEdit(this);
+    m_details->setObjectName(QStringLiteral("pluginDiagnostics"));
+    m_details->setReadOnly(true);
+    m_details->setMaximumHeight(180);
+    m_details->setMinimumHeight(100);
 
     auto* actionRow = new QHBoxLayout;
     m_loadButton = new QPushButton(QStringLiteral("手动加载"), this);
@@ -93,6 +101,7 @@ PluginControlPage::PluginControlPage(QWidget* parent)
     rootLayout->addLayout(topRow);
     rootLayout->addWidget(m_summaryLabel);
     rootLayout->addWidget(m_table, 1);
+    rootLayout->addWidget(m_details);
     rootLayout->addLayout(actionRow);
 
     connect(m_backButton, &QPushButton::clicked, this, &PluginControlPage::backRequested);
@@ -108,6 +117,8 @@ PluginControlPage::PluginControlPage(QWidget* parent)
     connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int, int) {
         openSelectedPlugin();
     });
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, &PluginControlPage::updateSelection);
+    updateSelection();
 }
 
 void PluginControlPage::setPluginManager(PluginManager* manager)
@@ -137,6 +148,9 @@ void PluginControlPage::setPluginManager(PluginManager* manager)
     connect(m_manager, &PluginManager::pluginStopped, this, &PluginControlPage::refresh);
     connect(m_manager, &PluginManager::pluginUnloaded, this, &PluginControlPage::refresh);
     connect(m_manager, &PluginManager::pluginReloaded, this, &PluginControlPage::refresh);
+    connect(m_manager, &PluginManager::reloadFinished, this, &PluginControlPage::refresh);
+    connect(m_manager, &PluginManager::pluginDiagnosticsChanged, this,
+            &PluginControlPage::refresh, Qt::QueuedConnection);
     connect(m_manager, &PluginManager::pluginDisabled, this, &PluginControlPage::refresh);
     connect(m_manager, &PluginManager::pluginEnabled, this, &PluginControlPage::refresh);
     connect(m_manager, &PluginManager::pluginLoadFailed, this, [this](const QString&, const QString&) {
@@ -145,9 +159,18 @@ void PluginControlPage::setPluginManager(PluginManager* manager)
     refresh();
 }
 
+void PluginControlPage::setAdministrator(bool administrator)
+{
+    m_model.setAdministrator(administrator);
+    refresh();
+}
+
 void PluginControlPage::refresh()
 {
+    const QString selectedId = selectedPluginId();
+    const QSignalBlocker blocker(m_table);
     const PluginAdminModel::Snapshot snapshot = m_model.snapshot();
+    m_table->clearSelection();
     m_table->setRowCount(snapshot.rows.size());
 
     int row = 0;
@@ -158,9 +181,9 @@ void PluginControlPage::refresh()
             plugin.name,
             plugin.version,
             plugin.state,
-            plugin.dependencies,
-            plugin.filePath,
-            plugin.author,
+            plugin.generation,
+            plugin.lifecycle,
+            plugin.transactionPending ? QStringLiteral("进行中") : QStringLiteral("空闲"),
             plugin.error
         };
 
@@ -170,13 +193,29 @@ void PluginControlPage::refresh()
             if (col == 0)
             {
                 item->setData(Qt::UserRole, plugin.id);
+                item->setData(Qt::UserRole + 1, plugin.details);
+                item->setData(Qt::UserRole + 2, plugin.transactionPending);
             }
+            item->setToolTip(values.at(col));
             m_table->setItem(row, col, item);
         }
+        if (plugin.id == selectedId) m_table->selectRow(row);
         ++row;
     }
 
     m_summaryLabel->setText(snapshot.summaryText);
+    updateSelection();
+}
+
+void PluginControlPage::updateSelection()
+{
+    const auto selected = m_table->selectedItems();
+    const auto* item = selected.isEmpty() ? nullptr : m_table->item(selected.first()->row(), 0);
+    const bool available = item && !item->data(Qt::UserRole + 2).toBool();
+    m_details->setPlainText(item ? item->data(Qt::UserRole + 1).toString() : QString());
+    for (auto* button : {m_startButton, m_stopButton, m_reloadButton, m_openButton,
+                         m_enableButton, m_disableButton, m_unloadButton})
+        button->setEnabled(available);
 }
 
 void PluginControlPage::loadPluginFromFile()
@@ -223,6 +262,7 @@ void PluginControlPage::reloadSelectedPlugin()
 
 void PluginControlPage::openSelectedPlugin()
 {
+    if (!m_openButton->isEnabled()) return;
     const QString pluginId = selectedPluginId();
     if (!pluginId.isEmpty())
     {

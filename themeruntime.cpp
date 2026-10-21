@@ -1,4 +1,5 @@
 #include "themeruntime.h"
+#include "themescenebackdrop.h"
 
 #include <QApplication>
 #include <QFont>
@@ -54,6 +55,38 @@ QWidget {
     selection-color: @HIGHLIGHTED_TEXT@;
 }
 
+QLabel[textRole="title"] {
+    color: @TEXT@;
+    font-size: 24px;
+    font-weight: 600;
+}
+
+QLabel[textRole="subtitle"] {
+    color: @TEXT@;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+QTabWidget::pane {
+    border: 1px solid @DIVIDER@;
+    border-radius: 6px;
+    background: @PANEL@;
+}
+
+QTabBar::tab {
+    color: @TEXT_SECONDARY@;
+    background: @PANEL@;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 6px 12px;
+}
+
+QTabBar::tab:selected {
+    color: @TEXT@;
+    background: @ELEVATED@;
+    border-bottom-color: @ACCENT@;
+}
+
 QWidget#QtMusic {
     background: @WINDOW@;
     border: 5px solid @FRAME_BORDER@;
@@ -83,13 +116,17 @@ QFrame#playbackBar {
 }
 
 QWidget#immersiveContent,
-QWidget#immersiveCenterColumn {
+QWidget#immersiveCenterColumn,
+QWidget#immersiveLyricsColumn,
+QFrame#immersiveTrackMeta,
+QFrame#immersiveTransportBar {
     background: transparent;
+    border: none;
 }
 
 QFrame#immersiveQueuePanel {
     background: @PANEL_GLASS@;
-    border: 1px solid @DIVIDER@;
+    border: 2px solid @BORDER@;
     border-radius: @RADIUS_LG@px;
 }
 
@@ -166,6 +203,180 @@ QLabel#immersivePlaybackError {
     color: @DANGER@;
 }
 
+QFrame[pageHeader="true"] {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid @DIVIDER@;
+    padding-bottom: 8px;
+}
+
+QFrame#lanConnectionBar {
+    background: @ELEVATED@;
+    border: 1px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QFrame#serverPanel {
+    background: @PANEL@;
+    border: 2px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QListWidget#serverList {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+}
+
+QListWidget#serverList::item {
+    border-left: 3px solid transparent;
+    border-radius: @RADIUS_SM@px;
+    padding: 10px 9px;
+}
+
+QListWidget#serverList::item:selected {
+    background: @LIST_SELECTED@;
+    border-left-color: @ACCENT_SECONDARY@;
+}
+
+QFrame#lanStatusPanel {
+    background: @PANEL@;
+    border: 1px solid @BORDER@;
+    border-left: 4px solid @ACCENT_SECONDARY@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QFrame#lanToolBar {
+    background: transparent;
+    border: none;
+}
+
+QWidget#emptyStatePage {
+    background: @PANEL@;
+    border: 2px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QLabel#lanEmptyState {
+    color: @TEXT@;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+QLabel#lanEmptyStateHint {
+    color: @TEXT_SECONDARY@;
+}
+
+QWidget#commonLibraryPage,
+QWidget#playlistModulePage,
+QWidget#playlistGridPage,
+QWidget#playlistGridContent {
+    background: @WINDOW@;
+}
+
+QFrame#libraryPageHeader,
+QFrame#playlistPageHeader {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid @DIVIDER@;
+}
+
+QLabel#libraryPageTitle,
+QLabel#playlistSectionTitle {
+    color: @TEXT@;
+    font-size: 26px;
+    font-weight: 700;
+}
+
+QLabel#playlistPageSubtitle {
+    color: @TEXT_SECONDARY@;
+    font-size: 13px;
+}
+
+QLabel#libraryPageCover,
+QLabel#playlistDetailCover {
+    background: @ELEVATED@;
+    border: 2px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QFrame#libraryListPanel {
+    background: @PANEL@;
+    border: 2px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QFrame#libraryColumnHeader {
+    min-height: 42px;
+    background: @ELEVATED@;
+    border: none;
+    border-bottom: 1px solid @DIVIDER@;
+    border-radius: 0;
+}
+
+QLabel[columnHeader="true"] {
+    color: @TEXT_SECONDARY@;
+    font-weight: 600;
+}
+
+QListWidget#libraryMusicList {
+    background: @PANEL@;
+    alternate-background-color: @ELEVATED@;
+    border: none;
+    border-radius: 0;
+}
+
+QListWidget#libraryMusicList::item {
+    border-bottom: 1px solid @DIVIDER@;
+    padding: 0;
+}
+
+QScrollArea#playlistGridScroll {
+    background: transparent;
+    border: none;
+}
+
+QWidget#playlistCard,
+QWidget#playlistAddCard {
+    background: @PANEL@;
+    border: 1px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QPushButton[playlistCoverButton="true"] {
+    background: @ELEVATED@;
+    border: 1px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+    padding: 0;
+}
+
+QPushButton[playlistCoverButton="true"]:hover {
+    border: 2px solid @ACCENT@;
+}
+
+QPushButton[playlistAddCoverButton="true"] {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+
+QPushButton[playlistAddCoverButton="true"]:hover {
+    background: transparent;
+    border: none;
+}
+
+QLabel#playlistCardName,
+QLabel#playlistAddName {
+    color: @TEXT@;
+    font-weight: 600;
+}
+
+QLabel[textRole="sectionTitle"] {
+    color: @TEXT@;
+    font-size: 12px;
+    font-weight: 600;
+}
+
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     background: @PANEL@;
     color: @TEXT@;
@@ -210,6 +421,39 @@ QPushButton:disabled {
     border-color: @BORDER@;
 }
 
+QPushButton[primary="true"] {
+    background: @ACCENT@;
+    color: @HIGHLIGHTED_TEXT@;
+    border-color: @ACCENT@;
+    font-weight: 600;
+}
+
+QPushButton[primary="true"]:hover {
+    background: @ACCENT_SECONDARY@;
+    border-color: @ACCENT_SECONDARY@;
+}
+
+QPushButton[primary="true"]:disabled {
+    background: @ELEVATED@;
+    color: @TEXT_SECONDARY@;
+    border-color: @BORDER@;
+}
+
+QPushButton[quietAction="true"] {
+    background: transparent;
+    color: @TEXT_SECONDARY@;
+}
+
+QPushButton[quietAction="true"]:hover {
+    color: @TEXT@;
+    background: @BUTTON_HOVER@;
+}
+
+QSplitter::handle {
+    background: transparent;
+    width: 10px;
+}
+
 QPushButton[chromeIconButton="true"],
 QPushButton#min, QPushButton#max, QPushButton#quit {
     background: transparent;
@@ -221,6 +465,12 @@ QPushButton[chromeIconButton="true"]:hover,
 QPushButton#min:hover, QPushButton#max:hover {
     background: @BUTTON_HOVER@;
     border-color: @BORDER@;
+}
+
+QLabel#mailboxUnreadBadge {
+    background: @DANGER@;
+    border: 2px solid @PANEL@;
+    border-radius: 5px;
 }
 
 QPushButton#quit:hover {
@@ -328,6 +578,66 @@ QToolTip {
 }
 )QSS");
 
+    if (!theme.sceneImage.isEmpty()) {
+        style += QStringLiteral(R"QSS(
+QWidget#QtMusic { border: 1px solid @ACCENT@; }
+QWidget#QtMusic QFrame#headerBar {
+    background: @SCENE_HEADER@;
+    border-bottom: 1px solid @ACCENT@;
+}
+QWidget#QtMusic QFrame#navigationRail {
+    background: @SCENE_RAIL@;
+    border-right: 1px solid @ACCENT@;
+}
+QWidget#QtMusic QFrame#playbackBar {
+    background: @SCENE_HEADER@;
+    border-top: 2px solid @ACCENT_SECONDARY@;
+}
+QWidget#QtMusic QFrame#contentFrame,
+QWidget#QtMusic QStackedWidget,
+QWidget#QtMusic QWidget[pluginPage="true"],
+QWidget#QtMusic QWidget[modulePage="true"],
+QWidget#QtMusic QWidget[surfaceRole="window"],
+QWidget#QtMusic QWidget#commonLibraryPage,
+QWidget#QtMusic QWidget#playlistModulePage,
+QWidget#QtMusic QWidget#playlistGridPage,
+QWidget#QtMusic QWidget#playlistGridContent,
+QWidget#QtMusic QWidget#themeSwitcherChoices,
+QWidget#QtMusic QScrollArea,
+QWidget#QtMusic QWidget#qt_scrollarea_viewport {
+    background: transparent; border: none;
+}
+QWidget#QtMusic QWidget#themeSwitcherPage {
+    background: @SCENE_VEIL@;
+}
+QWidget#QtMusic QPushButton[themeChoice="true"] {
+    background: @SCENE_CARD@;
+    border: 1px solid @BORDER@;
+    border-left: 3px solid @ACCENT_SECONDARY@;
+    padding: 18px 20px;
+}
+QWidget#QtMusic QPushButton[themeChoice="true"]:hover {
+    background: @SCENE_CARD_HOVER@;
+    border-color: @ACCENT@;
+}
+QWidget#QtMusic QPushButton[themeChoice="true"]:checked {
+    background: @SCENE_CARD_HOVER@;
+    border: 2px solid @ACCENT@;
+    border-left: 5px solid @ACCENT@;
+}
+QWidget#QtMusic QFrame#libraryListPanel,
+QWidget#QtMusic QListWidget#libraryMusicList,
+QWidget#QtMusic QWidget#playlistCard,
+QWidget#QtMusic QWidget#emptyStatePage {
+    background: @SCENE_CARD@;
+}
+)QSS");
+        style.replace(QStringLiteral("@SCENE_HEADER@"), rgbaCss(theme.panelColor,185));
+        style.replace(QStringLiteral("@SCENE_RAIL@"), rgbaCss(theme.panelColor,155));
+        style.replace(QStringLiteral("@SCENE_VEIL@"), rgbaCss(theme.backgroundColor,35));
+        style.replace(QStringLiteral("@SCENE_CARD@"), rgbaCss(theme.panelColor,205));
+        style.replace(QStringLiteral("@SCENE_CARD_HOVER@"), rgbaCss(theme.elevatedColor,235));
+    }
     style.replace(QStringLiteral("@WINDOW@"),
                   theme.backgroundColor.name(QColor::HexRgb));
     style.replace(QStringLiteral("@PANEL@"),
@@ -533,6 +843,19 @@ void ThemeRuntime::applyPalette(QWidget* widget)
                         QVariant::fromValue<qulonglong>(m_snapshot.revision));
     applySemanticPresentation(widget);
 
+    const QString sceneImage = m_snapshot.tokens.value(QStringLiteral("scene.image")).toString();
+    QWidget* root = widget->window();
+    const bool sceneSurface = root && root->objectName() == QStringLiteral("QtMusic")
+        && !sceneImage.isEmpty();
+    const QString objectName = widget->objectName();
+    const bool sceneChrome = sceneSurface && (objectName == QStringLiteral("headerBar")
+        || objectName == QStringLiteral("navigationRail") || objectName == QStringLiteral("playbackBar"));
+    if (widget == root && root->objectName() == QStringLiteral("QtMusic")) {
+        auto* backdrop = root->findChild<QWidget*>(QStringLiteral("themeSceneBackdrop"), Qt::FindDirectChildrenOnly);
+        if (!backdrop && !sceneImage.isEmpty()) backdrop = new ThemeSceneBackdrop(root);
+        if (backdrop) static_cast<ThemeSceneBackdrop*>(backdrop)->setImage(sceneImage);
+    }
+
     const QString surfaceRole = widget->property("surfaceRole").toString();
     const bool isPage = widget->property("modulePage").toBool()
         || widget->property("pluginPage").toBool();
@@ -544,7 +867,7 @@ void ThemeRuntime::applyPalette(QWidget* widget)
                                     QStringLiteral("color.windowBg"),
                                     m_palette.color(QPalette::Window)));
         widget->setPalette(palette);
-        widget->setAutoFillBackground(true);
+        widget->setAutoFillBackground(!sceneSurface || widget == root);
     }
     else if (surfaceRole == QStringLiteral("panel"))
     {
@@ -554,7 +877,7 @@ void ThemeRuntime::applyPalette(QWidget* widget)
                                     QStringLiteral("color.panelBg"),
                                     m_palette.color(QPalette::Base)));
         widget->setPalette(palette);
-        widget->setAutoFillBackground(true);
+        widget->setAutoFillBackground(!sceneChrome);
     }
     else if (surfaceRole == QStringLiteral("elevated"))
     {
@@ -564,7 +887,7 @@ void ThemeRuntime::applyPalette(QWidget* widget)
                                     QStringLiteral("color.elevatedBg"),
                                     m_palette.color(QPalette::AlternateBase)));
         widget->setPalette(palette);
-        widget->setAutoFillBackground(true);
+        widget->setAutoFillBackground(!sceneChrome);
     }
 
     widget->update();

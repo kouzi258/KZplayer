@@ -5,8 +5,10 @@
 #include <QWidget>
 
 class QEnterEvent;
+class QContextMenuEvent;
 class QLabel;
 class ThemedIconButton;
+class QPushButton;
 
 class ListItemBox : public QWidget
 {
@@ -27,18 +29,28 @@ public:
     void setShowExtractAudioBtn(bool show);
     void setShowLogoLabel(bool show);
     void setSourceTag(bool isOnline);
+    void setFavoritePresentation(bool favorite,
+                                 bool hasLocalSource,
+                                 bool hasServerSource,
+                                 bool downloadComplete,
+                                 const QString& syncState);
     void setDownloadUrl(const QUrl& url);
+    void setShowMvButton(bool show);
     QSize sizeHint() const override;
 
 signals:
     void setIsLike(bool isLike);
     void downloadRequested(const QUrl& url);
     void addToPlaylistRequested();
+    void mvRequested();
+    void keepFavoriteOnDeviceRequested();
+    void hideFavoriteOnDeviceRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
     void onLikeButtonClicked();
@@ -52,8 +64,10 @@ private:
     ThemedIconButton* m_likeButton;
     ThemedIconButton* m_downloadButton;
     ThemedIconButton* m_addPlaylistButton;
+    ThemedIconButton* m_mvButton;
     bool m_isLike = false;
     bool m_hovered = false;
+    bool m_hasFavoriteContext = false;
     QUrl m_downloadUrl;
 };
 

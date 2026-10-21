@@ -10,6 +10,7 @@ struct RemoteCatalogEntry
 {
     QString mediaId;
     QString versionTag;
+    QString contentHash;
     QString title;
     QString artist;
     QString album;
@@ -27,6 +28,22 @@ struct RemoteCatalogEntry
 
     bool isValid() const
     {
+        if (!contentHash.isEmpty())
+        {
+            if (contentHash.size() != 64)
+            {
+                return false;
+            }
+            for (const QChar character : contentHash)
+            {
+                const QChar lower = character.toLower();
+                if (!character.isDigit()
+                    && (lower < QLatin1Char('a') || lower > QLatin1Char('f')))
+                {
+                    return false;
+                }
+            }
+        }
         return !mediaId.trimmed().isEmpty()
                && !versionTag.trimmed().isEmpty()
                && !title.trimmed().isEmpty()

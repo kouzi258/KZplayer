@@ -10,10 +10,13 @@ const empty: DatabaseShape = {
   favorites: [],
   inbox: [],
   uploads: [],
+  uploadOperations: [],
   themes: [],
   musicThemes: [],
   tags: [],
   musicTags: [],
+  tagAliases: [],
+  tagProposals: [],
   playlists: [],
   playlistSongs: []
 };
@@ -22,6 +25,15 @@ export class JsonFileStore implements Store {
   private writeQueue = Promise.resolve();
 
   constructor(private readonly filePath: string) {}
+
+  async health(): Promise<boolean> {
+    try {
+      await this.read();
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   async read(): Promise<DatabaseShape> {
     try {

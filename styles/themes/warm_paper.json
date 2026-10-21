@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "id": "warm_paper",
+  "displayName": "暖纸",
+  "colors": {
+    "window": "#F2EBDD",
+    "panel": "#FFFAF0",
+    "elevated": "#E9DECA",
+    "accent": "#9A4A2E",
+    "accentSecondary": "#446B58",
+    "textPrimary": "#342B23",
+    "textSecondary": "#685947",
+    "border": "#B49D81",
+    "frameBorder": "#8A6E51",
+    "divider": "#C2AC90",
+    "scrollTrack": "#E6D9C5",
+    "scrollHandle": "#A88E70",
+    "lyricText": "#FFFFFF",
+    "secondary": "#8D622A",
+    "playerRecordBase": "#201B17",
+    "playerRecordHighlight": "#57483A",
+    "playerRecordSpindle": "#FFF8E9",
+    "buttonHover": "rgba(154, 74, 46, 30)",
+    "listHover": "rgba(154, 74, 46, 20)",
+    "listSelected": "rgba(154, 74, 46, 38)",
+    "danger": "#B5332B",
+    "dangerText": "#97271F",
+    "dangerBackground": "rgba(181, 51, 43, 20)",
+    "dangerHover": "rgba(181, 51, 43, 34)"
+  },
+  "metrics": {
+    "radiusSm": 4, "radiusMd": 8, "radiusLg": 12,
+    "spacingSm": 8, "spacingMd": 12, "spacingLg": 18,
+    "controlHeightMd": 34
+  },
+  "fonts": {
+    "display": "Microsoft YaHei UI",
+    "body": "Microsoft YaHei",
+    "utility": "Consolas"
+  }
+}

@@ -1,0 +1,77 @@
+name: qtmusic
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: qtmusic
+      MYSQL_USER: qtmusic
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run start.sh or start.ps1 first}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run start.sh or start.ps1 first}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP -h 127.0.0.1 -u qtmusic -D qtmusic -e "SELECT 1" >/dev/null 2>&1']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+  server:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        DEBIAN_APT_MIRROR: ${DEBIAN_APT_MIRROR:-deb.debian.org}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "${SERVER_BIND_IP:-0.0.0.0}:${SERVER_PORT:-9001}:9001"
+    environment:
+      QTMUSIC_SERVER_HOST: 0.0.0.0
+      QTMUSIC_SERVER_PORT: "9001"
+      QTMUSIC_DATA_DIR: /app/data
+      QTMUSIC_PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://localhost:9001}
+      QTMUSIC_SERVER_NAME: ${SERVER_NAME:-QtMusic Library}
+      QTMUSIC_MDNS_ENABLED: "false"
+      QTMUSIC_ADMIN_PORT: "9002"
+      QTMUSIC_STORAGE_DRIVER: mysql
+      QTMUSIC_MYSQL_HOST: mysql
+      QTMUSIC_MYSQL_PORT: "3306"
+      QTMUSIC_MYSQL_DATABASE: qtmusic
+      QTMUSIC_MYSQL_USER: qtmusic
+      QTMUSIC_MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run start.sh or start.ps1 first}
+      QTMUSIC_TRANSCODING_ENABLED: ${TRANSCODING_ENABLED:-false}
+      QTMUSIC_UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-209715200}
+      QTMUSIC_UPLOADS_PER_DAY: ${UPLOADS_PER_DAY:-5}
+      QTMUSIC_UPLOAD_EXTENSIONS: ${UPLOAD_EXTENSIONS:-.mp3,.flac,.wav,.m4a,.ogg,.aac,.wma}
+    volumes:
+      - server-data:/app/data
+      - type: bind
+        source: ${MUSIC_DIR:-./music}
+        target: /app/data/music
+        read_only: false
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, node, deployment/healthcheck.mjs, ready]
+      interval: 15s
+      timeout: 8s
+      retries: 10
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+volumes:
+  mysql-data:
+  server-data:

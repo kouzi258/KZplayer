@@ -1,0 +1,5 @@
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+deployment/*.sh text eol=lf
+deployment/*.mjs text eol=lf
+deployment/*.yaml text eol=lf

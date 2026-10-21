@@ -22,6 +22,7 @@ class QPushButton;
 class QResizeEvent;
 class QSlider;
 class QShowEvent;
+class QStackedWidget;
 class QVBoxLayout;
 class ThemedIconButton;
 class VinylRecordWidget;
@@ -44,16 +45,22 @@ public:
     void setVisualActivity(bool active);
     void renderAudioAnalysis(const AudioAnalysis::Frame& frame);
     void resetAudioAnalysis();
+    QStackedWidget* visualizationStack() const { return m_visualizationStack; }
+    void setVisualizerAvailable(bool available);
+    void showVisualization();
 
 signals:
     void togglePlaybackRequested();
     void previousRequested();
     void nextRequested();
     void playbackModeRequested();
+    void seekPreviewRequested(qreal ratio);
     void seekRequested(qreal ratio);
+    void lyricSeekRequested(qint64 positionMs);
     void volumeRequested(int volume);
     void queueIndexRequested(int index);
     void closeRequested();
+    void visualizationRequested();
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;
@@ -70,8 +77,12 @@ private:
     AmbientBackgroundWidget* m_background;
     QWidget* m_content;
     QVBoxLayout* m_rootLayout;
+    QHBoxLayout* m_bodyLayout;
     QWidget* m_lyricsColumn;
+    QWidget* m_centerColumn;
     QWidget* m_queueColumn;
+    QFrame* m_trackMeta;
+    QFrame* m_transportBar;
     ImmersiveLyricsView* m_lyricsView;
     VinylRecordWidget* m_vinyl;
     AudioHorizonWidget* m_audioHorizon;
@@ -89,6 +100,8 @@ private:
     ThemedIconButton* m_playButton;
     ThemedIconButton* m_nextButton;
     QPushButton* m_closeButton;
+    QPushButton* m_visualizerButton;
+    QStackedWidget* m_visualizationStack;
     QListWidget* m_queueList;
     QSlider* m_volumeSlider;
     PlaybackSnapshot m_playbackSnapshot;

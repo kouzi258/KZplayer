@@ -146,11 +146,13 @@ void VlcEventBridge::recordEvent(
         recorded = m_mailbox.recordState(VlcEventState::Opening);
         break;
     case libvlc_MediaPlayerBuffering:
+        // Cache progress is independent of transport state. VLC 3 can send
+        // 100% after Playing (including after a seek), with no new Playing
+        // event afterwards. Keep the last real transport state in the mailbox.
         recorded =
             m_mailbox.recordBuffering(
                 static_cast<int>(std::lround(
-                    event->u.media_player_buffering.new_cache)))
-            | m_mailbox.recordState(VlcEventState::Buffering);
+                    event->u.media_player_buffering.new_cache)));
         break;
     case libvlc_MediaPlayerPlaying:
         recorded = m_mailbox.recordState(VlcEventState::Playing);

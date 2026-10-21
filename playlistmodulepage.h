@@ -18,6 +18,7 @@ class QDropEvent;
 class QEvent;
 class QObject;
 class QPushButton;
+class QResizeEvent;
 class QScrollArea;
 class QStackedWidget;
 class QUrl;
@@ -42,6 +43,7 @@ protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     bool handlePlaylistDropUrls(const QList<QUrl>& urls);
@@ -49,6 +51,7 @@ private:
     IPlaylistLibrary& repository();
     const IPlaylistLibrary& repository() const;
     void updateGridTitle();
+    int desiredGridColumns() const;
     void refreshPlaylistGrid();
     void openPlaylist(int playlistId);
     int createPlaylist();
@@ -70,6 +73,7 @@ private:
     QStackedWidget* m_stack;
     QWidget* m_gridPage;
     QLabel* m_gridTitle;
+    QLabel* m_gridSubtitle;
     QScrollArea* m_scrollArea;
     QWidget* m_gridContent;
     QGridLayout* m_gridLayout;
@@ -81,8 +85,10 @@ private:
     QListWidget* m_songList;
     QPushButton* m_backButton;
     QPushButton* m_playAllButton;
+    QPushButton* m_deleteButton;
 
     int m_currentPlaylistId;
+    int m_gridColumns;
     bool m_hasPendingMusic;
     Music m_pendingMusic;
 };

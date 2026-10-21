@@ -12,6 +12,9 @@
 #include "playlistpluginmessages.h"
 #include "recbox.h"
 #include "immersiveplaybackpage.h"
+#include "library_core/libraryuserdatacoordinator.h"
+#include "library_core/librarycore.h"
+#include "library_core/libraryprojectionadapter.h"
 
 #include <QDebug>
 #include <QDesktopServices>
@@ -132,6 +135,18 @@ void QtMusic::connectSignalAndSlots()
     connect(ui->pluginSettings, &QPushButton::clicked, this, [this]() {
         showModulePage(pluginControlPage);
     });
+    connect(ui->mailbox, &QPushButton::clicked, this, [this]() {
+        const QString mailboxPluginId = QStringLiteral("qt_music.mailbox");
+        showPluginWidgetPage(mailboxPluginId);
+        if (!pluginWidgetHost || !pluginWidgetHost->contains(mailboxPluginId))
+            showModulePage(pluginControlPage);
+    });
+    connect(ui->accountButton, &QPushButton::clicked, this, [this]() {
+        const QString accountPluginId = QStringLiteral("qt_music.online_music");
+        showPluginWidgetPage(accountPluginId);
+        if (!pluginWidgetHost || !pluginWidgetHost->contains(accountPluginId))
+            showModulePage(pluginControlPage);
+    });
     connect(ui->lineEdit, &QLineEdit::returnPressed, this, [this]() {
         if (corePluginAdapter
             && corePluginAdapter->eventManager())
@@ -176,6 +191,22 @@ void QtMusic::connectSignalAndSlots()
     connect(ui->likePage, &CommonPage::addToPlaylistRequested, this, &QtMusic::onAddToPlaylistRequested);
     connect(ui->localPage, &CommonPage::addToPlaylistRequested, this, &QtMusic::onAddToPlaylistRequested);
     connect(ui->recentPage, &CommonPage::addToPlaylistRequested, this, &QtMusic::onAddToPlaylistRequested);
+    connect(ui->likePage, &CommonPage::keepFavoriteOnDeviceRequested,
+            this, [this](const QString& musicId) {
+        QString error;
+        if (!libraryUserDataCoordinator
+            || !libraryUserDataCoordinator->keepFavoriteOnDevice(musicId, &error))
+            qWarning() << "Unable to keep favorite on device:" << error;
+        refreshLikePage();
+    });
+    connect(ui->likePage, &CommonPage::hideFavoriteOnDeviceRequested,
+            this, [this](const QString& musicId) {
+        QString error;
+        if (!libraryUserDataCoordinator
+            || !libraryUserDataCoordinator->hideFavoriteOnDevice(musicId, &error))
+            qWarning() << "Unable to hide favorite on device:" << error;
+        refreshLikePage();
+    });
     connect(ui->likePage, &CommonPage::localAudioExtracted, this, [this](const QString& filePath) {
         appendImportedLocalMusic(QStringList{filePath});
     });
@@ -213,12 +244,16 @@ void QtMusic::connectSignalAndSlots()
 
 
     connect(ui->progressBar, &MusicSlider::setMusicSliderPositon, this, &QtMusic::onMusicSliderChanged);
+    connect(ui->progressBar,
+            &MusicSlider::seekPreviewed,
+            playbackCoordinator,
+            &PlaybackCoordinator::previewSeekRatio);
 }
 
 
 void QtMusic::updateBtformAnimal()
 {
-    if (authMode || !currentPage)
+    if (!currentPage)
     {
         const QList<BtForm*> btForms = this->findChildren<BtForm*>();
         for (auto btForm : btForms)
@@ -254,14 +289,6 @@ void QtMusic::updateBtformAnimal()
 
 void QtMusic::onQtMusicQuit()
 {
-
-#ifdef HAVE_WEBSOCKETS
-    if (wsClient)
-    {
-        wsClient->stop();
-    }
-#endif
-
     if (!libraryCore)
     {
         musicList.writeToDB();
@@ -368,12 +395,6 @@ void QtMusic::showDownloadPage()
 {
     if (!downloadPage)
     {
-        return;
-    }
-
-    if (networkFeaturesEnabled() && !isUserLoggedIn())
-    {
-        promptLoginRequired(tr("下载"));
         return;
     }
 
@@ -504,11 +525,6 @@ void QtMusic::onPlaylistPluginPlayRequested(const QString& eventType, const QVar
 
 void QtMusic::onBtFormClick(int pageId)
 {
-    if (authMode)
-    {
-        return;
-    }
-
     if (!networkFeaturesEnabled()
         && (pageId == 0 || pageId == 1 || pageId == 2))
     {
@@ -562,6 +578,23 @@ void QtMusic::onBtFormClick(int pageId)
     {
         refreshLikePage();
     }
+    else if (pageId == 5 && libraryCore && libraryCore->isReady())
+    {
+        QString error;
+        recentMusicList = LibraryProjectionAdapter::toMusicList(
+            libraryCore->tracks(LibraryView::Recent, &error));
+        if (error.isEmpty())
+            ui->recentPage->reFresh(recentMusicList);
+        else
+            qWarning() << "Unable to refresh recent projection:" << error;
+    }
+}
+
+void QtMusic::showMainPage()
+{
+    currentPage = ui->localPage;
+    ui->stackedWidget->setCurrentWidget(ui->localPage);
+    updateBtformAnimal();
 }
 
 

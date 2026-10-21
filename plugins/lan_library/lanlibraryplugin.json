@@ -5,6 +5,11 @@
   "description": "Discover, pair with and browse trusted QtMusic LAN servers.",
   "author": "QtMusic",
   "capabilities": ["music.lan-source"],
+  "provides": [{"capability": "music.lan-source", "version": "1.0.0"}],
+  "requires": [
+    {"capability": "network.lan-connection", "version": ">=2.0.0 <3.0.0"},
+    {"capability": "host.media-actions", "version": ">=1.0.0 <2.0.0"}
+  ],
   "defaultEnabled": true,
   "navigationPlacement": "online_music",
   "requiresSession": false

@@ -1,0 +1,11 @@
+{
+  "id": "qt_music.desktop_pet",
+  "name": "鲸鱼娘桌宠",
+  "version": "1.0.0",
+  "description": "会眨眼、撒娇、吃鱼干和随音乐起舞的鲸鱼娘桌面伙伴。",
+  "author": "QtMusic",
+  "capabilities": ["ui.desktop-pet"],
+  "defaultEnabled": true,
+  "navigationPlacement": "my_music",
+  "requiresSession": false
+}
