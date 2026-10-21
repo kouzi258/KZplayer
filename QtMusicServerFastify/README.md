@@ -56,6 +56,33 @@ User-data tables:
 
 `song_tags` uses a composite primary key and indexes for database-level protection. The server also validates song/tag existence before writes and can remove dangling tag/theme links on read, so remote database edits do not depend only on hard foreign keys.
 
+## Ordinary Account Registration
+
+Bind the client to the server with a pairing code first. The server advertises
+registration through `GET /connection/info` in `payload.accountRegistration`.
+After pairing, the client can submit:
+
+```http
+POST /v1/session/register
+Authorization: Bearer <paired-device-token>
+Content-Type: application/json
+
+{"username":"listener","displayName":"Listener","password":"choose-a-long-password"}
+```
+
+Usernames must contain 3–128 characters; passwords must contain 10–1024 characters.
+`displayName` is optional and defaults to the username. A successful request returns
+HTTP 201 with the same device-bound access/refresh session payload as login, so the
+client signs in immediately. Accounts created through this endpoint always have
+the `user` role. An unpaired or revoked device receives HTTP 401, an account token
+receives HTTP 403, invalid input receives HTTP 400, and an existing username receives
+HTTP 409. JSON fallback and MySQL use the same registration service.
+
+The client exposes registration on the bound server page and in the music hall.
+Update the server source and rebuild/restart it to enable the new endpoint. For
+Docker deployments, run `docker compose up -d --build server` in `deployment/`;
+retain the existing database and identity volumes.
+
 ## QtMusic Client Config
 
 ```ini

@@ -37,6 +37,7 @@ inline const QString PluginWidgetCloseRequested = QStringLiteral("plugin.widget.
 inline const QString PluginWidgetOpenRequested = QStringLiteral("plugin.widget.openRequested");
 inline const QString OnlineSearchRequested = QStringLiteral("online.search.requested");
 inline const QString OnlineSearchAccepted = QStringLiteral("online.search.accepted");
+inline const QString AccountRegistrationRequested = QStringLiteral("account.registration.requested");
 inline const QString OnlineFavoriteRequested = QStringLiteral("online.favorite.requested");
 
 }

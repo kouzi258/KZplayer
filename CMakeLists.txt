@@ -933,6 +933,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     endfunction()
 
     qt_add_executable(QtMusicLanLibraryLifecycleTest
+        plugineventbus.cpp plugineventbus.h
         tests/plugin_runtime/tst_lanlibrarylifecycle.cpp
         plugins/lan_library/lanlibraryplugin.cpp
         plugins/lan_library/lanlibraryplugin.h
@@ -1819,6 +1820,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(QtMusicOnlineBridgeTest
+        plugineventbus.cpp plugineventbus.h
         tests/plugin_runtime/tst_onlinebridge.cpp
         ${QTMUSIC_ONLINE_PLUGIN_SOURCES})
     target_link_libraries(QtMusicOnlineBridgeTest PRIVATE Qt::Widgets Qt::Test QtMusicIconRuntime)

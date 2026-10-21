@@ -21,6 +21,7 @@ public:
 
     void setServerId(const QString& serverId);
     void setRegistrationAvailable(bool available);
+    void openRegistration();
     void render(const AccountSessionSnapshot& account,
                 const UserDataSyncSnapshot& sync);
 
@@ -39,7 +40,6 @@ signals:
 private:
     void updateLoginEnabled();
     void submitLogin();
-    void openRegistration();
     void updateRegistrationEnabled();
     QString m_serverId;
     bool m_authenticating = false;

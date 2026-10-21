@@ -14,6 +14,7 @@
 #endif
 
 class ILanLibraryService;
+class IAccountSessionService;
 class LanLibraryPage;
 
 class LanLibraryPlugin final
@@ -71,6 +72,8 @@ private:
     ILanLibraryService* m_service = nullptr;
     QPointer<LanLibraryPage> m_page;
     QPointer<QObject> m_serviceObject;
+    QPointer<QObject> m_accountObject;
+    IAccountSessionService* m_account = nullptr;
     bool m_acceptingRequests = false;
     bool m_quiescing = false;
 };

@@ -54,6 +54,7 @@ public:
 
 public slots:
     void onSearchRequested(const QString& eventType, const QVariantMap& data);
+    void onAccountRegistrationRequested(const QString& eventType, const QVariantMap& data);
 
 private:
     void refreshFromHost(const LanLibrarySnapshot& snapshot);

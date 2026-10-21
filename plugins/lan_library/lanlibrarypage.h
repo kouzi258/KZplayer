@@ -21,8 +21,13 @@ public:
         QWidget* parent = nullptr);
     ~LanLibraryPage() override;
     void setAcceptingRequests(bool accepting);
+    void setRegistrationAvailable(bool available);
+    QString activeServerId() const;
 
 signals:
+    void accountRegistrationRequested(const QString& serverId);
+    void accountLoginRequested(const QString& serverId);
+    void accountServerChanged();
     void playRequested(const QList<HostMediaTrack>& tracks,
                        int startIndex);
     void downloadRequested(const HostMediaTrack& track);
@@ -43,6 +48,8 @@ private:
     LanLibraryModel m_model;
     bool m_acceptingRequests = true;
     QMetaObject::Connection m_observation;
+    QWidget* m_accountPanel = nullptr;
+    bool m_registrationAvailable = false;
 };
 
 #endif // LANLIBRARYPAGE_H

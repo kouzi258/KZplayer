@@ -3,6 +3,8 @@
 #include "interface/IHostCapabilityProvider.h"
 #include "interface/ILanLibraryService.h"
 #include "interface/PluginCapabilities.h"
+#include "interface/PluginEvents.h"
+#include "interface/IAccountSessionService.h"
 #include "lanlibrarypage.h"
 
 #include <QIcon>
@@ -24,7 +26,7 @@ QString LanLibraryPlugin::name() const
 
 QString LanLibraryPlugin::version() const
 {
-    return QStringLiteral("0.1.0");
+    return QStringLiteral("0.2.0");
 }
 
 QString LanLibraryPlugin::description() const
@@ -105,6 +107,28 @@ bool LanLibraryPlugin::initialize()
     }
 
     m_page = new LanLibraryPage(m_service);
+    m_accountObject = provider->hostCapability(PluginCapabilities::AccountSession);
+    m_account = qobject_cast<IAccountSessionService*>(m_accountObject.data());
+    const auto refreshRegistration = [this]() {
+        if (m_page) m_page->setRegistrationAvailable(m_acceptingRequests
+            && m_accountObject && m_account && m_account->canRegister(m_page->activeServerId()));
+    };
+    connect(m_page, &LanLibraryPage::accountServerChanged, this, refreshRegistration);
+    if (m_account) m_account->observe(m_page, refreshRegistration);
+    connect(m_page, &LanLibraryPage::accountRegistrationRequested, this,
+            [this](const QString& serverId) {
+        if (!m_acceptingRequests || !m_accountObject || !m_account
+            || !m_account->canRegister(serverId) || !eventManager()) return;
+        eventManager()->publish(PluginEvents::PluginWidgetOpenRequested,
+            {{QStringLiteral("pluginId"), QStringLiteral("qt_music.online_music")}});
+        eventManager()->publish(PluginEvents::AccountRegistrationRequested,
+            {{QStringLiteral("serverId"), serverId}});
+    });
+    connect(m_page, &LanLibraryPage::accountLoginRequested, this, [this](const QString&) {
+        if (m_acceptingRequests && eventManager())
+            eventManager()->publish(PluginEvents::PluginWidgetOpenRequested,
+                {{QStringLiteral("pluginId"), QStringLiteral("qt_music.online_music")}});
+    });
     m_page->setAcceptingRequests(false);
     connect(m_page, &LanLibraryPage::playRequested,
             this, [this](const QList<HostMediaTrack>& tracks,
@@ -223,6 +247,8 @@ bool LanLibraryPlugin::resumeAfterRollback()
 void LanLibraryPlugin::cleanup()
 {
     m_acceptingRequests = false;
+    m_accountObject = nullptr;
+    m_account = nullptr;
     if (m_page)
     {
         delete m_page;

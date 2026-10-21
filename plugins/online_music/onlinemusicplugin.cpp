@@ -17,7 +17,7 @@ const QString PluginId = QStringLiteral("qt_music.online_music");
 OnlineMusicPlugin::OnlineMusicPlugin(QObject* parent) : QObject(parent) {}
 OnlineMusicPlugin::~OnlineMusicPlugin() { cleanup(); }
 QString OnlineMusicPlugin::name() const { return QStringLiteral("音乐馆"); }
-QString OnlineMusicPlugin::version() const { return QStringLiteral("0.4.0"); }
+QString OnlineMusicPlugin::version() const { return QStringLiteral("0.4.1"); }
 QString OnlineMusicPlugin::description() const
 { return QStringLiteral("浏览已配对服务器的曲库，并使用宿主播放、缓存与下载能力"); }
 QString OnlineMusicPlugin::author() const { return QStringLiteral("QtMusic"); }
@@ -201,6 +201,9 @@ bool OnlineMusicPlugin::startPlugin()
     if (eventManager()) eventManager()->subscribe(
         PluginEvents::OnlineSearchRequested,
         IBaseEventBus::Subscription(this, SLOT(onSearchRequested(QString,QVariantMap))));
+    if (eventManager()) eventManager()->subscribe(
+        PluginEvents::AccountRegistrationRequested,
+        IBaseEventBus::Subscription(this, SLOT(onAccountRegistrationRequested(QString,QVariantMap))));
     m_observation = m_service->observeLanLibrary(this,
         [this](const LanLibrarySnapshot& snapshot) { refreshFromHost(snapshot); });
     refreshFromHost(m_service->lanLibrarySnapshot());
@@ -261,6 +264,16 @@ void OnlineMusicPlugin::refreshFromHost(const LanLibrarySnapshot& snapshot)
     if (m_accountPanel) m_accountPanel->setServerId(snapshot.activeServerId);
     refreshAccountPresentation();
     applySearch(m_page->searchText());
+}
+
+void OnlineMusicPlugin::onAccountRegistrationRequested(const QString&, const QVariantMap& data)
+{
+    if (!m_started || !m_serviceObject || !m_accountObject || !m_accountPanel) return;
+    const QString serverId = data.value(QStringLiteral("serverId")).toString().trimmed();
+    if (serverId.isEmpty() || !m_account->canRegister(serverId)) return;
+    if (m_snapshot.activeServerId != serverId) m_service->setActiveServer(serverId);
+    refreshFromHost(m_service->lanLibrarySnapshot());
+    if (m_snapshot.activeServerId == serverId) m_accountPanel->openRegistration();
 }
 
 void OnlineMusicPlugin::refreshAccountPresentation()

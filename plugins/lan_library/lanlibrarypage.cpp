@@ -6,6 +6,7 @@
 #include <QHeaderView>
 #include <QIcon>
 #include <QListWidgetItem>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QScrollArea>
@@ -45,6 +46,35 @@ LanLibraryPage::LanLibraryPage(
     ui->pairingPanel->setLayout(pairingRows);
     ui->pairingLabel->setWordWrap(true);
     ui->serverTitleLabel->setWordWrap(true);
+    m_accountPanel = new QFrame(ui->lanStatusPanel);
+    m_accountPanel->setObjectName(QStringLiteral("lanAccountRegistrationPanel"));
+    auto* accountLayout = new QVBoxLayout(m_accountPanel);
+    accountLayout->setContentsMargins(0, 10, 0, 0);
+    accountLayout->setSpacing(8);
+    auto* accountHint = new QLabel(tr("服务器已绑定。注册普通账户后，可同步收藏、歌单和站内信。"), m_accountPanel);
+    accountHint->setWordWrap(true);
+    accountHint->setProperty("textRole", QStringLiteral("secondary"));
+    accountLayout->addWidget(accountHint);
+    auto* accountActions = new QHBoxLayout;
+    auto* registerButton = new QPushButton(tr("注册普通账户"), m_accountPanel);
+    registerButton->setObjectName(QStringLiteral("lanRegisterButton"));
+    registerButton->setProperty("primary", true);
+    auto* loginButton = new QPushButton(tr("已有账户，去登录"), m_accountPanel);
+    loginButton->setObjectName(QStringLiteral("lanAccountLoginButton"));
+    accountActions->addWidget(registerButton);
+    accountActions->addWidget(loginButton);
+    accountActions->addStretch();
+    accountLayout->addLayout(accountActions);
+    ui->statusLayout->addWidget(m_accountPanel);
+    m_accountPanel->hide();
+    connect(registerButton, &QPushButton::clicked, this, [this]() {
+        if (acceptsCommands() && m_accountPanel->isVisible())
+            emit accountRegistrationRequested(m_model.activeServer());
+    });
+    connect(loginButton, &QPushButton::clicked, this, [this]() {
+        if (acceptsCommands() && m_accountPanel->isVisible())
+            emit accountLoginRequested(m_model.activeServer());
+    });
     auto fingerprintPolicy = ui->fingerprintLabel->sizePolicy();
     fingerprintPolicy.setHorizontalPolicy(QSizePolicy::Ignored);
     ui->fingerprintLabel->setSizePolicy(fingerprintPolicy);
@@ -200,6 +230,17 @@ LanLibraryPage::~LanLibraryPage()
     delete ui;
 }
 
+QString LanLibraryPage::activeServerId() const
+{
+    return m_model.activeServer();
+}
+
+void LanLibraryPage::setRegistrationAvailable(bool available)
+{
+    m_registrationAvailable = available;
+    renderActiveServer();
+}
+
 void LanLibraryPage::setAcceptingRequests(bool accepting)
 {
     if (m_acceptingRequests == accepting) return;
@@ -227,6 +268,7 @@ void LanLibraryPage::render(
     rebuildServers();
     renderActiveServer();
     rebuildTracks();
+    emit accountServerChanged();
     const int qualityIndex = ui->qualityCombo->findData(
         snapshot.preferredQualityProfile);
     if (qualityIndex >= 0 && qualityIndex != ui->qualityCombo->currentIndex())
@@ -388,6 +430,7 @@ void LanLibraryPage::renderActiveServer()
         ui->pairingPanel->setVisible(false);
         ui->connectButton->setEnabled(false);
         ui->forgetButton->setEnabled(false);
+        m_accountPanel->hide();
         return;
     }
 
@@ -412,6 +455,8 @@ void LanLibraryPage::renderActiveServer()
             ? tr("重新连接")
             : tr("连接"));
     ui->forgetButton->setEnabled(true);
+    m_accountPanel->setVisible(m_registrationAvailable
+        && found->state == LanLibraryServerState::Online);
 }
 
 void LanLibraryPage::selectServerRow(int row)
@@ -430,6 +475,7 @@ void LanLibraryPage::selectServerRow(int row)
     }
     renderActiveServer();
     rebuildTracks();
+    emit accountServerChanged();
 }
 
 QList<HostMediaTrack> LanLibraryPage::visibleMedia() const

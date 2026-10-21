@@ -22,7 +22,7 @@ void QtMusicShell::setupUi(QWidget* host)
     likePage = m_generatedUi->likePage;
     lineEdit = m_generatedUi->lineEdit;
     mailbox = m_generatedUi->mailbox;
-    accountButton = new QPushButton(tr("登录账户"), host);
+    accountButton = new QPushButton(tr("登录 / 注册"), host);
     accountButton->setObjectName(QStringLiteral("accountEntryButton"));
     accountButton->setMinimumHeight(36);
     accountButton->setMaximumWidth(150);
@@ -114,7 +114,7 @@ void QtMusicShell::setAccountSnapshot(const AccountSessionSnapshot& account)
     const QString name = account.displayName.isEmpty() ? account.userId : account.displayName;
     accountButton->setText(hasAccount
         ? accountButton->fontMetrics().elidedText(name.isEmpty() ? tr("我的账户") : name, Qt::ElideRight, 120)
-        : account.state == AccountSessionState::Authenticating ? tr("正在登录…") : tr("登录账户"));
+        : account.state == AccountSessionState::Authenticating ? tr("正在登录…") : tr("登录 / 注册"));
     accountButton->setToolTip(hasAccount ? tr("我的账户：%1\n服务器：%2").arg(name, account.serverId)
-        : tr("登录账户，同步收藏、歌单和站内信"));
+        : tr("登录或注册普通账户，同步收藏、歌单和站内信；注册前请先绑定服务器"));
 }
