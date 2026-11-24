@@ -3,6 +3,8 @@
 QtMusic 是一个基于 Qt 6 Widgets 和 LibVLC 的本地优先音乐播放器。宿主负责播放、
 资料库、下载与缓存；歌单、主题、在线音乐等可拆卸功能通过动态插件接入。
 
+面向开发与维护的[项目技术文档](docs/项目技术文档/项目技术文档.md)涵盖技术栈、核心流程、事务、插件实例、服务端、Android 和关键函数的中文注释代码。
+
 当前项目仍处于第一版开发阶段。建议先以本地播放器使用，再按需要启用插件或部署
 局域网服务。公共互联网音乐平台、云同步和远程管理尚未达到生产可用状态。
 
@@ -10,19 +12,25 @@ QtMusic 是一个基于 Qt 6 Widgets 和 LibVLC 的本地优先音乐播放器�
 
 | 能力 | 状态 | 说明 |
 | --- | --- | --- |
+| 启动加载页 | 可用 | 内置音乐律动 GIF；后台准备播放组件和曲库，显示加载状态后自动进入主界面 |
 | 本地导入、目录扫描、播放、收藏、历史 | 可用 | 使用新的 `LibraryCore` 和宿主播放链路 |
+| 启动与播放偏好 | 可用 | SQLite 保存音量、静音、播放顺序、歌曲队列与进度；支持固定启动音量和可选自动续播 |
 | 歌单 | 可用 | `qt_music.playlist` 插件，默认启用 |
 | 主题切换 | 可用 | `qt_music.theme_switcher` 插件，默认启用 |
+| 音乐可视化 | 可用 | `qt_music.visualizer` 插件，歌词页内的流光频谱、星环脉冲与粒子音浪，默认启用 |
+| 鲸鱼娘桌宠 | 可用 | `qt_music.desktop_pet` 插件，随机小动作、音乐律动、鼠标互动与三边探头收起，默认启用 |
+| 音乐 AI 助手 | M4 已接入 | 持久聊天与表情气泡；重启问候、清空当前显示并保留历史记忆；按标签、专辑、歌手批量整理命名歌单，默认 bg.png 封面；双终端调试插件默认禁用 |
 | 音乐馆 | 可用 | `qt_music.online_music` 默认禁用；浏览已配对服务器并复用宿主播放、缓存、下载能力 |
 | HTTP 分片缓存、离线回退、下一首预取 | 可用 | 由宿主统一持有，插件不会创建第二套缓存 |
 | 局域网目录、配对、证书固定、Range 流媒体 | 自动验收通过 | `qt_music.lan_library` 默认启用；宿主持有连接、曲库、播放和缓存 |
 | 局域网 AAC 音质表征 | 可用 | 服务端按需生成 256/96 kbps M4A；未就绪时明确回退原文件 |
-| 上传、审核、站内信 | 可用 | 宿主负责流式上传与同步；三个 UI 插件默认禁用 |
+| 上传、审核、站内信 | 可用 | 宿主负责流式上传与同步；上传、站内信默认启用，管理入口仅对 owner/admin 显示 |
 | 公网生产部署 | 实验性 | 可部署测试服务，不建议直接对公众开放 |
 
 架构范围和实施顺序以 [执行基线](docs/execution-baseline.md) 为准。
 
-服务器一键部署：参见 [Docker + MySQL 部署指南](QtMusicServerFastify/deployment/README.md)。
+Linux 首次部署：参见 [Linux 服务器部署手册](docs/linux-server-deployment.md)。
+一键启动与配置参考 [Docker + MySQL 部署指南](QtMusicServerFastify/deployment/README.md)。
 提供 Linux/Windows 启动脚本、持久化数据卷和命令行配对管理；Docker 容器实际运行验收待完成。
 
 ## 目录概览
@@ -49,7 +57,7 @@ QtMusic/
 - Qt 6.5 或更高版本，MSVC 2022 64 位套件
 - CMake 3.19 或更高版本
 - Visual Studio 2022 C++ 工具链
-- 项目自带的 `VLC/` 开发与运行文件
+- `VLC/` 中的开发文件，以及同版本的 64 位 VLC 运行库和 `plugins/` 目录
 - 可选：Qt Multimedia、Qt Test
 
 最省事的方式是用 Qt Creator 打开根目录的 `CMakeLists.txt`，选择 MSVC 2022 64 位
@@ -59,12 +67,24 @@ Kit，然后构建 `Release`。命令行示例：
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
   -DCMAKE_PREFIX_PATH="C:\Qt\6.9.3\msvc2022_64"
 cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
 ```
 
-将 `CMAKE_PREFIX_PATH` 改成自己的 Qt 安装目录。构建会同时生成客户端和五个内置
+将 `CMAKE_PREFIX_PATH` 改成自己的 Qt 安装目录。构建会同时生成客户端和十一个内置
 插件，并把插件复制到可执行文件附近的 `app_plugins` 目录。VLC DLL 和 VLC 的
 `plugins` 目录也由 CMake 复制；不要把 QtMusic 插件放进 VLC 的 `plugins` 目录。
+
+测试默认关闭。日常验证可以在独立目录配置测试，再只构建本次需要的测试目标。例如：
+
+```powershell
+$qt = 'C:\Qt\6.9.3\msvc2022_64'
+$env:Path = "$qt\bin;$env:Path"
+cmake -S . -B build/tests -G "Visual Studio 17 2022" -A x64 `
+  "-DCMAKE_PREFIX_PATH=$qt" -DBUILD_TESTING=ON
+cmake --build build/tests --config Release --target QtMusicThemeSceneTest
+ctest --test-dir build/tests -C Release -R '^QtMusicThemeSceneTest$' --output-on-failure
+```
+
+运行全量测试时，先构建 `build/tests` 的默认目标，再去掉 `ctest` 的 `-R` 过滤条件。
 
 ## 本地使用
 
@@ -77,6 +97,153 @@ ctest --test-dir build -C Release --output-on-failure
 
 本地播放不依赖服务器、网络插件或媒体缓存。网络不可用时，已完整缓存的在线媒体
 仍可离线回退播放。
+
+歌词由宿主的沉浸播放页显示，无需安装独立歌词插件。本地歌曲优先使用曲目记录中
+指定的本地 `.lrc`，其次查找音频同名文件，再按歌名与歌手匹配同目录文件。
+支持 UTF-8、UTF-16 和 Windows 常见 GBK 歌词，以及时间偏移、同一行多时间戳、
+同时间戳的双语歌词。播放前奏时显示“歌词即将开始”，空白时间戳可清空上一句；
+点击歌词行可跳转到对应位置。远程歌词 URL 目前不在歌词页下载。
+
+## 启动与播放偏好
+
+点击播放栏音量图标，再点“启动与播放偏好…”。默认记住上次音量、静音、播放顺序、
+歌曲和队列，并恢复退出时的进度；启动后保持暂停，点击播放即可继续。
+可改用 0–100% 的固定启动音量，关闭队列或进度记忆，或开启“上次退出时正在播放，
+下次启动后自动续播”。关闭队列记忆会清除已保存的歌曲与进度，当前播放不受影响。
+
+数据存放在现有用户数据目录的 `database/playback.db`，每 5 秒记录一次播放进度，
+退出时再保存。便携模式使用程序目录下的 `data/database/playback.db`。
+详细行为与验证见 [播放偏好持久化](docs/playback-persistence.md)。
+
+## 音乐可视化与新主题
+
+点击播放栏封面、歌曲名或“词”进入歌词页，再点右上角“音乐可视化”切换画面，
+点“返回歌词”恢复唱片、滚动歌词和播放队列。插件 `qt_music.visualizer` 默认启用，
+不再占用独立侧栏入口；插件停用或卸载时回到歌词视图并收起切换按钮。
+插件界面仅保留模式、动态效果、强度和画布，播放控制、进度及当前歌词由歌词页提供。
+
+提供“流光频谱”“星环脉冲”“粒子音浪”三种模式。粒子音浪以玫红和暖金呈现
+240 根镜像插值辐条、随频段起伏的轮廓、能量驱动的粒子流和重拍扩散。
+可调动感强度；关闭“动态效果”时不绘制粒子和扩散，只保留实时频谱。
+数据来自宿主现有音频分析，不创建播放器或解码器。暂停、切歌或数据中断超过 1.5 秒
+时清空旧帧；切回歌词、关闭歌词页、禁用或卸载时释放音频订阅和绘制定时器。
+复用宿主已有 FFT 的 32 项可视化频段；桌宠原有八频段保持兼容。
+画面是频谱的艺术呈现，不是原始 PCM 波形，插值也不增加实际频率分辨率。
+
+呈现方式、动态效果开关与强度保存在 `plugin_config.ini` 的 `Visualizer/v1/` 命名空间。
+支持热重载与失败回滚；运行时分析数据不持久化。
+
+在主题中心选择新主题：
+
+- **午夜森林**：深松绿背景、薄荷绿强调色和柔金点缀。
+- **暖纸**：奶油纸色背景、陶土红强调色和深苔绿点缀。
+- **赛博朋克**：雨夜霓虹都市全窗背景、玻璃感导航与播放栏、青/洋红边框，主题中心采用双列卡片。
+- **酒馆冒险**：深木棕背景、烛光金与苔绿，宋体标题和暖色唱片细节。
+
+四套主题均使用完整 schema v2 JSON，嵌入应用资源，统一更新宿主和插件。
+主题中心右上角“更换背景图…”可为当前主题选图，立即应用并保存到用户主题 JSON 的
+`scene.image`。图片自动复制到应用数据目录，重启或移动原图后仍然有效。
+
+```powershell
+cmake --build build --config Release --target QtMusicVisualizerTest QtMusicMusicVisualizationBridgeTest
+ctest --test-dir build -C Release -R "Visualizer|MusicVisualizationBridge" --output-on-failure
+```
+
+设计及验收范围见 [可视化插件说明](docs/visualizer-and-themes.md)。
+
+## 鲸鱼娘桌宠
+
+构建客户端后会自动生成并投放 `QtMusicDesktopPetPlugin.dll`，默认启用。左侧“我的音乐”
+区域的“桌宠”入口提供设置；在插件管理中可独立禁用、启用和热重载。
+
+- 蓝发鲸鱼娘全身透明逐帧动画：眨眼待机、挥手、开心、吃饭、玩球、拖拽、睡觉和唤醒。
+  已恢复原图集、原表情及视频转换的连续动画；左右探头保留自然眼距修正。
+- 播放音乐时以约 3.3 秒一轮轻轻摇摆，RMS 和低频只影响幅度（最大约 3°），不随音量加速。
+  保留自然眨眼；明显节拍只触发最多 2 像素的小幅起伏，密集或持续节拍不会连续抖动。
+  暂停、停止和缓冲时回到待机；未收到分析帧时使用基础律动，不将其标记为节拍分析。
+- 单击摸头或唤醒；双击打开聊天输入框；拖拽移动；滚轮调整大小；右键可播放/暂停、喂食、玩球、切歌和隐藏。
+- 吃饭包含拿起/收好餐具，坐下和摔倒包含起身收尾；完整播完后才回到站立，新的交互仍可立即打断。
+  主体动作恢复原视频转换的连续帧，保留之前的进入和收尾。见 [素材恢复说明](docs/desktop-pet-video-restored.md)。
+- 待机每累计 18–40 秒做一次动作：短距离散步与点头、伸懒腰、思考、打哈欠、欢呼、坐下交替；操作播放器不会反复重置这个计时。
+- 散步靠近屏幕边缘会向内走；鼠标靠近、聊天、播放音乐时停下自动走动。鼠标停留约一秒会点头回应，同一次停留不重复打扰。
+- 设置页和右键菜单均可关闭“自由走动”或“鼠标停留时回应”，重启后保留。关闭自由走动仍可原地做小动作和手动走路，详见 [桌宠陪伴行为](docs/desktop-pet-companion.md)。
+  没有播放音乐时，未互动 2 分钟睡觉、4 分钟醒来、5 分钟向模型发送隐藏心跳，弹出撒娇回复并轻晃对话框；同一段待机只触发一次。随机动作不重置计时。设置页“新增小动作 → 播放动作”和右键“小动作”可试玩全部 12 种新增动作。
+- 拖到屏幕左、右、下边缘松手可收起为小型探头，单击或拖拽恢复；保存收起方向，音乐变化不会自动展开。
+  [随机待机与贴边说明](docs/desktop-pet-idle-and-edges.md) 记录素材来源和行为规则。
+  设置页提供动作试玩、120–360 像素尺寸、置顶开关和“找回桌宠”。
+- 可选“左右踏步舞”和“抬手摆裙舞”：原版手脚、裙摆逐帧动作，每组 12 帧，
+  在桌宠中约 4 秒一轮，不随音量加速；点击选择并试玩，重启后保留。默认仍为轻轻摇摆。
+  [素材包](plugins/desktop_pet/assets/generated/README.md) 提供原始透明图集、运行时 GIF 和 WebP。
+- 可选择本地舞蹈 GIF（≤20 MB、≤2048 × 2048），其他互动仍使用内置动作；无效文件保留
+  当前动作，重启后文件丢失则回退内置动画。GIF 以原速的 75% 播放，不随音量加速。
+  自定义文件按路径引用，请保留在固定位置。
+- 大小、位置、显示、置顶、音乐舞蹈和 GIF 路径保存到 `plugin_config.ini` 的 `DesktopPet/v1/`
+  命名空间。隐藏停止动画并释放分析订阅；禁用或卸载会销毁窗口，不影响宿主音乐播放。
+
+内置动作无需网络、账号或 API Key。当前使用原图集与视频转换素材；角色原始参考来自 [vlln/whale-girl](https://github.com/vlln/whale-girl)，
+角色署名 ZipZipPipe；固定版本和上游 MIT 许可见
+[素材说明](plugins/desktop_pet/assets/NOTICE.md)。这是同人桌宠，不代表 DeepSeek 官方产品。
+
+桌宠相关自动验收：
+
+```powershell
+cmake --build build --config Release --target QtMusicDesktopPetTest QtMusicMusicVisualizationBridgeTest
+ctest --test-dir build -C Release -R "DesktopPet|MusicVisualizationBridge" --output-on-failure
+```
+
+## 音乐助手：双终端与音乐工具
+
+宿主提供 `host.music-commands` 1.0 能力，负责命令校验、排队、请求关联、取消与反馈记录。
+桌宠双击打开聊天输入框，使用统一的 `MusicLineEdit`：跟随主题、支持中文输入法、回车发送、
+Esc 关闭、保留未发送草稿。输入 `/help` 查看命令，`/status` 查询真实播放器快照；普通文字
+交给小汐的模型 API。这一入口不依赖音乐助手调试插件是否启用。
+
+模型使用用户指定的阿里云 `deepseek-v4.1-flash`，密钥读取用户环境变量 **`TalkModel Api`**
+（含空格），兼容 `TALKMODEL_API_KEY` 和 `DASHSCOPE_API_KEY`。无需将密钥写入代码。
+小汐支持普通聊天，也可按明确请求调用音乐工具；聊天不会自动获得播放权限。
+对话自动保存在用户数据目录的 `database/assistant_chat.sqlite`，重启恢复；模型只取得有限的
+近期对话和本轮必要音乐结果。人设与回复 JSON 见 [whale-girl.json](music_assistant/whale-girl.json)。
+填充聊天气泡随主题变化，带已有六种表情贴纸；关闭输入框后新回复可在桌宠旁短暂冒泡，
+不抢焦点。详见 [第三阶段说明](docs/music-assistant-m3.md)。
+
+在插件管理中启用默认禁用的“音乐助手”（`qt_music.music_assistant`），进入“我的音乐”下的
+音乐助手页，可分别打开命令终端和反馈终端。两者默认隐藏，关闭调试窗口后仍继续接收结果；
+反馈按序列、请求 ID、阶段和结果筛选。停用或卸载插件会关闭所属会话、取消未完成请求。
+聊天开启思考模式，最终回复中的动作名由客户端校验后播放；心跳提示不显示成用户消息，历史仍持久保存。
+主动陪伴节奏、取消规则与兼容方式见 [桌宠思考对话与闲置心跳](docs/desktop-pet-presence.md)。
+桌宠聊天关闭时结束手动命令会话，模型回复继续；隐藏或停用桌宠才取消模型本轮，不影响调试终端。
+
+支持 `/help`、`/status`、`/search`、`/tags.search`、`/tags.tracks`、`/track.get`、
+`/play`、`/pause`、`/resume`、`/stop`、`/playlist.list`、`/playlist.get`、
+`/playlist.create`、`/playlist.add`、`/tracks.select` 和 `/playlist.addselection`。
+未知字段和超限参数均拒绝，完整参数由 `/help` 返回。
+搜索结果提供当前会话内可复制的歌曲/标签引用；播放和歌单操作使用这些引用，不能传任意地址。
+桌宠聊天增加可滚动、可复制的结构化结果区。
+
+可以直接对桌宠说“把爵士标签的歌曲做成《爵士时光》歌单”，或按专辑、歌手收集歌曲并加入
+指定歌单。宿主自动分页并按字段精确匹配，一组最多 1000 首；重复歌曲自动跳过。新建歌单
+默认使用资源 `:/images/bg.png`，加入已有歌单保留原封面；创建与批量加歌不会自动播放。
+完整流程、示例与限制见 [第四阶段说明](docs/music-assistant-m4.md)。
+
+本地搜索复用资料库；服务器搜索先使用当前登录的音乐馆，未登录时仅自动使用唯一可用的已配对
+服务器。标签检索只使用已有标准标签，第一版一次筛选一个标签。创建和加歌的业务写入、同步
+队列和去重记录原子提交；已提交的播放不会因助手取消而自动停止。播放返回 `PLAYING` 前会
+观察真实播放状态，用户插入新操作时旧命令返回 `STALE_CONTEXT` 或 `SUPERSEDED`。
+
+歌单命令可访问本地歌单和本工具在当前服务器/账户创建的歌单；旧账户歌单缺少来源绑定时不
+推断其服务器归属。刚被搜索到但尚未进入本地音乐馆目录的歌曲可直接播放，加歌会逐项返回
+`CATALOG_NOT_SYNCED`，请刷新音乐馆后重试。操作明细区分 `added`、`skipped`、`failed`。
+
+通道为应用内部结构化协议，不执行系统 shell；终端日志在内存，聊天与歌单去重记录分别持久化。
+自然语言搜索、播放及歌单操作已接入。多标签组合、公共平台来源和供应商配置 UI 尚未实现。使用示例和
+验证边界见 [第二阶段说明](docs/music-assistant-m2.md)。参见
+[音乐 AI 助手设计稿](docs/superpowers/specs/2026-09-21-music-ai-assistant-design.md) 和
+[双终端第一阶段计划](docs/superpowers/plans/2026-09-21-music-assistant-command-channels.md)。
+
+```powershell
+cmake --build build --config Release --target QtMusicMusicToolsTest QtMusicMusicCommandParserTest QtMusicMusicCommandRuntimeTest QtMusicMusicCommandCapabilityTest QtMusicMusicAssistantTest QtMusicDesktopPetTest
+ctest --test-dir build -C Release -R "MusicTools|MusicCommand|MusicAssistant|DesktopPet|MusicVisualizationBridge" --output-on-failure
+```
 
 ## 客户端配置
 
@@ -252,7 +419,7 @@ QTMUSIC_ADMIN_PORT=9002
 Enabled=true
 ProtocolVersion=1
 ManualAddress=https://192.168.1.20:9001
-PreferredQualityProfile=original
+PreferredQualityProfile=auto
 ```
 
 启动客户端后，“在线音乐”区域会出现“局域网音乐”。选择服务器并连接；首次连接时，
@@ -402,8 +569,11 @@ MailboxBaseUrl=https://music.example.com
 
 ### 上传审核与站内信
 
-上传、站内信和服务器管理插件默认禁用。账户登录后，在插件管理中按需启用
-`qt_music.upload` 与 `qt_music.mailbox`；owner/admin 账户再启用 `qt_music.admin`。
+上传和站内信插件默认启用。从左侧“在线音乐”进入“上传音乐”，未登录时可从上传页前往
+账户登录；站内信可从标题栏进入。服务器管理插件默认启用，但导航和插件管理中的条目仅对
+当前已登录的 owner/admin 显示；普通用户不能打开管理页或发起管理操作。退出、刷新会话或切换
+账户后会关闭管理页并清空管理数据。已有的显式禁用设置继续生效，管理员可在插件管理中重新启用。
+首次 owner 初始化由服务器终端的 `deployment/admin-cli.mjs bootstrap-owner` 完成，客户端不提供初始化表单。
 上传文件先流式写入服务器隔离目录，成功接收后状态为 `pending_review`，不会立即出现在
 音乐馆。管理员可试听、批准、驳回或重试失败操作；批准后文件移动到音乐目录的
 `approved/` 子目录并进入在线目录，驳回会删除隔离文件。接收、批准、驳回和处理失败
@@ -421,6 +591,10 @@ QTMUSIC_UPLOAD_EXTENSIONS=.mp3,.flac,.wav,.m4a,.ogg,.aac,.wma
 服务器日志、隔离目录和音乐目录权限，不要直接改数据库状态。
 
 ## 使用插件
+
+桌宠回复语音由默认启用的 **DeepSeek Voice** 插件提供，使用本机选定的元气声线。
+直接在“桌宠设置”或桌宠右键菜单切换“开启语音助手”；关闭后立即停声。语音服务在后台运行，没有独立页面。
+配置与生命周期说明见 [桌宠语音说明](docs/deepseek-voice.md)。
 
 ### 管理现有插件
 
@@ -440,11 +614,13 @@ QTMUSIC_UPLOAD_EXTENSIONS=.mp3,.flac,.wav,.m4a,.ogg,.aac,.wma
 | --- | --- | --- |
 | `qt_music.playlist` | 启用 | 我的音乐 |
 | `qt_music.theme_switcher` | 启用 | 标题栏入口 |
+| `qt_music.desktop_pet` | 启用 | 我的音乐；桌面透明悬浮窗 |
+| `qt_music.deepseek_voice` | 启用 | 后台桌宠语音；开关位于桌宠设置与右键菜单 |
 | `qt_music.lan_library` | 启用 | 在线音乐 |
-| `qt_music.online_music` | 禁用 | 在线音乐 |
-| `qt_music.upload` | 禁用 | 隐藏，需登录 |
-| `qt_music.mailbox` | 禁用 | 隐藏，需登录 |
-| `qt_music.admin` | 禁用 | 我的音乐，仅 owner/admin |
+| `qt_music.online_music` | 启用 | 在线音乐及标题栏账户入口 |
+| `qt_music.upload` | 启用 | 在线音乐；页面提供登录入口 |
+| `qt_music.mailbox` | 启用 | 标题栏站内信入口 |
+| `qt_music.admin` | 启用 | 我的音乐；仅当前已登录的 owner/admin 可见 |
 
 插件启用状态写入可执行文件目录的 `plugin_state.ini`，插件私有配置写入
 `plugin_config.ini`。热重载使用 `.plugin_cache` 的影子副本。排查插件行为时可以删除

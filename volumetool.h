@@ -25,10 +25,12 @@ public:
     void calcVolume();
     void onSilenceBtnClicked();
     void setAudioOutputService(IAudioOutputService* service);
+    void renderPlaybackVolume(int volume, bool muted);
 
 signals:
     void setMusicMuted(bool muted);
     void setMusicVolume(int volume);
+    void playbackPreferencesRequested();
 
 protected:
     void onThemeChanged() override;

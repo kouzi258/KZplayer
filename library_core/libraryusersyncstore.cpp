@@ -59,6 +59,17 @@ QString syncState(const QString& accountId)
         : QStringLiteral("pending");
 }
 
+QString normalizedAccountId(const QString& accountId)
+{
+    const QString trimmed = accountId.trimmed();
+    return trimmed.isEmpty() ? QStringLiteral("") : trimmed;
+}
+
+QString nonNullText(const QString& value)
+{
+    return value.isNull() ? QStringLiteral("") : value;
+}
+
 bool setError(const QSqlQuery& query, QString* errorMessage)
 {
     if (errorMessage)
@@ -139,16 +150,25 @@ bool LibraryUserSyncStore::enqueue(
 QList<PendingUserMutation> LibraryUserSyncStore::pending(
     const QString& accountId,
     int limit,
-    QString* errorMessage) const
+    QString* errorMessage,
+    const QString& commandScope) const
 {
     QList<PendingUserMutation> result;
     StoreDatabase connection(m_databasePath, errorMessage);
+    QSqlQuery scopedTable(connection.get());
+    scopedTable.exec(QStringLiteral("SELECT 1 FROM sqlite_master WHERE type='table' AND name='music_command_outbox'"));
+    const bool scoped = !commandScope.isEmpty() && scopedTable.next();
     QSqlQuery query(connection.get());
     query.prepare(QStringLiteral(
         "SELECT mutation_id,account_id,entity_type,entity_id,base_revision,payload_json "
         "FROM sync_outbox WHERE account_id=? AND state IN ('pending','failed') "
-        "ORDER BY created_at,mutation_id LIMIT ?"));
+        ) + (scoped ? QStringLiteral(
+            "AND NOT EXISTS (SELECT 1 FROM music_command_outbox s WHERE s.mutation_id=sync_outbox.mutation_id AND s.scope<>?) "
+            "AND NOT EXISTS (SELECT 1 FROM music_command_playlists p WHERE p.playlist_id=CASE "
+            "WHEN entity_type='playlist' THEN entity_id WHEN entity_type='playlistItem' THEN json_extract(payload_json,'$.playlistId') END AND p.scope<>?) ") : QString())
+        + QStringLiteral("ORDER BY created_at,mutation_id LIMIT ?"));
     query.addBindValue(accountId.trimmed());
+    if (scoped) { query.addBindValue(commandScope); query.addBindValue(commandScope); }
     query.addBindValue(qBound(1, limit, 1000));
     if (!query.exec())
     {
@@ -287,15 +307,30 @@ QList<SyncedInboxMessage> LibraryUserSyncStore::inbox(
     const QString& accountId,
     QString* errorMessage) const
 {
+    return inboxByArchiveState(accountId, false, errorMessage);
+}
+
+QList<SyncedInboxMessage> LibraryUserSyncStore::archivedInbox(
+    const QString& accountId,
+    QString* errorMessage) const
+{
+    return inboxByArchiveState(accountId, true, errorMessage);
+}
+
+QList<SyncedInboxMessage> LibraryUserSyncStore::inboxByArchiveState(
+    const QString& accountId, bool archived, QString* errorMessage) const
+{
     QList<SyncedInboxMessage> result;
+    if (accountId.trimmed().isEmpty()) return result;
     StoreDatabase connection(m_databasePath, errorMessage);
     QSqlQuery query(connection.get());
     query.prepare(QStringLiteral(
         "SELECT message_id,account_id,title,body,is_read,is_archived,is_deleted,revision,"
         "category,sender,received_at "
-        "FROM inbox_projection WHERE account_id=? AND is_archived=0 AND is_deleted=0 "
-        "ORDER BY revision DESC,message_id"));
+        "FROM inbox_projection WHERE account_id=? AND is_archived=? AND is_deleted=0 "
+        "ORDER BY received_at DESC,message_id DESC"));
     query.addBindValue(accountId.trimmed());
+    query.addBindValue(archived);
     if (!query.exec())
     {
         setError(query, errorMessage);
@@ -392,11 +427,9 @@ bool LibraryUserSyncStore::applyRemoteChanges(
                 QStringLiteral("SELECT playlist_id FROM playlists WHERE account_id=? AND sync_state='synced'"),
                 QStringLiteral("DELETE FROM playlists WHERE playlist_id=? AND account_id=?"),
                 QStringLiteral("playlist"),
-                pendingPlaylistParents)
-            && clearRows(
-                QStringLiteral("SELECT message_id FROM inbox_projection WHERE account_id=?"),
-                QStringLiteral("DELETE FROM inbox_projection WHERE message_id=? AND account_id=?"),
-                QStringLiteral("inboxState"));
+                pendingPlaylistParents);
+        // Bootstrap contains message states, but not their content. Keep the
+        // cached inbox until every content page has arrived successfully.
         if (!cleared)
         {
             database.rollback();
@@ -511,8 +544,10 @@ bool LibraryUserSyncStore::applyRemoteChanges(
             else
             {
                 QSqlQuery resolve(database);
+                // 远端 playlistItem 变更不带标题，而 snapshot_title 是 NOT NULL：
+                // 绑定空 QString 会写入 SQL NULL 直接违反约束并回滚整个批次，因此回落到本地资产标题。
                 resolve.prepare(QStringLiteral(
-                    "SELECT asset_id FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
+                    "SELECT asset_id, title FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
                 const QString mediaId = change.payload.value(QStringLiteral("mediaId")).toString();
                 resolve.addBindValue(mediaId);
                 resolve.addBindValue(mediaId);
@@ -532,7 +567,7 @@ bool LibraryUserSyncStore::applyRemoteChanges(
                 query.addBindValue(change.payload.value(QStringLiteral("playlistId")).toString());
                 query.addBindValue(resolve.value(0).toString());
                 query.addBindValue(change.payload.value(QStringLiteral("position")).toInt());
-                query.addBindValue(QString());
+                query.addBindValue(resolve.value(1).toString());
                 query.addBindValue(nowUtc());
                 query.addBindValue(accountId);
                 query.addBindValue(change.revision);
@@ -541,8 +576,9 @@ bool LibraryUserSyncStore::applyRemoteChanges(
         else if (change.entityType == QStringLiteral("history"))
         {
             QSqlQuery resolve(database);
+            // 同 playlistItem：远端 history 变更不含 title，snapshot_title NOT NULL 必须给真实值。
             resolve.prepare(QStringLiteral(
-                "SELECT asset_id FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
+                "SELECT asset_id, title FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
             const QString mediaId = change.payload.value(QStringLiteral("mediaId")).toString();
             resolve.addBindValue(mediaId);
             resolve.addBindValue(mediaId);
@@ -562,7 +598,7 @@ bool LibraryUserSyncStore::applyRemoteChanges(
                 Qt::UTC).toString(Qt::ISODateWithMs));
             query.addBindValue(static_cast<qint64>(
                 change.payload.value(QStringLiteral("positionMs")).toDouble()));
-            query.addBindValue(QString());
+            query.addBindValue(resolve.value(1).toString());
             query.addBindValue(accountId);
             query.addBindValue(change.revision);
         }
@@ -622,8 +658,25 @@ bool LibraryUserSyncStore::replaceInboxMessages(
     StoreDatabase connection(m_databasePath, errorMessage);
     QSqlDatabase& database = connection.get();
     if (!database.isOpen() || !database.transaction()) return false;
+    QSet<QString> pendingIds;
+    QSqlQuery pending(database);
+    pending.prepare(QStringLiteral(
+        "SELECT entity_id FROM sync_outbox WHERE account_id=? "
+        "AND entity_type='inboxState' AND state IN ('pending','failed')"));
+    pending.addBindValue(accountId);
+    if (!pending.exec())
+    {
+        database.rollback();
+        return setError(pending, errorMessage);
+    }
+    while (pending.next()) pendingIds.insert(pending.value(0).toString());
+    QSet<QString> receivedIds;
     for (const SyncedInboxMessage& message : messages)
     {
+        receivedIds.insert(message.messageId);
+        // A pull may finish after a local read/archive/delete. Refresh content while
+        // preserving that unsent state until its mutation is acknowledged.
+        const bool preserveState = pendingIds.contains(message.messageId);
         QSqlQuery query(database);
         query.prepare(QStringLiteral(
             "INSERT INTO inbox_projection(message_id,account_id,title,body,category,sender,"
@@ -631,16 +684,18 @@ bool LibraryUserSyncStore::replaceInboxMessages(
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(message_id,account_id) DO UPDATE SET title=excluded.title,"
             "body=excluded.body,category=excluded.category,sender=excluded.sender,"
-            "received_at=excluded.received_at,is_read=excluded.is_read,is_archived=excluded.is_archived,"
-            "is_deleted=excluded.is_deleted,revision=MAX(revision,excluded.revision),"
-            "updated_at=excluded.updated_at"));
+            "received_at=excluded.received_at,")
+            + (preserveState ? QString() : QStringLiteral(
+                "is_read=excluded.is_read,is_archived=excluded.is_archived,"
+                "is_deleted=excluded.is_deleted,"))
+            + QStringLiteral("revision=MAX(revision,excluded.revision),updated_at=excluded.updated_at"));
         query.addBindValue(message.messageId);
         query.addBindValue(accountId);
-        query.addBindValue(message.title);
-        query.addBindValue(message.body);
-        query.addBindValue(message.category);
-        query.addBindValue(message.sender);
-        query.addBindValue(message.receivedAt);
+        query.addBindValue(nonNullText(message.title));
+        query.addBindValue(nonNullText(message.body));
+        query.addBindValue(nonNullText(message.category));
+        query.addBindValue(nonNullText(message.sender));
+        query.addBindValue(nonNullText(message.receivedAt));
         query.addBindValue(message.read);
         query.addBindValue(message.archived);
         query.addBindValue(message.deleted);
@@ -652,6 +707,33 @@ bool LibraryUserSyncStore::replaceInboxMessages(
             return setError(query, errorMessage);
         }
     }
+    QSqlQuery existing(database);
+    existing.prepare(QStringLiteral("SELECT message_id FROM inbox_projection WHERE account_id=?"));
+    existing.addBindValue(accountId);
+    if (!existing.exec())
+    {
+        database.rollback();
+        return setError(existing, errorMessage);
+    }
+    QStringList removedIds;
+    while (existing.next())
+    {
+        const QString id = existing.value(0).toString();
+        if (!receivedIds.contains(id) && !pendingIds.contains(id)) removedIds.append(id);
+    }
+    existing.finish();
+    for (const QString& id : removedIds)
+    {
+        QSqlQuery remove(database);
+        remove.prepare(QStringLiteral("DELETE FROM inbox_projection WHERE account_id=? AND message_id=?"));
+        remove.addBindValue(accountId);
+        remove.addBindValue(id);
+        if (!remove.exec())
+        {
+            database.rollback();
+            return setError(remove, errorMessage);
+        }
+    }
     return database.commit();
 }
 
@@ -661,9 +743,32 @@ bool LibraryUserSyncStore::setInboxState(
     qint64 baseRevision,
     QString* errorMessage) const
 {
+    if (accountId.trimmed().isEmpty() || message.messageId.trimmed().isEmpty()
+        || message.accountId != accountId)
+    {
+        if (errorMessage) *errorMessage = QStringLiteral("站内信不属于当前账户");
+        return false;
+    }
     StoreDatabase connection(m_databasePath, errorMessage);
     QSqlDatabase& database = connection.get();
     if (!database.isOpen() || !database.transaction()) return false;
+    QSqlQuery previous(database);
+    previous.prepare(QStringLiteral(
+        "SELECT is_read,is_archived,is_deleted FROM inbox_projection "
+        "WHERE account_id=? AND message_id=?"));
+    previous.addBindValue(accountId);
+    previous.addBindValue(message.messageId);
+    if (!previous.exec())
+    {
+        database.rollback();
+        return setError(previous, errorMessage);
+    }
+    const bool unchanged = previous.next()
+        && previous.value(0).toBool() == message.read
+        && previous.value(1).toBool() == message.archived
+        && previous.value(2).toBool() == message.deleted;
+    previous.finish();
+    if (unchanged) return database.commit();
     QSqlQuery query(database);
     query.prepare(QStringLiteral(
         "INSERT INTO inbox_projection(message_id,account_id,title,body,category,sender,received_at,"
@@ -672,11 +777,11 @@ bool LibraryUserSyncStore::setInboxState(
         "is_archived=excluded.is_archived,is_deleted=excluded.is_deleted,updated_at=excluded.updated_at"));
     query.addBindValue(message.messageId);
     query.addBindValue(accountId);
-    query.addBindValue(message.title);
-    query.addBindValue(message.body);
-    query.addBindValue(message.category);
-    query.addBindValue(message.sender);
-    query.addBindValue(message.receivedAt);
+    query.addBindValue(nonNullText(message.title));
+    query.addBindValue(nonNullText(message.body));
+    query.addBindValue(nonNullText(message.category));
+    query.addBindValue(nonNullText(message.sender));
+    query.addBindValue(nonNullText(message.receivedAt));
     query.addBindValue(message.read);
     query.addBindValue(message.archived);
     query.addBindValue(message.deleted);
@@ -749,7 +854,7 @@ bool LibraryUserSyncStore::setFavorite(
             "account_id=excluded.account_id,sync_state=excluded.sync_state"));
         projection.addBindValue(resolvedAssetId);
         projection.addBindValue(nowUtc());
-        projection.addBindValue(accountId.trimmed());
+        projection.addBindValue(normalizedAccountId(accountId));
         projection.addBindValue(syncState(accountId));
         projection.addBindValue(baseRevision);
     }
@@ -864,7 +969,7 @@ bool LibraryUserSyncStore::createOrUpdatePlaylist(
     projection.addBindValue(playlist.coverPath);
     projection.addBindValue(playlist.createdAt.isEmpty() ? timestamp : playlist.createdAt);
     projection.addBindValue(timestamp);
-    projection.addBindValue(accountId.trimmed());
+    projection.addBindValue(normalizedAccountId(accountId));
     projection.addBindValue(syncState(accountId));
     projection.addBindValue(baseRevision);
     PendingUserMutation mutation;
@@ -981,7 +1086,7 @@ bool LibraryUserSyncStore::addPlaylistItem(
     insert.addBindValue(item.album);
     insert.addBindValue(item.sourceUrl);
     insert.addBindValue(nowUtc());
-    insert.addBindValue(accountId);
+    insert.addBindValue(normalizedAccountId(accountId));
     insert.addBindValue(syncState(accountId));
     insert.addBindValue(baseRevision);
     PendingUserMutation mutation;
@@ -1078,7 +1183,7 @@ bool LibraryUserSyncStore::recordPlayback(
     query.addBindValue(record.coverUrl);
     query.addBindValue(record.lyricUrl);
     query.addBindValue(record.durationMs);
-    query.addBindValue(accountId.trimmed());
+    query.addBindValue(normalizedAccountId(accountId));
     query.addBindValue(syncState(accountId));
     query.addBindValue(baseRevision);
     if (!query.exec())
@@ -1127,11 +1232,11 @@ bool LibraryUserSyncStore::applyInboxState(
         "revision=MAX(revision,excluded.revision),updated_at=excluded.updated_at"));
     query.addBindValue(message.messageId);
     query.addBindValue(message.accountId);
-    query.addBindValue(message.title);
-    query.addBindValue(message.body);
-    query.addBindValue(message.category);
-    query.addBindValue(message.sender);
-    query.addBindValue(message.receivedAt);
+    query.addBindValue(nonNullText(message.title));
+    query.addBindValue(nonNullText(message.body));
+    query.addBindValue(nonNullText(message.category));
+    query.addBindValue(nonNullText(message.sender));
+    query.addBindValue(nonNullText(message.receivedAt));
     query.addBindValue(message.read ? 1 : 0);
     query.addBindValue(message.archived ? 1 : 0);
     query.addBindValue(message.deleted ? 1 : 0);

@@ -1,7 +1,7 @@
 import type { ReadStream } from 'node:fs';
 import type { NormalizedByteRange } from '../media/byteRangeParser.js';
 
-export type RepresentationProfile = 'high' | 'data-saver';
+export type RepresentationProfile = 'high' | 'data-saver' | 'balanced' | 'speech-saver';
 export type RepresentationJobState = 'queued' | 'running' | 'failed' | 'completed';
 
 export interface RepresentationArtifact {

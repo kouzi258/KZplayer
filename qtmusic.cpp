@@ -1,22 +1,34 @@
 ﻿#include "qtmusic.h"
 #include "qtmusicshell.h"
+#include "music_commands/musiccommandruntime.h"
+#include "music_commands/musictoolservice.h"
+#include "music_commands/videocommandexecutor.h"
+#include "music_assistant/assistantchatruntime.h"
+#ifdef QTMUSIC_HAS_ASSISTANT_VOICE
+#include "assistant_voice/assistantvoiceruntime.h"
+#endif
+#include <QJsonDocument>
 #include "qtmusic_helpers.h"
 #include "btform.h"
 #include "interface/IPluginWidget.h"
+#include "interface/IMvPlayerService.h"
 #include "interface/PluginEvents.h"
 #include "plugincore.h"
 #include "plugincontrolpage.h"
 #include "pluginmanager.h"
 #include "playlistpluginmessages.h"
 #include "pluginwidgethost.h"
+#include "immersiveplaybackpage.h"
 #include "downloadruntime.h"
 #include "hostmediaactionsadapter.h"
 #include "audio_analysis/audioanalysisruntime.h"
+#include "audio_analysis/musicvisualizationbridge.h"
 #include "audio_output/audiooutputcontroller.h"
 #include "interface/PluginCapabilities.h"
 #include "interface/ILanConnectionService.h"
 #include "interface/ILanLibraryService.h"
 #include "library_core/librarycore.h"
+#include "library_core/mvlibrarybridge.h"
 #include "library_core/libraryscancontroller.h"
 #include "library_core/libraryplaylistbridge.h"
 #include "library_core/libraryuserdatacoordinator.h"
@@ -28,6 +40,7 @@
 #include "account_sync/musictagruntime.h"
 #include "task_core/usertaskruntime.h"
 #include "user_data/userdataruntimecontext.h"
+#include "playback_state/playbacksessionruntime.h"
 
 #include "themehelper.h"
 #include "themeruntime.h"
@@ -54,7 +67,8 @@ QtMusic::QtMusic(
     LibraryCore* libraryCore,
     ILanConnectionService* lanConnectionService,
     ILanLibraryService* lanLibraryService,
-    QWidget* parent)
+    QWidget* parent,
+    std::function<void(int, const QString&)> startupProgress)
     : QWidget(parent)
     , libraryCore(libraryCore)
     , libraryUserDataCoordinator(nullptr)
@@ -83,14 +97,16 @@ QtMusic::QtMusic(
     , trayIcon(nullptr)
     , trayMenu(nullptr)
     , downloadPage(nullptr)
-    , pageBeforeDownload(nullptr)
     , downloadEntryButton(nullptr)
     , pluginControlPage(nullptr)
-    , pageBeforeModule(nullptr)
     , corePluginAdapter(nullptr)
     , pluginSystem(nullptr)
     , pluginWidgetHost(nullptr)
 {
+    const auto reportStartup = [&startupProgress](int progress, const QString& status) {
+        if (startupProgress) startupProgress(progress, status);
+    };
+    reportStartup(74, tr("正在构建音乐界面"));
     writeStartupTrace("QtMusic ctor start");
     ui->setupUi(this);
     writeStartupTrace("after setupUi");
@@ -133,6 +149,7 @@ QtMusic::QtMusic(
             &LibraryScanController::scanFinished,
             this,
             [this](const QList<LibraryReconcileResult>&) {
+                if (mvLibrary) mvLibrary->requestScan();
                 reloadLibraryProjections();
                 if (switchToLocalAfterScan)
                 {
@@ -174,6 +191,7 @@ QtMusic::QtMusic(
             });
     }
 
+    reportStartup(80, tr("正在连接音频设备"));
     initPlayer();
     writeStartupTrace("after initPlayer");
 
@@ -213,6 +231,10 @@ QtMusic::QtMusic(
             accountSessionRuntime,
             libraryUserDataCoordinator,
             this);
+        accountSessionRuntime->observe(this, [this]() {
+            if (ui) ui->setAccountSnapshot(accountSessionRuntime->snapshot());
+        });
+        ui->setAccountSnapshot(accountSessionRuntime->snapshot());
         userDataSyncRuntime->observe(this, [this]() {
             refreshUnreadInboxIndicator();
         });
@@ -221,6 +243,10 @@ QtMusic::QtMusic(
             lanConnectionService,
             accountSessionRuntime,
             this);
+        serverAdministrationRuntime->observe(this, [this]() {
+            refreshAdministratorAccess();
+        });
+        refreshAdministratorAccess();
         musicUploadRuntime = new MusicUploadRuntime(
             accountSessionRuntime,
             this);
@@ -256,6 +282,7 @@ QtMusic::QtMusic(
         reloadLocalMusicLibrary(false);
     });
 
+    reportStartup(88, tr("正在加载功能插件"));
     initPluginSystem();
     writeStartupTrace("after initPluginSystem");
     if (qApp)
@@ -264,6 +291,7 @@ QtMusic::QtMusic(
         writeStartupTrace("after host theme refresh");
     }
 
+    reportStartup(96, tr("正在整理曲库视图"));
     initMusicList();
     writeStartupTrace("after initMusicList");
     if (libraryScanController)
@@ -275,10 +303,21 @@ QtMusic::QtMusic(
     writeStartupTrace("after connectSignalAndSlots");
 
     showMainPage();
+    playbackSessionRuntime = new PlaybackSessionRuntime(playbackCoordinator, this);
+    QString playbackStateError;
+    m_restoringPlayback = true;
+    const QString playbackDatabaseDirectory = UserDataRuntimeContext::paths().databaseDirectory;
+    if (!playbackSessionRuntime->start(playbackDatabaseDirectory.isEmpty() ? QString()
+            : QDir(playbackDatabaseDirectory).filePath(QStringLiteral("playback.db")),
+            !UserDataRuntimeContext::canWrite(), &playbackStateError))
+        qWarning() << "Unable to restore playback preferences:" << playbackStateError;
+    m_restoringPlayback = false;
+    reportStartup(99, tr("即将进入 QtMusic"));
 }
 
 QtMusic::~QtMusic()
 {
+    if (playbackSessionRuntime) playbackSessionRuntime->shutdown();
     if (libraryScanController)
     {
         libraryScanController->shutdown();
@@ -297,6 +336,10 @@ QtMusic::~QtMusic()
     }
     if (corePluginAdapter)
     {
+        corePluginAdapter->unregisterHostCapability(PluginCapabilities::AssistantChat);
+        corePluginAdapter->unregisterHostCapability(PluginCapabilities::AssistantVoice);
+        corePluginAdapter->unregisterHostCapability(PluginCapabilities::MusicCommands);
+        corePluginAdapter->unregisterHostCapability(PluginCapabilities::MvLibrary);
         corePluginAdapter->unregisterHostCapability(
             PluginCapabilities::PlaylistLibrary);
         corePluginAdapter->unregisterHostCapability(
@@ -318,6 +361,14 @@ QtMusic::~QtMusic()
     {
         audioOutputController->shutdown();
     }
+#ifdef QTMUSIC_HAS_ASSISTANT_VOICE
+    delete assistantVoiceRuntime;
+    assistantVoiceRuntime = nullptr;
+#endif
+    delete assistantChatRuntime;
+    assistantChatRuntime = nullptr;
+    delete musicCommandRuntime;
+    musicCommandRuntime = nullptr;
     delete userDataSyncRuntime;
     userDataSyncRuntime = nullptr;
     delete serverAdministrationRuntime;
@@ -330,6 +381,15 @@ QtMusic::~QtMusic()
     accountSessionRuntime = nullptr;
     delete libraryUserDataCoordinator;
     libraryUserDataCoordinator = nullptr;
+}
+
+void QtMusic::refreshAdministratorAccess()
+{
+    const bool administrator = serverAdministrationRuntime
+        && serverAdministrationRuntime->snapshot().authorized;
+    if (pluginWidgetHost)
+        pluginWidgetHost->setAccessAllowed(QStringLiteral("qt_music.admin"), administrator);
+    if (pluginControlPage) pluginControlPage->setAdministrator(administrator);
 }
 
 void QtMusic::refreshUnreadInboxIndicator()
@@ -396,11 +456,11 @@ void QtMusic::unmountPluginWidget(const QString& pluginId)
     }
 }
 
-void QtMusic::showPluginWidgetPage(const QString& pluginId)
+bool QtMusic::showPluginWidgetPage(const QString& pluginId)
 {
-    if (!pluginWidgetHost)
+    if (!pluginWidgetHost || !pluginWidgetHost->isAccessAllowed(pluginId))
     {
-        return;
+        return false;
     }
 
     if (!pluginWidgetHost->contains(pluginId))
@@ -409,7 +469,14 @@ void QtMusic::showPluginWidgetPage(const QString& pluginId)
     }
     if (!pluginWidgetHost->contains(pluginId))
     {
-        return;
+        return false;
+    }
+
+    if (pluginId == QStringLiteral("qt_music.visualizer"))
+    {
+        showImmersivePlaybackPage();
+        immersivePlaybackPage->showVisualization();
+        return true;
     }
 
     const QList<BtForm*> btForms = findChildren<BtForm*>();
@@ -418,16 +485,134 @@ void QtMusic::showPluginWidgetPage(const QString& pluginId)
         btForm->clearBackground();
     }
 
-    pageBeforeModule = currentPage;
+    auto* before = ui->stackedWidget->currentWidget();
     currentPage = nullptr;
     updateBtformAnimal();
-    pluginWidgetHost->show(pluginId);
+    auto* opened = pluginWidgetHost->show(pluginId);
+    moduleHistory.record(before, ui->stackedWidget->currentWidget());
+    return opened && ui->stackedWidget->currentWidget() == opened;
 }
 
 void QtMusic::initPluginSystem()
 {
+    const QString visualizerId = QStringLiteral("qt_music.visualizer");
+    pluginWidgetHost->registerPageTarget(visualizerId, immersivePlaybackPage->visualizationStack());
+    connect(pluginWidgetHost, &PluginWidgetHost::pluginPageAvailabilityChanged,
+            immersivePlaybackPage, [this, visualizerId](const QString& id, bool available) {
+        if (id == visualizerId) immersivePlaybackPage->setVisualizerAvailable(available);
+    });
+    connect(immersivePlaybackPage, &ImmersivePlaybackPage::visualizationRequested,
+            pluginWidgetHost, [this, visualizerId] { pluginWidgetHost->show(visualizerId); });
     corePluginAdapter = new CorePluginAdapter(this);
+    mvLibrary = new MvLibraryBridge(libraryCore, QCoreApplication::applicationDirPath(), corePluginAdapter);
+    mvLibrary->setLanConnectionService(lanConnectionService);
+    if (lanLibraryService) lanLibraryService->observeLanLibrary(mvLibrary,
+        [this](const LanLibrarySnapshot&) { mvLibrary->refreshRemoteBindings(); });
+    corePluginAdapter->registerHostCapability(PluginCapabilities::MvLibrary, mvLibrary);
+    connect(mvLibrary, &MvLibraryBridge::changed, this, &QtMusic::reloadLibraryProjections);
+    if (userTaskRuntime) connect(userTaskRuntime, &UserTaskRuntime::importFinished, mvLibrary,
+        [this](const QString&, const QStringList&, int, const QString&) { mvLibrary->requestScan(); });
+    for (auto* page : {ui->localPage, ui->likePage, ui->recentPage})
+        connect(page, &CommonPage::mvRequested, this, &QtMusic::playBoundMv);
     corePluginAdapter->setHostMediaActions(hostMediaActions);
+    musicCommandRuntime = new MusicCommandRuntime([this] {
+        if (!playbackCoordinator) return QJsonObject{{"state", "unavailable"}};
+        const PlaybackSnapshot snapshot = playbackCoordinator->snapshot();
+        QString state;
+        switch (snapshot.status) {
+        case PlaybackStatus::Empty: state = QStringLiteral("empty"); break;
+        case PlaybackStatus::Resolving: state = QStringLiteral("resolving"); break;
+        case PlaybackStatus::Recovering: state = QStringLiteral("recovering"); break;
+        case PlaybackStatus::Opening: state = QStringLiteral("opening"); break;
+        case PlaybackStatus::Buffering: state = QStringLiteral("buffering"); break;
+        case PlaybackStatus::Playing: state = QStringLiteral("playing"); break;
+        case PlaybackStatus::Paused: state = QStringLiteral("paused"); break;
+        case PlaybackStatus::Stopped: state = QStringLiteral("stopped"); break;
+        case PlaybackStatus::Ended: state = QStringLiteral("ended"); break;
+        case PlaybackStatus::Failed: state = QStringLiteral("failed"); break;
+        }
+        return QJsonObject{{"state", state}, {"title", snapshot.currentItem.title},
+            {"artist", snapshot.currentItem.artist}, {"positionMs", snapshot.positionMs},
+            {"durationMs", snapshot.durationMs}};
+    }, corePluginAdapter);
+    MusicToolContext commandContext;
+    commandContext.library = libraryCore;
+    commandContext.playback = [this] { return playbackCoordinator->snapshot(); };
+    commandContext.identity = [this] {
+        MusicToolIdentity identity;
+        if (accountSessionRuntime) {
+            const auto account = accountSessionRuntime->snapshot();
+            if (account.state == AccountSessionState::SignedIn || account.state == AccountSessionState::Refreshing) {
+                identity.accountId = account.userId;
+                identity.scope = QString::fromUtf8(QJsonDocument(QJsonArray{account.serverId,account.userId}).toJson(QJsonDocument::Compact));
+                identity.baseUrl = accountSessionRuntime->serverBaseUrl();
+                identity.request = accountSessionRuntime->accountRequestContext();
+                return identity;
+            }
+        }
+        // Anonymous library reads use the single paired server; never guess
+        // which server the user meant when several are available.
+        if (lanConnectionService) {
+            int usable=0;
+            for (const auto& candidate : lanConnectionService->candidates()) {
+                const auto request=lanConnectionService->requestContext(candidate.serverId);
+                if (!request.isValid() || candidate.addresses.isEmpty()) continue;
+                ++usable; identity.request=request; identity.baseUrl=candidate.addresses.first();
+            }
+            if (usable != 1) { identity.request={}; identity.baseUrl={}; }
+        }
+        return identity;
+    };
+    commandContext.control = [this](const QString& command,const QVector<PlaybackQueueItem>& queue) {
+        if (command=="play") playbackCoordinator->replaceQueue(queue,0);
+        else if (command=="pause") playbackCoordinator->pause();
+        else if (command=="resume") playbackCoordinator->play();
+        else if (command=="stop") playbackCoordinator->stop();
+        else if (command=="next") playbackCoordinator->next();
+        else if (command=="previous") playbackCoordinator->previous();
+    };
+    commandContext.observePlayback = [this](QObject* context,std::function<void()> callback) {
+        connect(playbackCoordinator,&PlaybackCoordinator::snapshotChanged,context,
+            [callback](const PlaybackSnapshot&) { callback(); },Qt::QueuedConnection);
+        connect(playbackCoordinator,&PlaybackCoordinator::controlIntentChanged,context,
+            [callback](quint64) { callback(); },Qt::QueuedConnection);
+    };
+    commandContext.playlistsChanged = [this] {
+        QMetaObject::invokeMethod(this,[this] {
+            reloadLibraryProjections();
+            if (userDataSyncRuntime) userDataSyncRuntime->synchronize();
+        },Qt::QueuedConnection);
+    };
+    configureApplicationCommands(commandContext);
+    auto* musicTools = new MusicToolService(std::move(commandContext),musicCommandRuntime);
+    musicCommandRuntime->setExecutor(musicTools);
+    auto* videoTools = new VideoCommandExecutor([this]() -> QObject* {
+        return pluginSystem ? pluginSystem->pluginCapability(
+            PluginCapabilities::MvPlayer, QStringLiteral(">=1.0.0 <2.0.0")) : nullptr;
+    }, [this] {
+        if (!pluginSystem) return;
+        showPluginWidgetPage(pluginSystem->pluginIdForCapability(PluginCapabilities::MvPlayer));
+        if (isMinimized()) showNormal();
+        else show();
+        raise();
+        activateWindow();
+    }, 15000, musicCommandRuntime);
+    musicCommandRuntime->setVideoExecutor(videoTools);
+    if (accountSessionRuntime) accountSessionRuntime->observe(musicTools,[musicTools] { musicTools->refreshIdentity(); });
+    if (lanConnectionService) lanConnectionService->observe(musicTools,[musicTools] { musicTools->refreshIdentity(); });
+    corePluginAdapter->registerHostCapability(PluginCapabilities::MusicCommands, musicCommandRuntime);
+    const auto chatDirectory = UserDataRuntimeContext::paths().databaseDirectory;
+    assistantChatRuntime = new AssistantChatRuntime(musicCommandRuntime,
+        chatDirectory.isEmpty() ? QString() : QDir(chatDirectory).filePath("assistant_chat.sqlite"),
+        UserDataRuntimeContext::canWrite(),
+        [this] { return qint64(playbackCoordinator->snapshot().controlRevision); }, corePluginAdapter);
+    connect(musicTools, &MusicCommandExecutor::contextInvalidated,
+            assistantChatRuntime, &AssistantChatRuntime::cancelReply);
+    corePluginAdapter->registerHostCapability(PluginCapabilities::AssistantChat, assistantChatRuntime);
+#ifdef QTMUSIC_HAS_ASSISTANT_VOICE
+    assistantVoiceRuntime = new AssistantVoiceRuntime(corePluginAdapter->eventManager(), VoiceMcpConfig::local(), corePluginAdapter);
+    corePluginAdapter->registerHostCapability(PluginCapabilities::AssistantVoice, assistantVoiceRuntime);
+#endif
     if (playlistLibraryBridge)
     {
         corePluginAdapter->registerHostCapability(
@@ -493,6 +678,23 @@ void QtMusic::initPluginSystem()
     corePluginAdapter->initialize();
     corePluginAdapter->startPlugin();
 
+    if (corePluginAdapter->eventManager() && audioAnalysisRuntime && playbackCoordinator)
+    {
+        auto* bridge = new AudioAnalysis::MusicVisualizationBridge(
+            corePluginAdapter->eventManager(), audioAnalysisRuntime->bus(), corePluginAdapter);
+        connect(playbackCoordinator,
+                &PlaybackCoordinator::snapshotChanged,
+                bridge,
+                &AudioAnalysis::MusicVisualizationBridge::updatePlayback);
+        connect(bridge, &AudioAnalysis::MusicVisualizationBridge::commandRequested,
+                playbackCoordinator, [this](const QString& command) {
+            if (command == QStringLiteral("toggle")) playbackCoordinator->togglePlayback();
+            else if (command == QStringLiteral("previous")) playbackCoordinator->previous();
+            else if (command == QStringLiteral("next")) playbackCoordinator->next();
+        });
+        bridge->updatePlayback(playbackCoordinator->snapshot());
+    }
+
     if (corePluginAdapter->eventManager())
     {
         corePluginAdapter->eventManager()->subscribe(
@@ -510,9 +712,24 @@ void QtMusic::initPluginSystem()
         corePluginAdapter->eventManager()->subscribe(
             PluginEvents::OnlineSearchAccepted,
             IBaseEventBus::Subscription(this, SLOT(onOnlineSearchAccepted(QString,QVariantMap))));
+        corePluginAdapter->eventManager()->subscribe(PluginEvents::MvPlaybackRequested,
+            IBaseEventBus::Subscription(this, SLOT(onMvPlaybackRequested(QString,QVariantMap))));
+        corePluginAdapter->eventManager()->subscribe(PluginEvents::MvPlaybackActivated,
+            IBaseEventBus::Subscription(this, SLOT(onMvPlaybackActivated(QString,QVariantMap))));
+        corePluginAdapter->eventManager()->subscribe(PluginEvents::MvAudioRequested,
+            IBaseEventBus::Subscription(this, SLOT(onMvAudioRequested(QString,QVariantMap))));
     }
 
     pluginSystem = new PluginManager(this);
+    connect(playbackCoordinator, &PlaybackCoordinator::snapshotChanged, this, [this](const PlaybackSnapshot& snapshot) {
+        if (!pluginSystem || snapshot.status != PlaybackStatus::Playing || !playbackCoordinator->isPlaybackRequested()) return;
+        auto* object = pluginSystem->pluginCapability(PluginCapabilities::MvPlayer, QStringLiteral(">=1.0.0 <2.0.0"));
+        auto* player = object ? qobject_cast<IMvPlayerService*>(object) : nullptr;
+        if (!player) return;
+        const auto state = player->videoState().value(QStringLiteral("state")).toString();
+        if (state == QStringLiteral("playing") || state == QStringLiteral("opening") || state == QStringLiteral("buffering"))
+            player->executeVideoCommand(QStringLiteral("video.pause"), {}, nullptr);
+    });
     pluginSystem->setWidgetHost(pluginWidgetHost);
     pluginSystem->setCorePlugin(corePluginAdapter);
     pluginSystem->setAutoLoadEnabled(true);
@@ -598,6 +815,7 @@ void QtMusic::initUi()
     ui->music->setVisible(false);
     ui->lineEdit->setVisible(networkEnabled);
     pluginWidgetHost = new PluginWidgetHost(ui->stackedWidget, this);
+    pluginWidgetHost->setAccessAllowed(QStringLiteral("qt_music.admin"), false);
     if (pluginSystem) pluginSystem->setWidgetHost(pluginWidgetHost);
     pluginWidgetHost->registerNavigationTarget(
         PluginNavigationPlacement::MyMusic,
@@ -608,8 +826,8 @@ void QtMusic::initUi()
         ui->onlineMusicPluginHost,
         ui->onlineMusicPluginLayout);
     connect(pluginWidgetHost, &PluginWidgetHost::pluginEntryClicked, this, &QtMusic::showPluginWidgetPage);
-    connect(pluginWidgetHost, &PluginWidgetHost::currentPluginPageRemoved, this, [this](const QString&) {
-        showMainPage();
+    connect(pluginWidgetHost, &PluginWidgetHost::currentPluginPageRemoved, this, [this](const QString& id) {
+        if (id != QStringLiteral("qt_music.visualizer")) returnFromModulePage();
     });
 
     initDownloadPage();

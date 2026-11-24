@@ -5,6 +5,7 @@
 
 #include <QLabel>
 #include <QPointer>
+#include <QSignalSpy>
 #include <QStackedWidget>
 #include <QTest>
 #include <QVBoxLayout>
@@ -46,7 +47,84 @@ private slots:
     void rollbackRestoresCommittedGeneration();
     void failedFallbackOutlivesPluginPage();
     void nullPageGuardAllowsUnload();
+    void embeddedGenerationsPreserveOtherPages();
+    void authorizationHidesNavigationBlocksOpensAndSurvivesReload();
+    void returningFromHostSettingsRestoresTheSelectedPlugin();
 };
+
+void PluginWidgetHostTest::returningFromHostSettingsRestoresTheSelectedPlugin()
+{
+    QStackedWidget stack;
+    QWidget navigation;
+    QVBoxLayout layout(&navigation);
+    auto* settings = new QWidget;
+    stack.addWidget(settings);
+    PluginWidgetHost host(&stack);
+    host.registerNavigationTarget(PluginNavigationPlacement::MyMusic, &navigation, &layout);
+    FakePluginWidget first("first"), second("second");
+    QVERIFY(host.mount("first", &first, PluginNavigationPlacement::MyMusic));
+    QVERIFY(host.mount("second", &second, PluginNavigationPlacement::MyMusic));
+    auto* firstButton = qobject_cast<BtForm*>(layout.itemAt(0)->widget());
+    auto* secondButton = qobject_cast<BtForm*>(layout.itemAt(1)->widget());
+    QVERIFY(firstButton && secondButton);
+    host.show("first");
+    QVERIFY(firstButton->isActive());
+    QVERIFY(!secondButton->isActive());
+    host.show("second");
+    QVERIFY(!firstButton->isActive());
+    QVERIFY(secondButton->isActive());
+    stack.setCurrentWidget(settings);
+    host.refreshNavigationSelection();
+    QVERIFY(!firstButton->isActive() && !secondButton->isActive());
+    stack.setCurrentWidget(second.widget()); // Host's history restores the actual page.
+    host.refreshNavigationSelection();
+    QVERIFY(secondButton->isActive());
+    QVERIFY(!firstButton->isActive());
+}
+
+void PluginWidgetHostTest::authorizationHidesNavigationBlocksOpensAndSurvivesReload()
+{
+    QStackedWidget stack;
+    QWidget navigation;
+    QVBoxLayout layout(&navigation);
+    auto* home = new QWidget;
+    stack.addWidget(home);
+    PluginWidgetHost host(&stack);
+    host.registerNavigationTarget(PluginNavigationPlacement::MyMusic, &navigation, &layout);
+    const QString id = QStringLiteral("qt_music.admin");
+    host.setAccessAllowed(id, false);
+    FakePluginWidget first(QStringLiteral("admin"));
+    QVERIFY(host.commitGeneration(id, 1, &first, PluginNavigationPlacement::MyMusic));
+    auto* button = navigation.findChild<BtForm*>();
+    QVERIFY(button);
+    QVERIFY(button->isHidden());
+    QVERIFY(!host.show(id));
+    QCOMPARE(stack.currentWidget(), home);
+
+    host.setAccessAllowed(id, true);
+    QVERIFY(!button->isHidden());
+    QCOMPARE(host.show(id), first.widget());
+    QSignalSpy closed(&host, &PluginWidgetHost::currentPluginPageRemoved);
+    host.setAccessAllowed(id, false);
+    QCOMPARE(closed.count(), 1);
+    QCOMPARE(stack.currentWidget(), home);
+    QVERIFY(button->isHidden());
+    QVERIFY(!host.show(id));
+    QVERIFY(host.prepareForQuiesce(id, 1));
+    FakePluginWidget second(QStringLiteral("reloaded admin"));
+    QVERIFY(host.commitGeneration(id, 2, &second, PluginNavigationPlacement::MyMusic));
+    QVERIFY(button->isHidden());
+    QVERIFY(!host.show(id));
+    QCOMPARE(stack.currentWidget(), home);
+    host.setAccessAllowed(id, true);
+    QCOMPARE(host.show(id), second.widget());
+    QVERIFY(host.unmount(id));
+    host.setAccessAllowed(id, false);
+    FakePluginWidget third(QStringLiteral("new admin"));
+    QVERIFY(host.mount(id, &third, PluginNavigationPlacement::MyMusic));
+    QVERIFY(!host.show(id));
+    QVERIFY(navigation.findChild<BtForm*>()->isHidden());
+}
 
 void PluginWidgetHostTest::
     commitAtomicallyReplacesGenerationAndPreservesNavigation()
@@ -166,6 +244,46 @@ void PluginWidgetHostTest::nullPageGuardAllowsUnload()
     QVERIFY(!host.hasLiveGenerationObjects(QStringLiteral("test.plugin"),
                                            9));
     QVERIFY(host.unmount(QStringLiteral("test.plugin")));
+}
+
+void PluginWidgetHostTest::embeddedGenerationsPreserveOtherPages()
+{
+    QStackedWidget mainPages, embedded;
+    auto* home = new QWidget;
+    auto* record = new QWidget;
+    mainPages.addWidget(home); embedded.addWidget(record);
+    PluginWidgetHost host(&mainPages);
+    const QString id = QStringLiteral("embedded");
+    host.registerPageTarget(id, &embedded);
+    QSignalSpy availability(&host, &PluginWidgetHost::pluginPageAvailabilityChanged);
+    FakePluginWidget first(QStringLiteral("first"));
+    QVERIFY(host.commitGeneration(id,1,&first,PluginNavigationPlacement::MyMusic));
+    QCOMPARE(availability.count(),1);
+    QCOMPARE(embedded.currentWidget(),record);
+    QCOMPARE(mainPages.count(),1);
+    host.show(id);
+    QVERIFY(host.prepareForQuiesce(id,1));
+    QVERIFY(host.restoreGeneration(id,1));
+    QCOMPARE(embedded.currentWidget(),first.widget());
+    QVERIFY(host.prepareForQuiesce(id,1));
+    FakePluginWidget second(QStringLiteral("second"));
+    QVERIFY(host.commitGeneration(id,2,&second,PluginNavigationPlacement::Hidden));
+    QVERIFY(first.page().isNull());
+    QCOMPARE(embedded.currentWidget(),second.widget());
+    QCOMPARE(mainPages.currentWidget(),home);
+    // Updating a background plugin must not reopen it over the record page.
+    embedded.setCurrentWidget(record);
+    QVERIFY(host.prepareForQuiesce(id,2));
+    host.showFailedFallback(id,QStringLiteral("failed"));
+    QCOMPARE(embedded.currentWidget(),record);
+    QVERIFY(second.page().isNull());
+    QVERIFY(host.show(id));
+    QVERIFY(host.unmount(id));
+    QCOMPARE(availability.count(),2);
+    QCOMPARE(availability.last().at(1).toBool(),false);
+    QCOMPARE(embedded.currentWidget(),record);
+    QCOMPARE(embedded.count(),1);
+    QCOMPARE(mainPages.currentWidget(),home);
 }
 
 QTEST_MAIN(PluginWidgetHostTest)

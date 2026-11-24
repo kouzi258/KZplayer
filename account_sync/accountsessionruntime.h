@@ -7,6 +7,7 @@
 
 #include <QNetworkAccessManager>
 #include <QPointer>
+#include <QSet>
 #include <QUrl>
 #include <memory>
 
@@ -34,8 +35,12 @@ public:
                const QString& password, bool remember) override;
     void logout() override;
     void observe(QObject* context, std::function<void()> observer) override;
+    bool canRegister(const QString& serverId) const override;
+    void registerAccount(const QString& serverId, const QString& username,
+                         const QString& displayName, const QString& password,
+                         bool remember) override;
 
-    void ensureAccessToken();
+    void ensureAccessToken(bool forceRefresh = false);
     LanRequestContext accountRequestContext() const;
     QUrl serverBaseUrl() const;
     bool restore(const QString& serverId, QString* errorMessage = nullptr);
@@ -48,13 +53,21 @@ private:
     };
 
     QUrl baseUrl(const QString& serverId) const;
+    void authenticate(const QString& serverId, const QString& username,
+                      const QString& password, bool remember,
+                      bool registering, const QString& displayName = {});
     bool startRefresh();
     void handleSessionReply(
         QNetworkReply* reply,
         bool refreshing,
-        const QString& requestRejection);
+        quint64 generation,
+        const LanRequestContext& deviceContext,
+        const QString& requestRejection,
+        bool registering = false);
     bool adoptPayload(const QJsonObject& payload, QString* errorMessage);
-    void fail(const QString& message);
+    void fail(const QString& message, bool discardCredential = false);
+    void tryAutomaticRestore();
+    void cancelPendingRequest();
     void notifyObservers();
     void clearCredential();
 
@@ -64,7 +77,12 @@ private:
     QNetworkAccessManager* m_network = nullptr;
     AccountSessionSnapshot m_snapshot;
     AccountCredential m_credential;
+    LanRequestContext m_sessionDeviceContext;
     QList<Observer> m_observers;
+    QPointer<QNetworkReply> m_pendingReply;
+    QSet<QString> m_restoreAttempts;
+    quint64 m_generation = 0;
+    bool m_automaticRestoreAllowed = true;
     bool m_remember = false;
     bool m_refreshInFlight = false;
 };

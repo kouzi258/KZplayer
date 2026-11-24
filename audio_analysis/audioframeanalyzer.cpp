@@ -102,7 +102,46 @@ Frame AudioFrameAnalyzer::analyze(const PcmFrame& pcmFrame)
     calculateBeat(frame.rms * frame.rms,
                   &frame.beatStrength,
                   &frame.beatConfidence);
+    calculateVisualSpectrum(values, pcmFrame.sampleRate, &frame.visualBands, &frame.spectralMagnitudes);
     return frame;
+}
+
+void AudioFrameAnalyzer::calculateVisualSpectrum(
+    const std::array<std::complex<float>, FftSize>& values,
+    int sampleRate,
+    std::array<float, VisualSpectrumBandCount>* bands,
+    std::array<float, VisualSpectrumBandCount>* magnitudes) const
+{
+    // Reuse the same FFT. Normalize the Hann-window magnitudes before a soft
+    // knee so loud bass retains dynamics instead of clipping to identical 1s.
+    const float binHz = float(sampleRate) / FftSize;
+    const float high = std::min(18000.0F, sampleRate * 0.48F);
+    const float low = std::min(40.0F, high * 0.5F);
+    for (int band = 0; band < VisualSpectrumBandCount; ++band) {
+        const float left = low * std::pow(high / low, float(band) / VisualSpectrumBandCount);
+        const float right = low * std::pow(high / low, float(band + 1) / VisualSpectrumBandCount);
+        float magnitude = 0;
+        int count = 0;
+        for (int bin = qMax(1, int(std::ceil(left / binHz)));
+             bin < FftSize / 2 && bin * binHz < right; ++bin) {
+            const float value = std::abs(values[size_t(bin)]);
+            magnitude += value * value;
+            ++count;
+        }
+        if (count) magnitude = std::sqrt(magnitude / count);
+        else {
+            // Log intervals narrower than the FFT resolution interpolate
+            // neighboring bins; they are not independent new measurements.
+            const float center = qBound(1.0F, std::sqrt(left * right) / binHz, float(FftSize / 2 - 2));
+            const int bin = int(center);
+            const float fraction = center - bin;
+            magnitude = std::abs(values[size_t(bin)]) * (1 - fraction)
+                        + std::abs(values[size_t(bin + 1)]) * fraction;
+        }
+        const float amplitude = magnitude * 4.0F / FftSize;
+        (*magnitudes)[size_t(band)] = amplitude;
+        (*bands)[size_t(band)] = std::pow(amplitude / (amplitude + 0.035F), 0.7F);
+    }
 }
 
 void AudioFrameAnalyzer::reset()

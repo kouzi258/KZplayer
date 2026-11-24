@@ -1,5 +1,8 @@
+#include "widgets/pageinsets.h"
 #include "onlinemusicpage.h"
 #include "accountpanel.h"
+#include "themediconbutton.h"
+#include "widgets/pagetransitioncontroller.h"
 
 #include <QAbstractItemView>
 #include <QHeaderView>
@@ -13,6 +16,9 @@
 #include <QTableWidgetItem>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QResizeEvent>
+#include <QScrollBar>
+#include <algorithm>
 
 OnlineMusicPage::OnlineMusicPage(
     QWidget* parent)
@@ -32,6 +38,7 @@ OnlineMusicPage::OnlineMusicPage(
 
     m_rootLayout->setContentsMargins(30, 26, 30, 24);
     m_rootLayout->setSpacing(14);
+    PageInsets::apply(this);
 
     m_title->setObjectName(
         QStringLiteral("onlineMusicTitle"));
@@ -41,26 +48,32 @@ OnlineMusicPage::OnlineMusicPage(
     m_search->setPlaceholderText(
         tr("搜索在线歌曲、歌手或专辑"));
     m_search->setClearButtonEnabled(true);
-    m_search->setMinimumWidth(280);
-    m_searchButton->setProperty("primary", true);
+    m_search->setMinimumWidth(0);
+    m_searchButton->setProperty("quietAction", true);
     m_playAllButton->setProperty("primary", true);
 
     auto* header = new QHBoxLayout;
     header->setSpacing(10);
     header->addWidget(m_title);
     header->addStretch();
-    header->addWidget(m_search);
-    header->addWidget(m_searchButton);
     header->addWidget(m_refreshButton);
     header->addWidget(m_playAllButton);
     m_rootLayout->addLayout(header);
+    auto* searchRow = new QHBoxLayout;
+    searchRow->setSpacing(10);
+    searchRow->addWidget(m_search, 1);
+    searchRow->addWidget(m_searchButton);
+    m_rootLayout->addLayout(searchRow);
 
     m_status->setProperty(
         "textRole",
         QStringLiteral("secondary"));
     m_rootLayout->addWidget(m_status);
 
-    m_table->setColumnCount(9);
+    m_table->setColumnCount(10);
+    m_table->setObjectName(QStringLiteral("onlineMusicTable"));
+    m_table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_table->setTextElideMode(Qt::ElideRight);
     m_table->setHorizontalHeaderLabels({
         tr("歌曲"),
         tr("歌手"),
@@ -70,7 +83,7 @@ OnlineMusicPage::OnlineMusicPage(
         tr("同步"),
         QString(),
         QString(),
-        QString()});
+        QString(), tr("MV")});
     m_table->horizontalHeader()
         ->setSectionResizeMode(
             0,
@@ -110,6 +123,8 @@ OnlineMusicPage::OnlineMusicPage(
     m_table->setColumnWidth(6, 48);
     m_table->setColumnWidth(7, 48);
     m_table->setColumnWidth(8, 48);
+    m_table->horizontalHeader()->setSectionResizeMode(9, QHeaderView::Fixed);
+    m_table->setColumnWidth(9, 48); m_table->setColumnHidden(9, true);
     m_table->verticalHeader()->setVisible(false);
     m_table->setSelectionBehavior(
         QAbstractItemView::SelectRows);
@@ -118,6 +133,8 @@ OnlineMusicPage::OnlineMusicPage(
     m_table->setEditTriggers(
         QAbstractItemView::NoEditTriggers);
     m_table->setShowGrid(false);
+    m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_table->verticalHeader()->setDefaultSectionSize(54);
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
     m_rootLayout->addWidget(m_table, 1);
 
@@ -174,17 +191,52 @@ OnlineMusicPage::OnlineMusicPage(
     });
 
     setLoading(tr("正在加载在线音乐…"));
+    PageTransitionController::watch(this);
+}
+
+void OnlineMusicPage::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    updateColumns();
+}
+
+void OnlineMusicPage::updateColumns()
+{
+    const int available = width() - 60;
+    auto* header = m_table->horizontalHeader();
+    header->setSectionResizeMode(1, QHeaderView::Fixed);
+    header->setSectionResizeMode(2, QHeaderView::Fixed);
+    m_table->setColumnWidth(1, available < 850 ? 130 : 170);
+    m_table->setColumnWidth(2, 160);
+    m_table->setColumnHidden(2, available < 850);
+    m_table->setColumnHidden(3, available < 950);
+    m_table->setColumnHidden(4, available < 780);
+    m_table->setColumnHidden(5, available < 1050);
 }
 
 void OnlineMusicPage::setTracks(
     const QList<HostMediaTrack>& tracks)
 {
+    const bool sameRows = m_tracks.size()==tracks.size() && std::equal(m_tracks.cbegin(),m_tracks.cend(),tracks.cbegin(),
+        [](const HostMediaTrack& a,const HostMediaTrack& b) { return a.mediaId==b.mediaId; });
+    if (!sameRows) {
+        m_table->clearSelection();
+        m_table->setCurrentCell(-1,-1);
+        m_table->verticalScrollBar()->setValue(0);
+    }
+    const bool changed = m_tracks.size() != tracks.size() || !std::equal(m_tracks.cbegin(),m_tracks.cend(),tracks.cbegin(),
+        [](const HostMediaTrack& a,const HostMediaTrack& b) {
+            return a.mediaId==b.mediaId && a.title==b.title && a.artist==b.artist && a.album==b.album && a.quality==b.quality;
+        });
     m_tracks = tracks;
     rebuildRows();
     m_status->setText(
         tracks.isEmpty()
             ? tr("没有找到歌曲")
             : tr("共 %1 首").arg(tracks.size()));
+    m_playAllButton->setEnabled(!tracks.isEmpty());
+    updateColumns();
+    if (changed && isVisible()) PageTransitionController::install(m_table)->reveal();
 }
 
 void OnlineMusicPage::setFavoriteIds(
@@ -250,17 +302,28 @@ void OnlineMusicPage::setTrackIndicators(
 
 void OnlineMusicPage::rebuildRows()
 {
+    const auto* selected = m_table->item(m_table->currentRow(),0);
+    const QString selectedId = selected ? selected->data(Qt::UserRole).toString() : QString();
+    const int scrollPosition = m_table->verticalScrollBar()->value();
+    m_table->setUpdatesEnabled(false);
+    bool hasMv = false;
+    for (const auto& track : m_tracks) if (m_mvAssets.contains(track.mediaId)) { hasMv = true; break; }
+    m_table->setColumnHidden(9, !hasMv);
     m_table->setRowCount(0);
     m_table->setEnabled(true);
     for (int row = 0; row < m_tracks.size(); ++row)
     {
         const HostMediaTrack& track = m_tracks.at(row);
         m_table->insertRow(row);
-        m_table->setRowHeight(row, 48);
+        m_table->setRowHeight(row, 54);
         m_table->setItem(
             row,
             0,
             new QTableWidgetItem(track.title));
+        m_table->item(row,0)->setToolTip(tr("%1\n歌手：%2\n专辑：%3\n音质：%4")
+            .arg(track.title,track.artist,track.album,track.quality));
+        m_table->item(row,0)->setData(Qt::UserRole,track.mediaId);
+        if (track.mediaId==selectedId) m_table->selectRow(row);
         m_table->setItem(
             row,
             1,
@@ -286,20 +349,14 @@ void OnlineMusicPage::rebuildRows()
         else if (m_favoriteIds.contains(track.mediaId)) syncText = tr("仅本机");
         m_table->setItem(row, 5, new QTableWidgetItem(syncText));
 
-        auto* favorite = new QToolButton(m_table);
+        auto* favorite = new ThemedIconButton(m_table);
         const bool liked =
             m_favoriteIds.contains(track.mediaId);
-        favorite->setText(
-            liked
-                ? QStringLiteral("♥")
-                : QStringLiteral("♡"));
+        favorite->setIconStem(liked ? QStringLiteral("like_2") : QStringLiteral("like_3"));
         favorite->setToolTip(
             liked ? tr("取消收藏") : tr("收藏"));
         if (m_pendingFavoriteIds.contains(track.mediaId))
         {
-            favorite->setText(liked
-                ? QStringLiteral("♥ ·")
-                : QStringLiteral("♡ ·"));
             favorite->setToolTip(m_syncFailed
                 ? tr("收藏同步失败，点击账户栏重试")
                 : tr("收藏等待同步"));
@@ -309,7 +366,7 @@ void OnlineMusicPage::rebuildRows()
             true);
         connect(
             favorite,
-            &QToolButton::clicked,
+            &QPushButton::clicked,
             this,
             [this, track, liked]() {
             emit favoriteRequested(
@@ -322,9 +379,8 @@ void OnlineMusicPage::rebuildRows()
             favorite);
 
         auto* addToPlaylist =
-            new QToolButton(m_table);
-        addToPlaylist->setIcon(
-            QIcon(QStringLiteral(":/images/add.png")));
+            new ThemedIconButton(m_table);
+        addToPlaylist->setIconStem(QStringLiteral("add"));
         addToPlaylist->setToolTip(
             tr("加入歌单"));
         addToPlaylist->setProperty(
@@ -332,7 +388,7 @@ void OnlineMusicPage::rebuildRows()
             true);
         connect(
             addToPlaylist,
-            &QToolButton::clicked,
+            &QPushButton::clicked,
             this,
             [this, track]() {
             emit addToPlaylistRequested(track);
@@ -342,15 +398,15 @@ void OnlineMusicPage::rebuildRows()
             7,
             addToPlaylist);
 
-        auto* download = new QToolButton(m_table);
-        download->setText(QStringLiteral("↓"));
+        auto* download = new ThemedIconButton(m_table);
+        download->setIconStem(QStringLiteral("download"));
         download->setToolTip(tr("下载"));
         download->setProperty(
             "iconOnlyAction",
             true);
         connect(
             download,
-            &QToolButton::clicked,
+            &QPushButton::clicked,
             this,
             [this, track]() {
             emit downloadRequested(track);
@@ -359,8 +415,20 @@ void OnlineMusicPage::rebuildRows()
             row,
             8,
             download);
+        if (m_mvAssets.contains(track.mediaId)) {
+            auto* mv = new ThemedIconButton(m_table);
+            mv->setObjectName(QStringLiteral("onlineMvButton")); mv->setIconStem(QStringLiteral("mv"));
+            mv->setToolTip(tr("播放 MV（本地优先）")); mv->setAccessibleName(tr("播放 MV"));
+            connect(mv, &QPushButton::clicked, this, [this, track] { emit mvRequested(track.mediaId); });
+            m_table->setCellWidget(row, 9, mv);
+        }
     }
+    m_table->doItemsLayout();
+    m_table->verticalScrollBar()->setValue(scrollPosition);
+    m_table->setUpdatesEnabled(true);
 }
+
+void OnlineMusicPage::setMvAssets(const QSet<QString>& assets) { if (m_mvAssets == assets) return; m_mvAssets = assets; rebuildRows(); }
 
 void OnlineMusicPage::playRow(int row)
 {

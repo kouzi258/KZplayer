@@ -60,9 +60,22 @@ QList<PlaylistSong> LibraryPlaylistBridge::songsOfPlaylist(int playlistId) const
     const QList<LibraryPlaylistItem> items = m_libraryCore->playlistItems(id(playlistId), &m_lastError);
     for (const LibraryPlaylistItem& item : items)
     {
-        result.append(PlaylistSong{
-            item.assetId, item.title, item.artist, item.album,
-            item.sourceUrl, item.position, item.addedAt});
+        PlaylistSong song;
+        song.musicId = item.assetId;
+        song.libraryEntryId = item.entryId;
+        song.title = item.title;
+        song.artist = item.artist;
+        song.album = item.album;
+        song.sourceUrl = item.sourceUrl;
+        song.coverUrl = item.coverUrl;
+        song.lyricUrl = item.lyricUrl;
+        song.downloadUrl = item.downloadUrl;
+        song.quality = item.quality;
+        song.requestContextId = item.requestContextId;
+        song.durationMs = item.durationMs;
+        song.position = item.position;
+        song.addedAt = item.addedAt;
+        result.append(song);
     }
     return result;
 }
@@ -123,6 +136,7 @@ bool LibraryPlaylistBridge::addSongToPlaylist(int playlistId, const PlaylistSong
     m_lastError.clear();
     LibraryPlaylistItem item;
     item.assetId = song.musicId;
+    item.entryId = song.libraryEntryId;
     item.title = song.title;
     item.artist = song.artist;
     item.album = song.album;

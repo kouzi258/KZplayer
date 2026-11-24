@@ -9,6 +9,8 @@
 #include "audio_output/audiooutputtypes.h"
 
 #include <QMetaType>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QVariant>
@@ -57,6 +59,7 @@ struct PlaybackError
 
 struct PlaybackSnapshot
 {
+    quint64 controlRevision = 0;
     PlaybackStatus status = PlaybackStatus::Empty;
     PlaybackMode mode = PlaybackMode::Random;
     PlaybackQueueItem currentItem;
@@ -69,6 +72,7 @@ struct PlaybackSnapshot
     bool muted = false;
     bool hasCurrent = false;
     bool metadataAvailable = false;
+    bool seeking = false;
     int recoveryAttempt = 0;
     int recoveryMaxAttempts = 0;
     int nextRetryDelayMs = 0;
@@ -91,6 +95,7 @@ class MediaCacheGateway;
 class NextTrackPrefetcher;
 class ILanConnectionService;
 struct MediaCacheError;
+class QTimer;
 
 class PlaybackCoordinator final : public QObject
 {
@@ -109,6 +114,7 @@ public:
     ~PlaybackCoordinator() override;
 
     PlaybackSnapshot snapshot() const;
+    bool isPlaybackRequested() const;
     PlaybackQueueSnapshot queueSnapshot() const;
     QVariant metadata(const QString& key) const;
     IPlaybackBackend* playbackBackend() const;
@@ -116,6 +122,8 @@ public:
     void replaceQueue(const QVector<PlaybackQueueItem>& items,
                       int currentIndex);
     void clearQueue();
+    void restoreQueue(const QVector<PlaybackQueueItem>& items,
+                      int currentIndex, qint64 positionMs);
 
     void play();
     void pause();
@@ -128,6 +136,7 @@ public:
     void setPlaybackMode(PlaybackMode mode);
     void seekTo(qint64 positionMs);
     void seekRatio(qreal ratio);
+    void previewSeekRatio(qreal ratio);
     void setVolume(int volume);
     void setMuted(bool muted);
     void reopenForAudioOutput(quint64 transactionId,
@@ -140,6 +149,7 @@ public:
         ILanConnectionService* service);
 
 signals:
+    void controlIntentChanged(quint64 revision);
     void snapshotChanged(const PlaybackSnapshot& snapshot);
     void queueSnapshotChanged(const PlaybackQueueSnapshot& snapshot);
     void currentItemChanged(const PlaybackQueueItem& item);
@@ -157,6 +167,7 @@ signals:
     void mediaExportFailed(quint64 operationId, const MediaCacheError& error);
 
 private:
+    void noteControlIntent();
     enum class TransportIntent
     {
         Play,
@@ -167,7 +178,12 @@ private:
     void connectDependencies();
     void beginCurrentResolution(
         TransportIntent intent,
-        bool recoveryAttempt = false);
+        bool recoveryAttempt = false,
+        qint64 adaptiveResumePositionMs = -1);
+    PlaybackQueueItem withNetworkHints(const PlaybackQueueItem& item);
+    bool automaticPlayback() const;
+    void considerAdaptiveBuffering();
+    void downgradeForBuffering();
     void selectIndex(int index, TransportIntent intent);
     void invalidateSession();
     void resetMediaState();
@@ -276,6 +292,21 @@ private:
     quint64 m_audioOutputIntentTransactionId = 0;
     TransportIntent m_audioOutputTransactionRestoreIntent =
         TransportIntent::Stop;
+    struct NetworkState
+    {
+        int throughputKbps = 0;
+        QString currentProfile;
+        int rebufferCount = 0;
+        qint64 stableMs = 0;
+        QElapsedTimer sampleAge;
+    };
+    QHash<QString, NetworkState> m_networkStates;
+    QTimer* m_adaptiveBufferTimer = nullptr;
+    qint64 m_adaptiveResumePositionMs = -1;
+    qint64 m_adaptiveSeekTargetMs = 0;
+    QElapsedTimer m_adaptiveSeekGuard;
+    bool m_adaptiveHasPlayed = false;
+    qint64 m_restoredPositionMs = -1;
 };
 
 #endif // PLAYBACKCOORDINATOR_H

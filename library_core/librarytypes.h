@@ -10,6 +10,8 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <functional>
+
 enum class LibraryRootKind
 {
     Managed,
@@ -80,6 +82,14 @@ struct LibraryRoot
     int protocolVersion = 0;
 };
 
+struct LibraryMediaMetadata
+{
+    QString title;
+    QString artist;
+    QString album;
+    qint64 durationMs = 0;
+};
+
 struct LibraryTrack
 {
     QString assetId;
@@ -145,6 +155,12 @@ struct LibraryPlaylistItem
     QString artist;
     QString album;
     QString sourceUrl;
+    QString coverUrl;
+    QString lyricUrl;
+    QString downloadUrl;
+    QString quality;
+    QString requestContextId;
+    qint64 durationMs = 0;
     int position = 0;
     QString addedAt;
 };
@@ -155,6 +171,7 @@ struct LibraryOpenOptions
     QList<LibraryRootSpec> roots;
     QStringList legacyDatabasePaths;
     QStringList legacyPlaylistDatabasePaths;
+    std::function<LibraryMediaMetadata(const QUrl&)> metadataReader;
     bool readOnly = false;
 };
 

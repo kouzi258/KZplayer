@@ -73,6 +73,10 @@ AmbientBackgroundWidget::AmbientBackgroundWidget(QWidget* parent)
 
 void AmbientBackgroundWidget::setCoverPixmap(const QPixmap& cover)
 {
+    if (m_cover.cacheKey() == cover.cacheKey())
+    {
+        return;
+    }
     m_cover = cover;
     updateTargetColors(isVisible() && m_animationEnabled);
 }
@@ -99,17 +103,8 @@ void AmbientBackgroundWidget::setAudioEnergy(
     qreal rms,
     qreal beatStrength)
 {
-    const qreal boundedRms = qBound<qreal>(0.0, rms, 1.0);
-    const qreal boundedBeat =
-        qBound<qreal>(0.0, beatStrength, 1.0);
-    if (qAbs(m_audioRms - boundedRms) < 0.008
-        && qAbs(m_beatStrength - boundedBeat) < 0.015)
-    {
-        return;
-    }
-    m_audioRms = boundedRms;
-    m_beatStrength = boundedBeat;
-    update();
+    Q_UNUSED(rms);
+    Q_UNUSED(beatStrength);
 }
 
 void AmbientBackgroundWidget::paintEvent(QPaintEvent* event)
@@ -119,20 +114,16 @@ void AmbientBackgroundWidget::paintEvent(QPaintEvent* event)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
 
-    const int lift =
-        qRound(m_audioRms * 16.0 + m_beatStrength * 12.0);
     QLinearGradient diagonal(rect().topLeft(), rect().bottomRight());
-    diagonal.setColorAt(0.0, m_primary.lighter(100 + lift));
-    diagonal.setColorAt(0.48, m_secondary.lighter(100 + lift / 2));
-    diagonal.setColorAt(1.0, m_tertiary.lighter(100 + lift));
+    diagonal.setColorAt(0.0, m_primary);
+    diagonal.setColorAt(0.48, m_secondary);
+    diagonal.setColorAt(1.0, m_tertiary);
     painter.fillRect(rect(), diagonal);
 
     QColor veil = themeColor(
         QStringLiteral("color.windowBg"),
         palette().color(QPalette::Window));
-    veil.setAlpha(qBound(30,
-                         54 - qRound(m_audioRms * 18.0),
-                         54));
+    veil.setAlpha(48);
     QLinearGradient vertical(rect().topLeft(), rect().bottomLeft());
     vertical.setColorAt(0.0, veil.lighter(112));
     vertical.setColorAt(0.55, QColor(veil.red(), veil.green(), veil.blue(), 14));
@@ -159,33 +150,20 @@ void AmbientBackgroundWidget::updateTargetColors(bool animated)
     const QColor base = themeColor(
         QStringLiteral("color.windowBg"),
         palette().color(QPalette::Window));
-    const QColor accent = themeColor(
-        QStringLiteral("color.accent"),
-        palette().color(QPalette::Highlight));
-    const QColor secondaryAccent = themeColor(
-        QStringLiteral("color.accentSecondary"),
-        palette().color(QPalette::LinkVisited));
-
     QVector<QColor> samples = sampledColors();
     if (samples.size() != 3
         || !samples.at(0).isValid()
         || !samples.at(1).isValid()
         || !samples.at(2).isValid())
     {
-        samples = {accent, secondaryAccent, base};
+        samples = {base, base, base};
     }
 
     const bool dark = base.lightness() < 128;
-    const qreal coverAmount = dark ? 0.30 : 0.20;
+    const qreal coverAmount = dark ? 0.12 : 0.06;
     m_targetPrimary = mixedColor(base, samples.at(0), coverAmount);
-    m_targetSecondary = mixedColor(
-        mixedColor(base, accent, dark ? 0.16 : 0.10),
-        samples.at(1),
-        coverAmount);
-    m_targetTertiary = mixedColor(
-        mixedColor(base, secondaryAccent, dark ? 0.14 : 0.08),
-        samples.at(2),
-        coverAmount);
+    m_targetSecondary = mixedColor(base, samples.at(1), coverAmount);
+    m_targetTertiary = mixedColor(base, samples.at(2), coverAmount);
 
     if (!animated || !m_primary.isValid())
     {

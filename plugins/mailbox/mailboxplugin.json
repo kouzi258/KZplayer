@@ -1,14 +1,14 @@
 {
   "id": "qt_music.mailbox",
   "name": "站内信",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Projection-backed QtMusic mailbox plugin.",
   "author": "QtMusic",
-  "defaultEnabled": false,
+  "defaultEnabled": true,
   "navigationPlacement": "hidden",
-  "requiresSession": true,
+  "requiresSession": false,
   "capabilities": ["user-data.mailbox.ui"],
   "requires": [
-    { "capability": "user-data.sync", "version": ">=1.0.0 <2.0.0" }
+    { "capability": "user-data.sync", "version": ">=1.1.0 <2.0.0" }
   ]
 }

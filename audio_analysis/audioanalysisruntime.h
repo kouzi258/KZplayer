@@ -24,6 +24,8 @@ class AudioAnalysisRuntime final : public QObject
 
 public:
     explicit AudioAnalysisRuntime(QObject* parent = nullptr);
+    AudioAnalysisRuntime(VlcAnalysisTap* tap,
+                         QObject* parent);
     ~AudioAnalysisRuntime() override;
 
     AudioAnalysisBus* bus() const;
@@ -44,9 +46,14 @@ private slots:
                           const QString& reason);
 
 private:
+    void initialize();
     bool playbackNeedsAnalysis() const;
     void evaluateLifecycle();
     bool ensureTapStarted();
+    void restartAnalysisAt(qint64 positionMs);
+    void resynchronizeAfterSeek(qint64 positionMs);
+    void armStallWatchdog();
+    void checkForStalledAnalysis();
     void pauseAnalysis();
     void deactivateAnalysis();
     void publishAvailability(Availability availability,
@@ -59,7 +66,9 @@ private:
     QThread* m_workerThread;
     AudioAnalysisWorker* m_worker;
     QTimer* m_consumerGraceTimer;
+    QTimer* m_stallWatchdog;
     QElapsedTimer m_lastDriftCorrection;
+    QElapsedTimer m_lastAnalysisFrame;
     PlaybackSnapshot m_snapshot;
     QUrl m_mediaUrl;
     quint64 m_mediaSessionId = 0;
@@ -69,6 +78,7 @@ private:
     bool m_tapPlaying = false;
     bool m_tapUnavailable = false;
     bool m_shutdown = false;
+    int m_stallRecoveryAttempts = 0;
 };
 }
 

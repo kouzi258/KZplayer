@@ -187,15 +187,18 @@ void MusicTagRuntime::observe(QObject* context, std::function<void()> observer)
 
 void MusicTagRuntime::request(const QString& path, const QJsonObject* body, Accept accept)
 {
+    refreshAuthorization();
     if (m_snapshot.busy) { fail(tr("已有标签请求正在执行")); return; }
     const LanRequestContext context = m_context.requestContext
         ? m_context.requestContext() : LanRequestContext{};
     const QUrl base = m_context.baseUrl ? m_context.baseUrl() : QUrl{};
     if (!context.isValid() || !base.isValid())
     { fail(tr("请先登录已配对服务器账户")); return; }
+    const quint64 generation = m_generation;
     m_snapshot.busy = true;
     m_snapshot.errorMessage.clear();
     notifyObservers();
+    if (generation != m_generation) return;
     QNetworkRequest request(base.resolved(QUrl(path)));
     PinnedRequestPolicy::applyHeaders(request, context);
     if (body)
@@ -209,8 +212,19 @@ void MusicTagRuntime::request(const QString& path, const QJsonObject* body, Acce
         m_reply, context, this,
         [rejection](const QString& message) { *rejection = message; });
     connect(m_reply, &QNetworkReply::finished, this,
-            [this, reply = m_reply, rejection, accept = std::move(accept)]() {
+            [this, reply = m_reply, generation, rejection, accept = std::move(accept)]() {
         if (!reply) return;
+        if (generation != m_generation)
+        {
+            reply->deleteLater();
+            return;
+        }
+        refreshAuthorization();
+        if (generation != m_generation)
+        {
+            reply->deleteLater();
+            return;
+        }
         const QJsonObject envelope = QJsonDocument::fromJson(reply->readAll()).object();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         m_snapshot.busy = false;
@@ -227,6 +241,7 @@ void MusicTagRuntime::request(const QString& path, const QJsonObject* body, Acce
         const QJsonObject payload = envelope.value(QStringLiteral("payload")).toObject();
         reply->deleteLater();
         accept(payload);
+        if (generation != m_generation) return;
         m_snapshot.errorMessage.clear();
         notifyObservers();
     });
@@ -246,9 +261,25 @@ void MusicTagRuntime::refreshAuthorization()
 {
     const AccountSessionSnapshot account = m_context.account
         ? m_context.account() : AccountSessionSnapshot{};
-    m_snapshot.canModerate = account.state == AccountSessionState::SignedIn
+    const QString identity = account.serverId + QLatin1Char('\n') + account.userId;
+    const bool canModerate = !account.userId.isEmpty()
+        && account.state == AccountSessionState::SignedIn
         && (account.roles.contains(QStringLiteral("owner"))
             || account.roles.contains(QStringLiteral("admin")));
+    const bool changed = identity != m_accountIdentity || canModerate != m_snapshot.canModerate;
+    if (!changed) return;
+    ++m_generation;
+    m_accountIdentity = identity;
+    const QPointer<QNetworkReply> reply = m_reply;
+    m_reply = nullptr;
+    if (reply)
+    {
+        reply->abort();
+        if (reply) reply->deleteLater();
+    }
+    m_snapshot = {};
+    m_snapshot.canModerate = canModerate;
+    notifyObservers();
 }
 
 void MusicTagRuntime::fail(const QString& message)

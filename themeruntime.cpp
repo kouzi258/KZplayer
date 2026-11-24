@@ -1,4 +1,5 @@
 #include "themeruntime.h"
+#include "themescenebackdrop.h"
 
 #include <QApplication>
 #include <QFont>
@@ -45,30 +46,67 @@ QString rgbaCss(const QColor& color, int alpha)
         .arg(qBound(0, alpha, 255));
 }
 
+QColor alternateRowColor(const QtMusicTheme::ThemeConfig& theme)
+{
+    return QColor::fromRgbF(
+        theme.panelColor.redF() * 0.72 + theme.elevatedColor.redF() * 0.28,
+        theme.panelColor.greenF() * 0.72 + theme.elevatedColor.greenF() * 0.28,
+        theme.panelColor.blueF() * 0.72 + theme.elevatedColor.blueF() * 0.28);
+}
+
 QString themeStyleSheet(const QtMusicTheme::ThemeConfig& theme)
 {
     QString style = QStringLiteral(R"QSS(
 QWidget {
+    font-family: "@BODY_FONT@";
+    font-size: 14px;
     color: @TEXT@;
     selection-background-color: @ACCENT@;
     selection-color: @HIGHLIGHTED_TEXT@;
 }
 
+QLabel[textRole="title"] {
+    color: @TEXT@;
+    font-size: 28px;
+    font-weight: 500;
+}
+
+QLabel[textRole="subtitle"] {
+    color: @TEXT@;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+QTabWidget::pane {
+    border: none;
+    background: transparent;
+}
+
+QTabBar::tab {
+    color: @TEXT_SECONDARY@;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: @RADIUS_SM@px;
+    margin: 2px 6px 8px 0;
+    padding: 8px 16px;
+}
+QTabBar::tab:selected { color: @TEXT@; background: @PANEL@; border-color: @BORDER@; }
+QTabBar::tab:!selected:hover { background: @BUTTON_HOVER@; color: @TEXT@; }
+QTabBar::tab:disabled { color: @SCROLL_HANDLE@; }
+
 QWidget#QtMusic {
     background: @WINDOW@;
-    border: 5px solid @FRAME_BORDER@;
+    border: 1px solid @FRAME_BORDER@;
 }
 
 QFrame#headerBar {
-    background: @PANEL@;
+    background: @WINDOW@;
     border: none;
-    border-bottom: 2px solid @DIVIDER@;
 }
 
 QFrame#navigationRail {
-    background: @PANEL@;
+    background: @ELEVATED@;
     border: none;
-    border-right: 2px solid @DIVIDER@;
 }
 
 QFrame#contentFrame {
@@ -77,23 +115,37 @@ QFrame#contentFrame {
 }
 
 QFrame#playbackBar {
-    background: @ELEVATED@;
+    background: @PANEL@;
     border: none;
-    border-top: 2px solid @DIVIDER@;
+    border-top: 1px solid @DIVIDER@;
 }
 
 QWidget#immersiveContent,
 QWidget#immersiveCenterColumn,
 QWidget#immersiveLyricsColumn,
 QFrame#immersiveTrackMeta,
-QFrame#immersiveTransportBar {
+QFrame#immersiveTransportBar,
+QFrame#immersivePlaybackDock,
+QWidget#immersiveProgressRow,
+QWidget#visualizerPage {
     background: transparent;
     border: none;
 }
 
+QFrame#immersivePlaybackDock[visualization="true"] {
+    background: @PANEL@;
+    border: 1px solid @DIVIDER@;
+    border-radius: 18px;
+}
+
+QLabel#immersiveTrackTitle[compact="true"] {
+    font-size: 20px;
+    font-weight: 500;
+}
+
 QFrame#immersiveQueuePanel {
     background: @PANEL_GLASS@;
-    border: 2px solid @BORDER@;
+    border: 1px solid @BORDER@;
     border-radius: @RADIUS_LG@px;
 }
 
@@ -124,7 +176,7 @@ QPushButton#immersiveBackButton {
 
 QPushButton#immersiveBackButton:hover {
     background: @BUTTON_HOVER@;
-    border-color: @ACCENT@;
+    border-color: @BORDER_STRONG@;
 }
 
 QPushButton[themeChoice="true"] {
@@ -173,7 +225,6 @@ QLabel#immersivePlaybackError {
 QFrame[pageHeader="true"] {
     background: transparent;
     border: none;
-    border-bottom: 1px solid @DIVIDER@;
     padding-bottom: 8px;
 }
 
@@ -185,7 +236,7 @@ QFrame#lanConnectionBar {
 
 QFrame#serverPanel {
     background: @PANEL@;
-    border: 2px solid @BORDER@;
+    border: 1px solid @BORDER@;
     border-radius: @RADIUS_MD@px;
 }
 
@@ -220,7 +271,7 @@ QFrame#lanToolBar {
 
 QWidget#emptyStatePage {
     background: @PANEL@;
-    border: 2px solid @BORDER@;
+    border: 1px solid @BORDER@;
     border-radius: @RADIUS_MD@px;
 }
 
@@ -234,6 +285,109 @@ QLabel#lanEmptyStateHint {
     color: @TEXT_SECONDARY@;
 }
 
+QWidget#commonLibraryPage,
+QWidget#playlistModulePage,
+QWidget#playlistGridPage,
+QWidget#playlistGridContent {
+    background: @WINDOW@;
+}
+
+QFrame#libraryPageHeader,
+QFrame#playlistPageHeader {
+    background: transparent;
+    border: none;
+}
+
+QLabel#libraryPageTitle,
+QLabel#playlistSectionTitle {
+    color: @TEXT@;
+    font-size: 30px;
+    font-weight: 500;
+}
+
+QLabel#playlistPageSubtitle {
+    color: @TEXT_SECONDARY@;
+    font-size: 13px;
+}
+
+QLabel#libraryPageCover,
+QLabel#playlistDetailCover {
+    background: @ELEVATED@;
+    border: 1px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QFrame#libraryListPanel {
+    background: transparent;
+    border: none;
+    border-radius: @RADIUS_MD@px;
+}
+
+QFrame#libraryColumnHeader {
+    min-height: 42px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid @DIVIDER@;
+    border-radius: 0;
+}
+
+QLabel[columnHeader="true"] {
+    color: @TEXT_SECONDARY@;
+    font-weight: 600;
+}
+
+QListWidget#libraryMusicList {
+    background: transparent;
+    alternate-background-color: transparent;
+    border: none;
+    border-radius: 0;
+}
+
+QListWidget#libraryMusicList::item {
+    border: none;
+    padding: 0;
+}
+
+QScrollArea#playlistGridScroll {
+    background: transparent;
+    border: none;
+}
+
+QWidget#playlistCard,
+QWidget#playlistAddCard {
+    background: @PANEL@;
+    border: 1px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+}
+
+QPushButton[playlistCoverButton="true"] {
+    background: @ELEVATED@;
+    border: 1px solid @BORDER@;
+    border-radius: @RADIUS_MD@px;
+    padding: 0;
+}
+
+QPushButton[playlistCoverButton="true"]:hover {
+    border: 2px solid @ACCENT@;
+}
+
+QPushButton[playlistAddCoverButton="true"] {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+
+QPushButton[playlistAddCoverButton="true"]:hover {
+    background: transparent;
+    border: none;
+}
+
+QLabel#playlistCardName,
+QLabel#playlistAddName {
+    color: @TEXT@;
+    font-weight: 600;
+}
+
 QLabel[textRole="sectionTitle"] {
     color: @TEXT@;
     font-size: 12px;
@@ -245,31 +399,35 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     color: @TEXT@;
     border: 1px solid @BORDER@;
     border-radius: @RADIUS_SM@px;
-    padding: 6px 10px;
+    padding: 9px 12px;
     selection-background-color: @ACCENT@;
 }
 
 QLineEdit:hover, QPlainTextEdit:hover, QTextEdit:hover,
 QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
-    border-color: @ACCENT_SECONDARY@;
+    border-color: @BORDER_STRONG@;
 }
 
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus,
 QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
-    border: 2px solid @ACCENT@;
-    padding: 5px 9px;
+    border: 1px solid @ACCENT@;
+    padding: 9px 12px;
 }
 
 QPushButton {
-    background: @ELEVATED@;
+    background: @PANEL@;
     color: @TEXT@;
     border: 1px solid @BORDER@;
     border-radius: @RADIUS_SM@px;
-    padding: 6px 12px;
+    padding: 9px 16px;
 }
 
 QPushButton:hover {
     background: @BUTTON_HOVER@;
+    border-color: @BORDER_STRONG@;
+}
+
+QPushButton:focus {
     border-color: @ACCENT@;
 }
 
@@ -292,8 +450,8 @@ QPushButton[primary="true"] {
 }
 
 QPushButton[primary="true"]:hover {
-    background: @ACCENT_SECONDARY@;
-    border-color: @ACCENT_SECONDARY@;
+    background: @ACCENT_HOVER@;
+    border-color: @ACCENT_HOVER@;
 }
 
 QPushButton[primary="true"]:disabled {
@@ -304,6 +462,7 @@ QPushButton[primary="true"]:disabled {
 
 QPushButton[quietAction="true"] {
     background: transparent;
+    border-color: transparent;
     color: @TEXT_SECONDARY@;
 }
 
@@ -344,9 +503,9 @@ QPushButton#quit:hover {
 
 QListWidget, QTreeWidget, QTableWidget, QTableView, QListView {
     background: @PANEL@;
-    alternate-background-color: @ELEVATED@;
+    alternate-background-color: @PANEL@;
     color: @TEXT@;
-    border: 2px solid @BORDER@;
+    border: 1px solid @BORDER@;
     border-radius: @RADIUS_MD@px;
     gridline-color: @BORDER@;
     outline: none;
@@ -355,7 +514,7 @@ QListWidget, QTreeWidget, QTableWidget, QTableView, QListView {
 QListWidget::item, QTreeWidget::item, QTableWidget::item,
 QTableView::item, QListView::item {
     border: none;
-    padding: 5px;
+    padding: 10px 12px;
 }
 
 QListWidget::item:hover, QTreeWidget::item:hover,
@@ -372,37 +531,37 @@ QListView::item:selected {
 }
 
 QHeaderView::section {
-    background: @ELEVATED@;
+    background: @WINDOW@;
     color: @TEXT_SECONDARY@;
     border: none;
     border-bottom: 1px solid @BORDER@;
-    padding: 8px;
-    font-weight: 600;
+    padding: 12px;
+    font-weight: 400;
 }
 
 QScrollBar:vertical {
-    background: @SCROLL_TRACK@;
-    width: 10px;
+    background: transparent;
+    width: 6px;
     margin: 0;
     border: none;
 }
 
 QScrollBar:horizontal {
-    background: @SCROLL_TRACK@;
-    height: 10px;
+    background: transparent;
+    height: 6px;
     margin: 0;
     border: none;
 }
 
 QScrollBar::handle {
     background: @SCROLL_HANDLE@;
-    border-radius: 4px;
+    border-radius: 3px;
     min-width: 24px;
     min-height: 24px;
 }
 
 QScrollBar::handle:hover {
-    background: @ACCENT_SECONDARY@;
+    background: @TEXT_SECONDARY@;
 }
 
 QScrollBar::add-line, QScrollBar::sub-line,
@@ -439,8 +598,125 @@ QToolTip {
     border-radius: @RADIUS_SM@px;
     padding: 5px 8px;
 }
+
+QLabel[textRole="secondary"], QLabel[textRole="utility"] { color: @TEXT_SECONDARY@; }
+QFrame[surfaceRole="panel"] { background: @PANEL@; border: 1px solid @DIVIDER@; border-radius: @RADIUS_MD@px; }
+QLabel#logo { color: @TEXT@; font-family: "Georgia"; font-size: 27px; font-weight: 400; }
+QLabel#trackRowTitle { font-size: 14px; font-weight: 500; }
+QFrame#headerBar, QFrame#navigationRail, QFrame#playbackBar { border-radius: 0; }
+QLabel#onlineSectionLabel, QLabel#librarySectionLabel {
+    color: @TEXT_SECONDARY@; font-size: 12px; padding: 14px 16px 6px 16px;
+}
+QScrollArea#navigationScroll, QWidget#navigationContent {
+    background: transparent; border: none;
+}
+QLineEdit#lineEdit { background: @ELEVATED@; border: 1px solid transparent; border-radius: 12px; padding: 10px 16px; }
+QLineEdit#lineEdit:focus { background: @PANEL@; border-color: @BORDER_STRONG@; }
+QLineEdit#musicAssistantQuickInput { border: none; background: transparent; padding: 8px 0; font-size: 16px; }
+QLineEdit#musicAssistantQuickInput:focus { border: none; padding: 8px 0; }
+QPushButton#accountEntryButton { background: transparent; }
+QPushButton#accountEntryButton:hover { background: @BUTTON_HOVER@; }
+QLabel#musicName { font-size: 14px; font-weight: 600; }
+QLabel#musicSinger { font-size: 12px; color: @TEXT_SECONDARY@; }
+QLabel#musicCover { border: 1px solid @DIVIDER@; border-radius: 8px; color: @TEXT_SECONDARY@; }
+QComboBox { padding-right: 28px; }
+QComboBox::drop-down { border: none; width: 24px; }
+QComboBox QAbstractItemView { background: @PANEL@; border: 1px solid @BORDER@; outline: none; }
+QGroupBox { border: 1px solid @DIVIDER@; border-radius: @RADIUS_MD@px; margin-top: 14px; padding: 16px 12px 12px 12px; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: @TEXT_SECONDARY@; }
+QGroupBox#adminManagementGroup { border: none; margin: 0; padding: 0; }
+QProgressBar { border: none; border-radius: 4px; background: @ELEVATED@; text-align: center; min-height: 8px; }
+QProgressBar::chunk { background: @ACCENT@; border-radius: 4px; }
+QMenu { background: @PANEL@; border: 1px solid @BORDER@; padding: 5px; }
+QMenu::item { padding: 7px 24px; border-radius: @RADIUS_SM@px; }
+QMenu::item:selected { background: @LIST_SELECTED@; }
+QMenu::separator { height: 1px; background: @DIVIDER@; margin: 5px; }
+QCheckBox, QRadioButton { spacing: 8px; }
+QAbstractScrollArea::corner { background: @PANEL@; border: none; }
+
+QLabel[textRole="eyebrow"] { color: @ACCENT@; font-size: 12px; font-weight: 600; }
+QLabel#assistantWelcome { font-size: 34px; font-weight: 400; }
+QFrame#assistantCommandCard { border-radius: 20px; }
+QPushButton#musicAssistantOpenFeedback { background: transparent; border: none; color: @TEXT_SECONDARY@; }
+QFrame#mailboxDetailCard { background: @PANEL@; border: 1px solid @DIVIDER@; border-radius: @RADIUS_LG@px; }
+QTextEdit#mailboxDetailBody { background: transparent; border: none; padding: 0; }
+QListWidget#mailboxMessageList { background: transparent; border: none; }
+QLabel#mailboxDetailTitle { font-size: 22px; font-weight: 500; }
+QFrame#petHero { background: transparent; border: none; }
+QFrame#uploadHeader, QFrame#uploadListCard, QFrame#uploadTagPanel { border-radius: @RADIUS_LG@px; }
+QLabel#uploadTaskTitle { font-size: 15px; font-weight: 600; }
+QLabel#uploadTaskDetail, QLabel#uploadDirectory, QLabel#uploadQuota { color: @TEXT_SECONDARY@; font-size: 12px; }
+QPushButton#uploadBackButton, QPushButton#mailboxBackButton { background: transparent; border-color: transparent; color: @TEXT_SECONDARY@; }
+QPushButton#adminToggleCreateUser { background: @TEXT@; color: @PANEL@; border-color: @TEXT@; }
+QFrame#serverPanel { background: @ELEVATED@; border: none; }
+QFrame#lanStatusPanel { border-left: 1px solid @BORDER@; }
+QLabel#libraryEmptyState { font-size: 16px; }
 )QSS");
 
+    if (!theme.sceneImage.isEmpty()) {
+        style += QStringLiteral(R"QSS(
+QWidget#QtMusic { border: 1px solid @ACCENT@; }
+QWidget#QtMusic QFrame#headerBar {
+    background: @SCENE_HEADER@;
+    border-bottom: 1px solid @ACCENT@;
+}
+QWidget#QtMusic QFrame#navigationRail {
+    background: @SCENE_RAIL@;
+    border-right: 1px solid @ACCENT@;
+}
+QWidget#QtMusic QFrame#playbackBar {
+    background: @SCENE_HEADER@;
+    border-top: 2px solid @ACCENT_SECONDARY@;
+}
+QWidget#QtMusic QFrame#contentFrame,
+QWidget#QtMusic QStackedWidget,
+QWidget#QtMusic QWidget[pluginPage="true"],
+QWidget#QtMusic QWidget[modulePage="true"],
+QWidget#QtMusic QWidget[surfaceRole="window"],
+QWidget#QtMusic QWidget#commonLibraryPage,
+QWidget#QtMusic QWidget#playlistModulePage,
+QWidget#QtMusic QWidget#playlistGridPage,
+QWidget#QtMusic QWidget#playlistGridContent,
+QWidget#QtMusic QWidget#themeSwitcherChoices,
+QWidget#QtMusic QScrollArea,
+QWidget#QtMusic QWidget#qt_scrollarea_viewport {
+    background: transparent; border: none;
+}
+QWidget#QtMusic QWidget#themeSwitcherPage {
+    background: @SCENE_VEIL@;
+}
+QWidget#QtMusic QPushButton[themeChoice="true"] {
+    background: @SCENE_CARD@;
+    border: 1px solid @BORDER@;
+    border-left: 3px solid @ACCENT_SECONDARY@;
+    padding: 18px 20px;
+}
+QWidget#QtMusic QPushButton[themeChoice="true"]:hover {
+    background: @SCENE_CARD_HOVER@;
+    border-color: @ACCENT@;
+}
+QWidget#QtMusic QPushButton[themeChoice="true"]:checked {
+    background: @SCENE_CARD_HOVER@;
+    border: 2px solid @ACCENT@;
+    border-left: 5px solid @ACCENT@;
+}
+QWidget#QtMusic QFrame#libraryListPanel,
+QWidget#QtMusic QListWidget#libraryMusicList,
+QWidget#QtMusic QWidget#playlistCard,
+QWidget#QtMusic QWidget#emptyStatePage {
+    background: @SCENE_CARD@;
+}
+)QSS");
+        style.replace(QStringLiteral("@SCENE_HEADER@"), rgbaCss(theme.panelColor,185));
+        style.replace(QStringLiteral("@SCENE_RAIL@"), rgbaCss(theme.panelColor,155));
+        style.replace(QStringLiteral("@SCENE_VEIL@"), rgbaCss(theme.backgroundColor,35));
+        style.replace(QStringLiteral("@SCENE_CARD@"), rgbaCss(theme.panelColor,205));
+        style.replace(QStringLiteral("@SCENE_CARD_HOVER@"), rgbaCss(theme.elevatedColor,235));
+    }
+    const QColor alternate = alternateRowColor(theme);
+    style.replace(QStringLiteral("@BODY_FONT@"), theme.bodyFont);
+    style.replace(QStringLiteral("@ROW_ALTERNATE@"), alternate.name());
+    style.replace(QStringLiteral("@ACCENT_HOVER@"), theme.accentColor.darker(110).name());
     style.replace(QStringLiteral("@WINDOW@"),
                   theme.backgroundColor.name(QColor::HexRgb));
     style.replace(QStringLiteral("@PANEL@"),
@@ -542,7 +818,7 @@ void ThemeRuntime::apply(QApplication& application,
     setPaletteColor(m_palette, QPalette::Window, theme.backgroundColor);
     setPaletteColor(m_palette, QPalette::WindowText, theme.textColor);
     setPaletteColor(m_palette, QPalette::Base, theme.panelColor);
-    setPaletteColor(m_palette, QPalette::AlternateBase, theme.elevatedColor);
+    setPaletteColor(m_palette, QPalette::AlternateBase, alternateRowColor(theme));
     setPaletteColor(m_palette, QPalette::ToolTipBase, theme.elevatedColor);
     setPaletteColor(m_palette, QPalette::ToolTipText, theme.textColor);
     setPaletteColor(m_palette, QPalette::Text, theme.textColor);
@@ -573,7 +849,7 @@ void ThemeRuntime::apply(QApplication& application,
 
     application.setPalette(m_palette);
     QFont applicationFont(theme.bodyFont);
-    applicationFont.setPointSize(10);
+    applicationFont.setPixelSize(14);
     application.setFont(applicationFont);
     application.setStyleSheet(themeStyleSheet(theme));
     publishApplicationProperties(application);
@@ -646,6 +922,19 @@ void ThemeRuntime::applyPalette(QWidget* widget)
                         QVariant::fromValue<qulonglong>(m_snapshot.revision));
     applySemanticPresentation(widget);
 
+    const QString sceneImage = m_snapshot.tokens.value(QStringLiteral("scene.image")).toString();
+    QWidget* root = widget->window();
+    const bool sceneSurface = root && root->objectName() == QStringLiteral("QtMusic")
+        && !sceneImage.isEmpty();
+    const QString objectName = widget->objectName();
+    const bool sceneChrome = sceneSurface && (objectName == QStringLiteral("headerBar")
+        || objectName == QStringLiteral("navigationRail") || objectName == QStringLiteral("playbackBar"));
+    if (widget == root && root->objectName() == QStringLiteral("QtMusic")) {
+        auto* backdrop = root->findChild<QWidget*>(QStringLiteral("themeSceneBackdrop"), Qt::FindDirectChildrenOnly);
+        if (!backdrop && !sceneImage.isEmpty()) backdrop = new ThemeSceneBackdrop(root);
+        if (backdrop) static_cast<ThemeSceneBackdrop*>(backdrop)->setImage(sceneImage);
+    }
+
     const QString surfaceRole = widget->property("surfaceRole").toString();
     const bool isPage = widget->property("modulePage").toBool()
         || widget->property("pluginPage").toBool();
@@ -657,7 +946,7 @@ void ThemeRuntime::applyPalette(QWidget* widget)
                                     QStringLiteral("color.windowBg"),
                                     m_palette.color(QPalette::Window)));
         widget->setPalette(palette);
-        widget->setAutoFillBackground(true);
+        widget->setAutoFillBackground(!sceneSurface || widget == root);
     }
     else if (surfaceRole == QStringLiteral("panel"))
     {
@@ -667,7 +956,9 @@ void ThemeRuntime::applyPalette(QWidget* widget)
                                     QStringLiteral("color.panelBg"),
                                     m_palette.color(QPalette::Base)));
         widget->setPalette(palette);
-        widget->setAutoFillBackground(true);
+        // QSS paints the rounded frame. Palette autofill would paint a second
+        // opaque rectangle behind it and leave square corners on every card.
+        widget->setAutoFillBackground(!sceneChrome && !widget->inherits("QFrame"));
     }
     else if (surfaceRole == QStringLiteral("elevated"))
     {
@@ -677,7 +968,7 @@ void ThemeRuntime::applyPalette(QWidget* widget)
                                     QStringLiteral("color.elevatedBg"),
                                     m_palette.color(QPalette::AlternateBase)));
         widget->setPalette(palette);
-        widget->setAutoFillBackground(true);
+        widget->setAutoFillBackground(!sceneChrome && !widget->inherits("QFrame"));
     }
 
     widget->update();
@@ -698,12 +989,12 @@ void ThemeRuntime::applySemanticPresentation(QWidget* widget)
         font.setFamily(m_snapshot.tokens.value(
             QStringLiteral("typography.displayFont"),
             font.family()).toString());
-        font.setPointSize(18);
-        font.setWeight(QFont::DemiBold);
+        font.setPixelSize(28);
+        font.setWeight(QFont::Medium);
     }
     else if (textRole == QStringLiteral("subtitle"))
     {
-        font.setPointSize(11);
+        font.setPixelSize(16);
         font.setWeight(QFont::Medium);
     }
     else if (textRole == QStringLiteral("utility"))
@@ -711,7 +1002,7 @@ void ThemeRuntime::applySemanticPresentation(QWidget* widget)
         font.setFamily(m_snapshot.tokens.value(
             QStringLiteral("typography.utilityFont"),
             font.family()).toString());
-        font.setPointSize(9);
+        font.setPixelSize(12);
     }
     widget->setFont(font);
 

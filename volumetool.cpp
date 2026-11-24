@@ -28,7 +28,7 @@ VolumeTool::VolumeTool(QWidget* parent)
     setWindowFlags(Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
     setProperty("surfaceRole", QStringLiteral("elevated"));
     setAutoFillBackground(true);
-    setFixedSize(380, 176);
+    setFixedSize(380, 220);
 
     m_muteButton->setIconStem(QStringLiteral("volumn"));
     m_muteButton->setToolTip(QStringLiteral("静音"));
@@ -85,6 +85,14 @@ VolumeTool::VolumeTool(QWidget* parent)
     layout->addLayout(deviceLayout);
     layout->addWidget(m_deviceStateLabel);
     layout->addWidget(m_autoFallbackCheck);
+    auto* preferencesButton = new QPushButton(QStringLiteral("启动与播放偏好…"), this);
+    preferencesButton->setObjectName(QStringLiteral("playbackPreferencesButton"));
+    preferencesButton->setProperty("quietAction", true);
+    layout->addWidget(preferencesButton, 0, Qt::AlignLeft);
+    connect(preferencesButton, &QPushButton::clicked, this, [this] {
+        hide();
+        emit playbackPreferencesRequested();
+    });
 
     connect(m_muteButton,
             &QPushButton::clicked,
@@ -134,6 +142,14 @@ VolumeTool::VolumeTool(QWidget* parent)
 }
 
 VolumeTool::~VolumeTool() = default;
+
+void VolumeTool::renderPlaybackVolume(int volume, bool muted)
+{
+    const QSignalBlocker blocker(m_slider);
+    m_slider->setValue(qBound(0, volume, 100));
+    m_isMuted = muted;
+    updatePresentation();
+}
 
 void VolumeTool::calcVolume()
 {

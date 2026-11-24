@@ -14,26 +14,6 @@
 #include <QVBoxLayout>
 #include <QUrl>
 
-namespace
-{
-QString formatBytes(qint64 bytes)
-{
-    if (bytes < 1024)
-    {
-        return QString::number(bytes) + " B";
-    }
-    if (bytes < 1024 * 1024)
-    {
-        return QString::number(bytes / 1024.0, 'f', 1) + " KB";
-    }
-    if (bytes < 1024LL * 1024LL * 1024LL)
-    {
-        return QString::number(bytes / 1024.0 / 1024.0, 'f', 1) + " MB";
-    }
-    return QString::number(bytes / 1024.0 / 1024.0 / 1024.0, 'f', 2) + " GB";
-}
-}
-
 DownloadPage::DownloadPage(QWidget* parent)
     : QWidget(parent)
     , titleLabel(nullptr)
@@ -161,7 +141,7 @@ void DownloadPage::addOrUpdateTask(const QString& musicId,
     refreshSummary();
 }
 
-void DownloadPage::updateTaskProgress(const QString& musicId, qint64 bytesReceived, qint64 bytesTotal)
+void DownloadPage::updateTaskProgress(const QString& musicId, qint64 current, qint64 total)
 {
     TaskWidgets* widgets = findTaskWidgets(musicId);
     if (!widgets)
@@ -169,18 +149,18 @@ void DownloadPage::updateTaskProgress(const QString& musicId, qint64 bytesReceiv
         return;
     }
 
-    if (bytesTotal > 0)
+    if (total > 0)
     {
-        const int percent = static_cast<int>((bytesReceived * 100) / bytesTotal);
+        const int percent = qBound(0, qRound(static_cast<double>(current) / total * 100), 100);
         widgets->progressBar->setRange(0, 100);
         widgets->progressBar->setValue(percent);
         widgets->progressBar->setFormat(QString("%1%").arg(percent));
-        widgets->statusLabel->setText(tr("下载中：%1 / %2").arg(formatBytes(bytesReceived), formatBytes(bytesTotal)));
+        widgets->statusLabel->setText(tr("下载中：%1%").arg(percent));
     }
     else
     {
         widgets->progressBar->setRange(0, 0);
-        widgets->statusLabel->setText(tr("下载中：%1").arg(formatBytes(bytesReceived)));
+        widgets->statusLabel->setText(tr("正在准备下载…"));
     }
 }
 

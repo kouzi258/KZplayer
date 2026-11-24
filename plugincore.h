@@ -114,6 +114,7 @@ public:
     void setEventBus(BasicEventBus* eventBus);
     QString currentTheme() const override;
     void setTheme(const QString& themeName) override;
+    bool setBackgroundImage(const QString& filePath, QString* error = nullptr) override;
     QStringList availableThemes() const override;
     ThemeSnapshot currentSnapshot() const override;
     QVariant token(const QString& name, const QVariant& fallback = QVariant()) const override;

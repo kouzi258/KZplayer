@@ -21,6 +21,7 @@ def default_profile():
         "delay_ms": 0,
         "bytes_per_second": 0,
         "disconnect_after_bytes": 0,
+        "disconnect_first_requests": 0,
         "truncate_after_bytes": 0,
         "ignore_range": False,
         "reported_total_delta": 0,
@@ -39,6 +40,7 @@ def default_counters():
         "bytes_sent": 0,
         "connections_closed_early": 0,
         "authorization_headers": [],
+        "ranges": [],
     }
 
 
@@ -69,6 +71,7 @@ class OriginState:
             "delay_ms",
             "bytes_per_second",
             "disconnect_after_bytes",
+            "disconnect_first_requests",
             "truncate_after_bytes",
             "reported_total_delta",
             "status",
@@ -84,6 +87,8 @@ class OriginState:
             raise ValueError("bytes_per_second is out of range")
         if not 0 <= profile["disconnect_after_bytes"] <= MAX_PAYLOAD_BYTES:
             raise ValueError("disconnect_after_bytes is out of range")
+        if not 0 <= profile["disconnect_first_requests"] <= 100:
+            raise ValueError("disconnect_first_requests is out of range")
         if not 0 <= profile["truncate_after_bytes"] <= MAX_PAYLOAD_BYTES:
             raise ValueError("truncate_after_bytes is out of range")
         if not -MAX_PAYLOAD_BYTES <= profile["reported_total_delta"] <= MAX_PAYLOAD_BYTES:
@@ -115,6 +120,10 @@ class OriginState:
     def record_authorization(self, value):
         with self.lock:
             self.counters["authorization_headers"].append(value)
+
+    def record_range(self, value):
+        with self.lock:
+            self.counters["ranges"].append(value)
 
     def snapshot(self):
         with self.lock:
@@ -227,6 +236,9 @@ class FakeRangeOriginHandler(BaseHTTPRequestHandler):
             self.origin_state.count("head_requests")
         else:
             self.origin_state.count("get_requests")
+            if (profile["disconnect_first_requests"] > 0
+                    and self.origin_state.snapshot()["get_requests"] > profile["disconnect_first_requests"]):
+                profile["disconnect_after_bytes"] = 0
 
         delay = profile["delay_ms"] / 1000.0
         if delay > 0:
@@ -241,6 +253,7 @@ class FakeRangeOriginHandler(BaseHTTPRequestHandler):
         has_range = bool(range_header)
         if has_range:
             self.origin_state.count("range_requests")
+            self.origin_state.record_range(range_header)
 
         start = 0
         end = len(payload) - 1

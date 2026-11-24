@@ -8,6 +8,9 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPropertyAnimation>
+#include <QApplication>
+#include <QKeyEvent>
+#include <QStyle>
 
 namespace
 {
@@ -31,6 +34,7 @@ BtForm::BtForm(QWidget* parent)
                                                this))
 {
     setCursor(Qt::PointingHandCursor);
+    setFocusPolicy(Qt::StrongFocus);
     setMinimumHeight(38);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_hoverAnimation->setDuration(150);
@@ -135,15 +139,10 @@ void BtForm::paintEvent(QPaintEvent* event)
     const QColor accent = themeColor(
         QStringLiteral("color.accent"),
         palette().color(QPalette::Highlight));
-    const QColor accentSecondary = themeColor(
-        QStringLiteral("color.accentSecondary"),
-        palette().color(QPalette::LinkVisited));
-    QColor background = mixedColor(accent,
-                                   accentSecondary,
-                                   m_hoverProgress * 0.45);
+    QColor background = text;
     background.setAlpha(qRound(
-        12.0 + 28.0 * m_activeProgress
-        + 18.0 * m_hoverProgress));
+        4.0 + 17.0 * m_activeProgress
+        + 10.0 * m_hoverProgress));
 
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -156,25 +155,7 @@ void BtForm::paintEvent(QPaintEvent* event)
         painter.drawRoundedRect(backgroundRect, 7, 7);
     }
 
-    if (m_activeProgress > 0.001)
-    {
-        const qreal indicatorHeight =
-            10.0 + (height() - 20.0) * m_activeProgress;
-        const QRectF indicator(
-            0.0,
-            (height() - indicatorHeight) / 2.0,
-            3.0 + m_activeProgress,
-            indicatorHeight);
-        QLinearGradient indicatorGradient(indicator.topLeft(),
-                                          indicator.bottomLeft());
-        indicatorGradient.setColorAt(0.0, accent);
-        indicatorGradient.setColorAt(1.0, accentSecondary);
-        painter.setBrush(indicatorGradient);
-        painter.drawRoundedRect(indicator, 2.0, 2.0);
-    }
-
-    const qreal iconScale =
-        1.0 + 0.05 * m_hoverProgress + 0.04 * m_activeProgress;
+    const qreal iconScale = 1.0;
     const int iconExtent = qRound(20.0 * iconScale);
     const QRect iconRect(16 - (iconExtent - 20) / 2,
                          (height() - iconExtent) / 2,
@@ -183,13 +164,17 @@ void BtForm::paintEvent(QPaintEvent* event)
     bool drewDuotoneIcon = false;
     if (!m_iconStem.isEmpty())
     {
-        const QPixmap pixmap = DuotoneIconRenderer::render(
+        QPixmap pixmap = DuotoneIconRenderer::render(
             m_iconStem,
             iconRect.size(),
             palette(),
             devicePixelRatioF());
         if (!pixmap.isNull())
         {
+            QPainter tint(&pixmap);
+            tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            tint.fillRect(pixmap.rect(), mixedColor(secondary, text, m_activeProgress));
+            tint.end();
             painter.drawPixmap(iconRect.topLeft(), pixmap);
             drewDuotoneIcon = true;
         }
@@ -205,7 +190,7 @@ void BtForm::paintEvent(QPaintEvent* event)
     }
 
     QFont labelFont = font();
-    labelFont.setPointSize(10);
+    labelFont.setPixelSize(14);
     labelFont.setWeight(
         m_activeProgress > 0.5
             ? QFont::DemiBold
@@ -214,7 +199,22 @@ void BtForm::paintEvent(QPaintEvent* event)
     painter.setPen(mixedColor(secondary, text, m_activeProgress));
     painter.drawText(QRect(48, 0, width() - 60, height()),
                      Qt::AlignVCenter | Qt::AlignLeft,
-                     m_text);
+                     painter.fontMetrics().elidedText(m_text, Qt::ElideRight, qMax(0, width() - 60)));
+    if (hasFocus()) {
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(accent, 1.0, Qt::DashLine));
+        painter.drawRoundedRect(backgroundRect.adjusted(1, 1, -1, -1), 7, 7);
+    }
+}
+
+void BtForm::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Space || event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        if (!event->isAutoRepeat()) { setActive(true); emit btClick(m_pageId); }
+        event->accept();
+        return;
+    }
+    ThemeAwareWidget::keyPressEvent(event);
 }
 
 void BtForm::mousePressEvent(QMouseEvent* event)
@@ -246,6 +246,12 @@ void BtForm::animateTo(QPropertyAnimation* animation, qreal value)
         return;
     }
     animation->stop();
+    if (!style()->styleHint(QStyle::SH_Widget_Animate, nullptr, this)
+        || (qApp && qApp->property("qtMusicReducedMotion").toBool())) {
+        if (animation == m_hoverAnimation) setHoverProgress(value);
+        else setActiveProgress(value);
+        return;
+    }
     animation->setStartValue(
         animation == m_hoverAnimation
             ? m_hoverProgress

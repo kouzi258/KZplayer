@@ -36,6 +36,8 @@ private:
     PcmFrameQueue* m_queue;
     QTimer* m_timer;
     AudioFrameAnalyzer m_analyzer;
+    PcmFrame m_pendingPcm;
+    int m_pendingOffset = 0;
     quint64 m_sessionId = 0;
     quint64 m_analyzedFrames = 0;
 };

@@ -67,6 +67,8 @@ private:
     QNetworkAccessManager* m_network = nullptr;
     QPointer<QNetworkReply> m_reply;
     MusicTagServiceSnapshot m_snapshot;
+    QString m_accountIdentity;
+    quint64 m_generation = 0;
     QList<Observer> m_observers;
 };
 

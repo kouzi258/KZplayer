@@ -6,6 +6,7 @@
 #include "media_cache/remoterangefetcher.h"
 
 #include <QHash>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -20,6 +21,7 @@ class CacheManifest;
 class DiskChunkStore;
 class LoopbackStreamServer;
 class MemoryChunkCache;
+class QSaveFile;
 
 class MediaCacheWorker final : public QObject
 {
@@ -91,8 +93,12 @@ signals:
                          const QString& detail);
     void diagnosticsChanged(
         const MediaCacheDiagnostics& diagnostics);
+    void playbackThroughputMeasured(const QString& cacheKey, int kilobitsPerSecond);
 
 private slots:
+    void onFetchProgress(quint64 fetchId,
+                         const ByteSpan& range,
+                         const QByteArray& bytes);
     void onFetchSucceeded(quint64 fetchId,
                           const ByteSpan& range,
                           const QByteArray& bytes);
@@ -116,9 +122,18 @@ private:
         CacheRequestPriority priority =
             CacheRequestPriority::Playback;
         bool active = false;
+        qint64 receivedBytes = 0;
+        qint64 fileSize = 0;
+        qint64 chunkSize = 0;
+        QSet<qint64> deliveredChunks;
+        QElapsedTimer transferClock;
+        qint64 lastSampleMs = 0;
+        qint64 lastSampleBytes = -1;
     };
 
     void resetStorage();
+    void acceptFetchBytes(quint64 fetchId, const ByteSpan& range,
+                          const QByteArray& bytes, bool complete);
     void fulfillChunk(const ChunkKey& key,
                       const QByteArray& bytes,
                       CacheChunkLevel level);
@@ -139,6 +154,8 @@ private:
     void updateJanitorProtection();
     void publishDiagnostics();
     void finalizeExport(quint64 requestId);
+    void continueExport(quint64 requestId);
+    void failExportAssembly(quint64 requestId, const MediaCacheError& error);
     MediaCacheError mapRemoteError(
         const RemoteRangeError& error) const;
     MediaCacheError error(
@@ -165,6 +182,17 @@ private:
         int totalChunks = 0;
     };
     QHash<quint64, ExportState> m_exports;
+    struct ExportAssembly
+    {
+        QString cacheKey;
+        QString destinationPath;
+        std::shared_ptr<QSaveFile> output;
+        qint64 nextChunk = 0;
+        qint64 totalChunks = 0;
+        qint64 expectedBytes = 0;
+        qint64 writtenBytes = 0;
+    };
+    QHash<quint64, ExportAssembly> m_assemblies;
     QHash<quint64, RequestState> m_requests;
     QHash<ChunkKey, QSet<quint64>> m_waiters;
     QHash<ChunkKey, quint64> m_chunkGroups;

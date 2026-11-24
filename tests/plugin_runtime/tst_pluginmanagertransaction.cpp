@@ -53,6 +53,7 @@ void PluginManagerTransactionTest::upgrade()
     QPointer<QWidget> oldPage(host.show(id));
     QPointer<QObject> oldInstance(dynamic_cast<QObject*>(manager.pluginWidget(id)));
     QVERIFY(oldInstance);
+    QCOMPARE(manager.pluginCapability("test.output", ">=1.0.0 <2.0.0"), oldInstance.data());
     QVERIFY(oldPage);
     QVERIFY(QFile::remove(source));
     if (candidate.isEmpty()) {
@@ -74,6 +75,7 @@ void PluginManagerTransactionTest::upgrade()
     QVERIFY2(manager.requestReload(id, &error), qPrintable(error));
     QCOMPARE(manager.pluginInfo(id).activeGeneration, original.activeGeneration);
     QVERIFY(manager.pluginInfo(id).transactionPending);
+    QVERIFY(!manager.pluginCapability("test.output", ">=1.0.0 <2.0.0"));
     QVERIFY(manager.requestReload(id, &error)); // Duplicate request is coalesced.
     QVERIFY(!manager.stopPlugin(id, &error));
     QVERIFY(!manager.unloadPlugin(id, &error, true));
@@ -82,6 +84,8 @@ void PluginManagerTransactionTest::upgrade()
     QCOMPARE(finished.at(0).at(1).toBool(), succeeds);
     QVERIFY(!manager.pluginInfo(id).transactionPending);
     QCOMPARE(manager.pluginInfo(id).state, PluginManager::PluginState::Started);
+    QCOMPARE(manager.pluginCapability("test.output", ">=1.0.0 <2.0.0"),
+             dynamic_cast<QObject*>(manager.pluginWidget(id)));
     if (succeeds)
     {
         QVERIFY(oldPage.isNull());

@@ -23,7 +23,7 @@ public:
     explicit LanLibraryRuntime(
         ILanConnectionService* connectionService,
         LibraryCore* libraryCore,
-        const QString& preferredQualityProfile = QStringLiteral("original"),
+        const QString& preferredQualityProfile = QStringLiteral("auto"),
         std::function<bool(const QString&)> preferenceWriter = {},
         QObject* parent = nullptr);
 

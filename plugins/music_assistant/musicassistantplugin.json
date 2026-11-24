@@ -1,0 +1,13 @@
+{
+  "id": "qt_music.music_assistant",
+  "name": "音乐助手",
+  "version": "0.1.0",
+  "description": "音乐工具双通道：搜索、标签、播放、歌单创建和加歌；尚未接入模型 API。",
+  "author": "QtMusic",
+  "defaultEnabled": false,
+  "navigationPlacement": "my_music",
+  "requiresSession": false,
+  "requires": [
+    { "capability": "host.music-commands", "version": ">=1.0.0 <2.0.0" }
+  ]
+}

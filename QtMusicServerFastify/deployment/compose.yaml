@@ -23,6 +23,9 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      args:
+        DEBIAN_APT_MIRROR: ${DEBIAN_APT_MIRROR:-deb.debian.org}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
@@ -45,7 +48,7 @@ services:
       QTMUSIC_MYSQL_DATABASE: qtmusic
       QTMUSIC_MYSQL_USER: qtmusic
       QTMUSIC_MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run start.sh or start.ps1 first}
-      QTMUSIC_TRANSCODING_ENABLED: ${TRANSCODING_ENABLED:-false}
+      QTMUSIC_TRANSCODING_ENABLED: ${TRANSCODING_ENABLED:-true}
       QTMUSIC_UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-209715200}
       QTMUSIC_UPLOADS_PER_DAY: ${UPLOADS_PER_DAY:-5}
       QTMUSIC_UPLOAD_EXTENSIONS: ${UPLOAD_EXTENSIONS:-.mp3,.flac,.wav,.m4a,.ogg,.aac,.wma}

@@ -75,8 +75,12 @@ if (!$VCRuntimeDir) {
 if (!$VCRuntimeDir) { throw 'MSVC x64 redistributable not found; specify -VCRuntimeDir' }
 $VCRuntimeDir = AbsolutePath $VCRuntimeDir
 foreach ($name in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) { RequiredFile (Join-Path $VCRuntimeDir $name) }
-$pluginNames = @('QtMusicLanLibraryPlugin', 'QtMusicPlaylistPlugin', 'QtMusicThemeSwitcherPlugin',
-    'QtMusicOnlineMusicPlugin', 'QtMusicUploadPlugin', 'QtMusicMailboxPlugin')
+$pluginNames = @('QtMusicMusicAssistantPlugin', 'QtMusicLanLibraryPlugin', 'QtMusicPlaylistPlugin', 'QtMusicThemeSwitcherPlugin',
+    'QtMusicOnlineMusicPlugin', 'QtMusicUploadPlugin', 'QtMusicMailboxPlugin', 'QtMusicDesktopPetPlugin', 'QtMusicVisualizerPlugin',
+    'QtMusicAdminPlugin', 'QtMusicMvPlayerPlugin')
+if (Test-Path -LiteralPath (Join-Path $binaryDir 'app_plugins/QtMusicDeepSeekVoicePlugin.dll')) {
+    $pluginNames += 'QtMusicDeepSeekVoicePlugin'
+}
 foreach ($name in $pluginNames) { RequiredFile (Join-Path $binaryDir "app_plugins/$name.dll") }
 foreach ($name in @('libvlc.dll', 'libvlccore.dll', 'mylog.dll')) { RequiredFile (Join-Path $binaryDir $name) }
 $vlcRoot = Join-Path $binaryDir 'plugins'
@@ -108,6 +112,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "windeployqt failed: $LASTEXITCODE" }
     CopyRuntimeFile (Join-Path $repo 'config.example.ini') 'config.example.ini'
     CopyRuntimeFile (Join-Path $repo 'README.md') 'README.md'
+    if ($pluginNames -contains 'QtMusicDeepSeekVoicePlugin') {
+        CopyRuntimeFile (Join-Path $repo 'docs/deepseek-voice.md') 'docs/deepseek-voice.md'
+    }
+    CopyRuntimeFile (Join-Path $repo 'plugins/desktop_pet/assets/LICENSE-WHALE-GIRL') 'licenses/desktop_pet/LICENSE-WHALE-GIRL'
+    CopyRuntimeFile (Join-Path $repo 'plugins/desktop_pet/assets/NOTICE.md') 'licenses/desktop_pet/NOTICE.md'
     CopyRuntimeFile (Join-Path $PSScriptRoot 'ACCEPTANCE.md') 'ACCEPTANCE.md'
     CopyRuntimeFile (Join-Path $PSScriptRoot 'verify-package.ps1') 'verify-package.ps1'
     foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File -Filter '*.dll') { AssertX64 $file.FullName }

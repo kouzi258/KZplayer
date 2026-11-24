@@ -159,6 +159,12 @@ void PluginControlPage::setPluginManager(PluginManager* manager)
     refresh();
 }
 
+void PluginControlPage::setAdministrator(bool administrator)
+{
+    m_model.setAdministrator(administrator);
+    refresh();
+}
+
 void PluginControlPage::refresh()
 {
     const QString selectedId = selectedPluginId();

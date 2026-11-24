@@ -5,6 +5,14 @@
 #include <QVector>
 #include <QMetaType>
 
+struct AdaptiveNetworkHints
+{
+    int throughputKbps = 0;
+    QString currentProfile;
+    int rebufferCount = 0;
+    int stableSeconds = 0;
+};
+
 struct PlaybackQueueItem
 {
     QString musicId;
@@ -21,6 +29,7 @@ struct PlaybackQueueItem
     QString requestContextId;
     qint64 durationMs = 0;
     bool history = false;
+    AdaptiveNetworkHints networkHints;
 };
 
 Q_DECLARE_METATYPE(PlaybackQueueItem)

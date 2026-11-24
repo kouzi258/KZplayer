@@ -355,12 +355,15 @@ void DefaultMediaSourceResolver::resolve(
         item.requestedQualityProfile.trimmed().toLower();
     if (requestContext.isValid()
         && (requested == QStringLiteral("high")
-            || requested == QStringLiteral("data-saver")))
+            || requested == QStringLiteral("data-saver")
+            || requested == QStringLiteral("auto")))
     {
-        m_representationItems.insert(sessionId, item);
+        PlaybackQueueItem request = item;
+        request.requestedQualityProfile = requested;
+        m_representationItems.insert(sessionId, request);
         m_representationClient->prepare(
             sessionId,
-            item,
+            request,
             requestContext);
         return;
     }
@@ -419,6 +422,7 @@ void DefaultMediaSourceResolver::onRepresentationSelected(
     item.quality = actualProfile;
     m_httpItems.insert(sessionId, item);
     if (!requested.isEmpty()
+        && requested != QStringLiteral("auto")
         && requested.compare(actualProfile, Qt::CaseInsensitive) != 0)
     {
         emit qualityFallback(
@@ -447,6 +451,13 @@ void DefaultMediaSourceResolver::onRepresentationFailed(
     }
     const PlaybackQueueItem item = iterator.value();
     m_representationItems.erase(iterator);
+    if (item.requestedQualityProfile == QStringLiteral("auto"))
+    {
+        m_requestContexts.remove(sessionId);
+        emit resolveFailed(sessionId, MediaResolveError{
+            MediaResolveErrorCode::ServerFailure, message, false});
+        return;
+    }
     m_httpItems.insert(sessionId, item);
     emit qualityFallback(
         sessionId,

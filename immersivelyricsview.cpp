@@ -1,6 +1,7 @@
 #include "immersivelyricsview.h"
 
 #include <QFontMetrics>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QEasingCurve>
 #include <QVariantAnimation>
@@ -10,6 +11,8 @@ ImmersiveLyricsView::ImmersiveLyricsView(QWidget* parent)
     , m_transition(new QVariantAnimation(this))
 {
     setMinimumWidth(230);
+    setObjectName(QStringLiteral("immersiveLyricsView"));
+    setCursor(Qt::PointingHandCursor);
     m_transition->setDuration(240);
     m_transition->setEasingCurve(QEasingCurve::OutCubic);
     connect(m_transition,
@@ -27,12 +30,15 @@ void ImmersiveLyricsView::renderLyrics(
     if (m_snapshot.currentLine == snapshot.currentLine
         && m_snapshot.hasLyrics == snapshot.hasLyrics
         && m_snapshot.previousLines == snapshot.previousLines
-        && m_snapshot.nextLines == snapshot.nextLines)
+        && m_snapshot.nextLines == snapshot.nextLines
+        && m_snapshot.lineTimes == snapshot.lineTimes
+        && m_snapshot.currentTimeMs == snapshot.currentTimeMs)
     {
         return;
     }
 
     m_snapshot = snapshot;
+    setToolTip(snapshot.currentLine);
     if (!isVisible())
     {
         m_transition->stop();
@@ -108,14 +114,45 @@ void ImmersiveLyricsView::paintEvent(QPaintEvent* event)
                                     rowHeight * 0.56),
                              marker);
         }
-        const QString elided = QFontMetrics(lineFont).elidedText(
-            lines.at(index),
-            Qt::ElideRight,
-            qMax(0, width() - 22));
-        painter.drawText(lineRect,
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         elided);
+        const QStringList parts = lines.at(index).split(QLatin1Char('\n'));
+        const int count = qMin(2, parts.size());
+        for (int part=0; part<count; ++part) {
+            QFont partFont = lineFont;
+            if (part == 1) partFont.setPointSize(index == 2 ? 13 : 10);
+            while (partFont.pointSize() > 11
+                   && QFontMetrics(partFont).horizontalAdvance(parts.at(part)) > lineRect.width())
+                partFont.setPointSize(partFont.pointSize()-1);
+            painter.setFont(partFont);
+            if (part == 1) {
+                QColor translationColor = index == 2 ? primary : secondary;
+                translationColor.setAlpha(index == 2 ? 215 : 130);
+                painter.setPen(translationColor);
+            }
+            const QString elided = QFontMetrics(partFont).elidedText(
+                parts.at(part), Qt::ElideRight, qMax(0, int(lineRect.width())));
+            const QRectF partRect = count == 1 ? lineRect
+                : QRectF(lineRect.x(), lineRect.y() + part*lineRect.height()/2,
+                         lineRect.width(), lineRect.height()/2);
+            painter.drawText(partRect, Qt::AlignLeft | Qt::AlignVCenter, elided);
+        }
     }
+}
+
+void ImmersiveLyricsView::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton && m_snapshot.hasLyrics) {
+        const qreal rowHeight = qBound<qreal>(50.0, height() / 7.2, 76.0);
+        const qreal offset = (1.0-m_transitionProgress)*14.0;
+        const qreal row = (event->position().y()-height()*.5-offset)/rowHeight+2;
+        const int index = qRound(row);
+        if (index >= 0 && index < m_snapshot.lineTimes.size()
+            && qAbs(row-index) <= .5 && m_snapshot.lineTimes[index] >= 0) {
+            emit lineSeekRequested(m_snapshot.lineTimes[index]);
+            event->accept();
+            return;
+        }
+    }
+    ThemeAwareWidget::mousePressEvent(event);
 }
 
 QStringList ImmersiveLyricsView::visibleLines() const
@@ -129,6 +166,11 @@ QStringList ImmersiveLyricsView::visibleLines() const
             QString(),
             QString()
         };
+    }
+
+    if (m_snapshot.currentTimeMs < 0) {
+        return {QString(), QString(), QStringLiteral("歌词即将开始"),
+                m_snapshot.nextLines.value(0), m_snapshot.nextLines.value(1)};
     }
 
     QStringList lines;

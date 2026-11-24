@@ -1,4 +1,7 @@
 #include "pluginmanager.h"
+#include "interface/IHostMusicCommands.h"
+#include "interface/IHostAssistantChat.h"
+#include "interface/IMvLibraryService.h"
 
 #include "interface/IPluginWidget.h"
 #include "interface/IHostCapabilityProvider.h"
@@ -93,6 +96,14 @@ void PluginManager::setCorePlugin(IBasePlugin* core)
     if (core && core->hostMediaActions())
         provisions.append({PluginCapabilities::HostMediaActions, QVersionNumber(1, 0, 0)});
     auto* provider = dynamic_cast<IHostCapabilityProvider*>(core);
+    if (provider && qobject_cast<IMvLibraryService*>(provider->hostCapability(PluginCapabilities::MvLibrary)))
+        provisions.append({PluginCapabilities::MvLibrary, QVersionNumber(1, 1, 0)});
+    if (provider && qobject_cast<IHostAssistantChat*>(provider->hostCapability(PluginCapabilities::AssistantChat)))
+        provisions.append({PluginCapabilities::AssistantChat, QVersionNumber(1, 0, 0)});
+    if (provider && provider->hostCapability(PluginCapabilities::AssistantVoice))
+        provisions.append({PluginCapabilities::AssistantVoice, QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IHostMusicCommands*>(provider->hostCapability(PluginCapabilities::MusicCommands)))
+        provisions.append({PluginCapabilities::MusicCommands, QVersionNumber(1, 0, 0)});
     if (provider && qobject_cast<IServerAdministrationService*>(
             provider->hostCapability(PluginCapabilities::ServerAdministration)))
         provisions.append({PluginCapabilities::ServerAdministration,
@@ -109,10 +120,10 @@ void PluginManager::setCorePlugin(IBasePlugin* core)
         provisions.append({PluginCapabilities::LanLibrary, QVersionNumber(2, 0, 0)});
     if (provider && qobject_cast<IAccountSessionService*>(
             provider->hostCapability(PluginCapabilities::AccountSession)))
-        provisions.append({PluginCapabilities::AccountSession, QVersionNumber(1, 0, 0)});
+        provisions.append({PluginCapabilities::AccountSession, QVersionNumber(1, 1, 0)});
     if (provider && qobject_cast<IUserDataSyncService*>(
             provider->hostCapability(PluginCapabilities::UserDataSync)))
-        provisions.append({PluginCapabilities::UserDataSync, QVersionNumber(1, 0, 0)});
+        provisions.append({PluginCapabilities::UserDataSync, QVersionNumber(1, 1, 0)});
     if (!provisions.isEmpty()) {
         m_capabilityRegistry.stageGeneration(hostId, 0, provisions);
         m_capabilityRegistry.commitGeneration(hostId, 0);
@@ -250,6 +261,16 @@ QString PluginManager::pluginIdForCapability(const QString& capability) const
 PluginManager::PluginInfo PluginManager::pluginInfo(const QString& pluginId) const
 {
     return toPluginInfo(pluginRecord(pluginId));
+}
+
+QObject* PluginManager::pluginCapability(const QString& capability, const QString& versionRange) const
+{
+    const auto resolved = m_capabilityRegistry.resolve({capability, versionRange, true});
+    if (!resolved.resolved || m_transactions.contains(resolved.provider.providerId)) return nullptr;
+    const auto record = m_plugins.constFind(resolved.provider.providerId);
+    if (record == m_plugins.cend() || record->state != PluginState::Started
+        || record->artifact.generation != resolved.provider.generation) return nullptr;
+    return record->instance.data();
 }
 
 IPluginWidget* PluginManager::pluginWidget(const QString& pluginId) const
@@ -521,7 +542,10 @@ bool PluginManager::startPlugin(const QString& pluginId, QString* errorString)
     record.startedAt = QDateTime::currentDateTime();
     if (!record.provisions.isEmpty()) {
         m_capabilityRegistry.stageGeneration(pluginId, record.artifact.generation, record.provisions);
-        m_capabilityRegistry.commitGeneration(pluginId, record.artifact.generation);
+        // A stopped generation is already committed but unavailable. Starting
+        // it again must restore its capability bindings, not stage it again.
+        if (!m_capabilityRegistry.commitGeneration(pluginId, record.artifact.generation))
+            m_capabilityRegistry.restoreGeneration(pluginId, record.artifact.generation);
     }
     setRecordState(pluginId, PluginState::Started);
     emit pluginStarted(pluginId);

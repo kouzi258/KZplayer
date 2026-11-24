@@ -5,6 +5,8 @@ import type {
   UploadState
 } from './uploadTypes.js';
 import { normalizeUploadRecord } from './uploadTypes.js';
+import { isoFromMysqlDateTime, mysqlDateTime } from '../../storage/mysql/mysqlDateTime.js';
+import { mysqlLimit } from '../../storage/mysql/mysqlPagination.js';
 import type {
   UploadRepository,
   UploadSqlConnection,
@@ -26,8 +28,9 @@ function mapUpload(row: SqlRow): UploadRecord {
     storedName: String(row.storedName ?? row.stored_name),
     size: Number(row.size ?? 0),
     status: String(row.status) as UploadState,
-    createdAt: String(row.createdAt ?? row.created_at),
-    updatedAt: String(row.updatedAt ?? row.updated_at ?? row.createdAt ?? row.created_at),
+    createdAt: isoFromMysqlDateTime(String(row.createdAt ?? row.created_at)),
+    updatedAt: isoFromMysqlDateTime(String(
+      row.updatedAt ?? row.updated_at ?? row.createdAt ?? row.created_at)),
     reviewerUserId: String(row.reviewerUserId ?? row.reviewer_user_id ?? ''),
     reviewDetail: String(row.reviewDetail ?? row.review_detail ?? ''),
     publishedMediaId: String(row.publishedMediaId ?? row.published_media_id ?? ''),
@@ -51,7 +54,8 @@ export class MySqlUploadRepository implements UploadRepository {
         published_media_id, current_operation_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       [row.uploadId, row.userId, row.username, row.originalName, row.storedName,
-       row.size, row.status, row.createdAt, row.updatedAt, row.reviewerUserId,
+       row.size, row.status, mysqlDateTime(row.createdAt),
+       mysqlDateTime(row.updatedAt), row.reviewerUserId,
        row.reviewDetail, row.publishedMediaId]
     );
     return row;
@@ -68,7 +72,7 @@ export class MySqlUploadRepository implements UploadRepository {
     const [rows] = await this.pool.execute(
       `${selectUpload} WHERE status IN ('pending_review', 'publishing_failed', 'rejecting_failed')
        ORDER BY created_at, upload_id LIMIT ? OFFSET ?`,
-      [Math.max(0, limit), Math.max(0, offset)]
+      [mysqlLimit(limit), mysqlLimit(offset)]
     );
     return (rows as SqlRow[]).map(mapUpload);
   }
@@ -78,7 +82,7 @@ export class MySqlUploadRepository implements UploadRepository {
       `SELECT COUNT(*) AS count FROM uploads
        WHERE user_id = ? AND created_at >= ?
        AND status NOT IN ('receiving', 'upload_failed')`,
-      [userId.trim(), sinceIso]
+      [userId.trim(), mysqlDateTime(sinceIso)]
     );
     return Number((rows as SqlRow[])[0]?.count ?? 0);
   }
@@ -95,7 +99,7 @@ export class MySqlUploadRepository implements UploadRepository {
       `UPDATE uploads SET size = ?, stored_name = ?, status = ?,
        review_detail = ?, updated_at = ?
        WHERE upload_id = ? AND status = 'receiving'`,
-      [size, storedName, state, detail, completedAt, uploadId.trim()]
+      [size, storedName, state, detail, mysqlDateTime(completedAt), uploadId.trim()]
     );
     if (affectedRows(result) !== 1) throw new Error('upload intake is not active');
   }
@@ -109,7 +113,7 @@ export class MySqlUploadRepository implements UploadRepository {
     const [result] = await this.pool.execute(
       `UPDATE uploads SET status = ?, updated_at = ?, current_operation_id = ?
        WHERE upload_id = ? AND status = ?`,
-      [to, new Date().toISOString(), operationId.trim(), uploadId.trim(), from]
+      [to, mysqlDateTime(new Date()), operationId.trim(), uploadId.trim(), from]
     );
     return affectedRows(result) === 1;
   }
@@ -130,14 +134,14 @@ export class MySqlUploadRepository implements UploadRepository {
         `INSERT INTO upload_operations
          (operation_id, upload_id, state, detail, completed_at)
          VALUES (?, ?, ?, ?, ?)`,
-        [operationId.trim(), uploadId.trim(), state, detail, completedAt]
+        [operationId.trim(), uploadId.trim(), state, detail, mysqlDateTime(completedAt)]
       );
       const [result] = await connection.execute(
         `UPDATE uploads SET status = ?, review_detail = ?, updated_at = ?,
          reviewer_user_id = ?, published_media_id = ?
          WHERE upload_id = ? AND current_operation_id = ?`,
-        [state, detail, completedAt, reviewerUserId.trim(), publishedMediaId.trim(),
-         uploadId.trim(), operationId.trim()]
+        [state, detail, mysqlDateTime(completedAt), reviewerUserId.trim(),
+         publishedMediaId.trim(), uploadId.trim(), operationId.trim()]
       );
       if (affectedRows(result) !== 1) {
         throw new Error('upload transition is not reserved by this operation');
@@ -164,7 +168,7 @@ export class MySqlUploadRepository implements UploadRepository {
       uploadId: String(row.uploadId ?? row.upload_id),
       state: String(row.state) as UploadState,
       detail: String(row.detail ?? ''),
-      completedAt: String(row.completedAt ?? row.completed_at)
+      completedAt: isoFromMysqlDateTime(String(row.completedAt ?? row.completed_at))
     } : null;
   }
 }

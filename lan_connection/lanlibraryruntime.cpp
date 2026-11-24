@@ -28,8 +28,10 @@ QString normalizedQuality(const QString& value)
     const QString normalized = value.trimmed().toLower();
     return normalized == QStringLiteral("high")
             || normalized == QStringLiteral("data-saver")
+            || normalized == QStringLiteral("original")
+            || normalized == QStringLiteral("auto")
         ? normalized
-        : QStringLiteral("original");
+        : QStringLiteral("auto");
 }
 
 HostMediaTrack hostTrack(const LibraryTrack& track,

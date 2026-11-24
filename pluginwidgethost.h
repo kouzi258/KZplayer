@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 
 class BtForm;
@@ -25,11 +26,17 @@ public:
     void registerNavigationTarget(PluginNavigationPlacement placement,
                                   QWidget* entryParent,
                                   QVBoxLayout* entryLayout);
+    // Register before mounting; embedded pages retain the normal reload lifecycle.
+    void registerPageTarget(const QString& pluginId, QStackedWidget* stack);
     bool mount(const QString& pluginId,
                IPluginWidget* pluginWidget,
                PluginNavigationPlacement placement);
     bool unmount(const QString& pluginId);
     QWidget* show(const QString& pluginId);
+    void refreshNavigationSelection();
+    // Host authorization survives unload/reload and also gates direct page opens.
+    void setAccessAllowed(const QString& pluginId, bool allowed);
+    bool isAccessAllowed(const QString& pluginId) const;
 
     bool prepareForQuiesce(const QString& pluginId,
                            quint64 generation);
@@ -49,10 +56,12 @@ public:
 signals:
     void pluginEntryClicked(const QString& pluginId);
     void currentPluginPageRemoved(const QString& pluginId);
+    void pluginPageAvailabilityChanged(const QString& pluginId, bool available);
 
 private:
     struct Entry
     {
+        QPointer<QStackedWidget> stack;
         QPointer<QWidget> page;
         QPointer<QWidget> fallbackPage;
         QPointer<QWidget> button;
@@ -78,8 +87,10 @@ private:
 
 private:
     QStackedWidget* m_pageStack;
+    QHash<QString, QPointer<QStackedWidget>> m_pageTargets;
     QHash<int, NavigationTarget> m_navigationTargets;
     QHash<QString, Entry> m_entries;
+    QSet<QString> m_deniedPlugins;
     QHash<int, QString> m_pageIdToPluginId;
     int m_nextPageId;
 };

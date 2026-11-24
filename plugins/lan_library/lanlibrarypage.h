@@ -5,6 +5,7 @@
 #include "lanlibrarymodel.h"
 
 #include <QWidget>
+#include <QSet>
 
 namespace Ui
 {
@@ -21,8 +22,15 @@ public:
         QWidget* parent = nullptr);
     ~LanLibraryPage() override;
     void setAcceptingRequests(bool accepting);
+    void setRegistrationAvailable(bool available);
+    QString activeServerId() const;
+    void setMvAssets(const QSet<QString>& assets);
 
 signals:
+    void accountRegistrationRequested(const QString& serverId);
+    void accountLoginRequested(const QString& serverId);
+    void accountServerChanged();
+    void mvRequested(const QString& assetId);
     void playRequested(const QList<HostMediaTrack>& tracks,
                        int startIndex);
     void downloadRequested(const HostMediaTrack& track);
@@ -31,6 +39,9 @@ signals:
 
 private:
     bool acceptsCommands() const;
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+private:
     void render(const LanLibrarySnapshot& snapshot);
     void rebuildServers();
     void rebuildTracks();
@@ -43,6 +54,10 @@ private:
     LanLibraryModel m_model;
     bool m_acceptingRequests = true;
     QMetaObject::Connection m_observation;
+    QWidget* m_accountPanel = nullptr;
+    bool m_registrationAvailable = false;
+    QSet<QString> m_mvAssets;
+    int m_railTarget = 0;
 };
 
 #endif // LANLIBRARYPAGE_H

@@ -5,9 +5,12 @@
 #include "lan_connection/lanlibraryruntime.h"
 #include "interface/ILanConnectionService.h"
 #include "runtimeconfig.h"
+#include "mediametadatareader.h"
 #include "themehelper.h"
 #include "user_data/userdatabootstrap.h"
 #include "user_data/userdataruntimecontext.h"
+#include "startup/startupsplash.h"
+#include "vlcruntime.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -197,6 +200,19 @@ int main(int argc, char *argv[])
 
     sharedMemoty.create(1);
 
+    StartupSplash splash;
+    splash.show();
+    splash.setBusyStage(QStringLiteral("正在准备播放组件"),
+        QStringLiteral("首次启动需要初始化解码组件，请稍候。"));
+    bool playbackReady = false;
+    const QString playbackError = splash.runBackgroundTask([&]() {
+        playbackReady = qtMusicVlcInstance() != nullptr;
+    });
+    if (!playbackReady || !playbackError.isEmpty())
+        qWarning() << "Playback warmup unavailable:" << playbackError;
+    writeTrace("after background VLC warmup");
+    splash.setStage(30, QStringLiteral("正在准备用户数据"));
+
     UserDataBootstrap userDataBootstrap;
     UserDataBootstrapOptions userDataOptions;
     userDataOptions.applicationDirectory = QCoreApplication::applicationDirPath();
@@ -205,10 +221,19 @@ int main(int argc, char *argv[])
     userDataOptions.standardDataRoot = QStandardPaths::writableLocation(
         QStandardPaths::AppLocalDataLocation);
 
-    const UserDataBootstrapResult userDataResult = userDataBootstrap.prepare(userDataOptions);
+    UserDataBootstrapResult userDataResult;
+    const QString bootstrapError = splash.runBackgroundTask([&]() {
+        userDataResult = userDataBootstrap.prepare(userDataOptions);
+    });
+    if (!bootstrapError.isEmpty())
+    {
+        userDataResult.status = UserDataBootstrapStatus::Fatal;
+        userDataResult.message = bootstrapError;
+    }
     if (userDataResult.status == UserDataBootstrapStatus::InUse
         || userDataResult.status == UserDataBootstrapStatus::Fatal)
     {
+        splash.hide();
         QMessageBox::critical(nullptr,
                               QStringLiteral("QtMusic 数据安全"),
                               userDataResult.message);
@@ -223,13 +248,15 @@ int main(int argc, char *argv[])
                          : UserDataAccessMode::ReadWrite);
     if (readOnlyRecovery)
     {
-        QMessageBox::warning(nullptr,
+        QMessageBox::warning(&splash,
                              QStringLiteral("QtMusic 只读恢复模式"),
                              userDataResult.message);
     }
 
     LibraryCore libraryCore;
     LibraryCore* activeLibraryCore = nullptr;
+    splash.setStage(48, QStringLiteral("正在打开音乐库"),
+        QStringLiteral("正在检查本地曲库，保留你的歌单与收藏。"));
     if (!readOnlyRecovery)
     {
         LibraryOpenOptions libraryOptions;
@@ -251,8 +278,25 @@ int main(int argc, char *argv[])
                 .filePath(QStringLiteral("playlist_module.db")),
             QDir(QDir::currentPath()).filePath(QStringLiteral("playlist_module.db"))
         };
+        libraryOptions.metadataReader = [](const QUrl& url) {
+            const MediaMetadata source = MediaMetadataReader::read(url, 3000);
+            LibraryMediaMetadata metadata;
+            metadata.title = source.title;
+            metadata.artist = source.artist;
+            metadata.album = source.album;
+            metadata.durationMs = source.durationMs;
+            return metadata;
+        };
 
-        const LibraryOpenResult libraryResult = libraryCore.open(libraryOptions);
+        LibraryOpenResult libraryResult;
+        const QString libraryError = splash.runBackgroundTask([&]() {
+            libraryResult = libraryCore.open(libraryOptions);
+        });
+        if (!libraryError.isEmpty())
+        {
+            libraryResult.status = LibraryOpenStatus::Failed;
+            libraryResult.message = libraryError;
+        }
         if (libraryResult.isReady())
         {
             activeLibraryCore = &libraryCore;
@@ -263,13 +307,14 @@ int main(int argc, char *argv[])
                 userDataResult.paths,
                 UserDataAccessMode::ReadOnlyRecovery);
             QMessageBox::warning(
-                nullptr,
+                &splash,
                 QStringLiteral("QtMusic 曲库只读恢复"),
                 QStringLiteral("新曲库无法安全打开，客户端已停止所有曲库写入。\n%1")
                     .arg(libraryResult.message));
         }
     }
 
+    splash.setStage(68, QStringLiteral("正在准备音乐服务"));
     std::unique_ptr<LanConnectionService> lanConnection;
     std::unique_ptr<DisabledLanConnectionService> disabledLanConnection;
     ILanConnectionService* activeLanConnection = nullptr;
@@ -311,8 +356,12 @@ int main(int argc, char *argv[])
 
     QtMusic w(activeLibraryCore,
               activeLanConnection,
-              &lanLibraryRuntime);
-    w.show();
+              &lanLibraryRuntime,
+              nullptr,
+              [&splash](int progress, const QString& status) {
+                  splash.setStage(progress, status);
+              });
+    splash.complete(&w);
 
 #if QtMusic_HAS_MYLOG
     if (logger)

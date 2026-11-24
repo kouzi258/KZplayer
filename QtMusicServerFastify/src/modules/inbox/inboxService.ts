@@ -59,10 +59,15 @@ export class InboxService {
     });
   }
 
-  async pull(userId: string, limit: number): Promise<InboxMessage[]> {
+  async pull(userId: string, limit = Number.MAX_SAFE_INTEGER): Promise<InboxMessage[]> {
+    const now = Date.now();
     return (await this.store.inbox())
       .filter((item) => item.recipientScope === 'broadcast' || item.recipientUserId === userId)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .filter((item) => !item.expireAt || Date.parse(item.expireAt) > now)
+      .sort((a, b) => {
+        if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
+        return a.messageId === b.messageId ? 0 : a.messageId < b.messageId ? 1 : -1;
+      })
       .slice(0, limit);
   }
 

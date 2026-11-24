@@ -70,6 +70,7 @@ signals:
     void exportProgress(quint64 operationId, int currentChunk, int totalChunks);
     void exportReady(quint64 operationId, const QString& destinationPath);
     void exportFailed(quint64 operationId, const MediaCacheError& error);
+    void playbackThroughputMeasured(quint64 sessionId, int kilobitsPerSecond);
 
     void initializeWorker(
         const MediaCacheConfig& config);

@@ -4,6 +4,7 @@ import type {
   TagProposalSqlPool
 } from './tagProposalRepository.js';
 import { TagDomainError, type TagProposal } from './tagTypes.js';
+import { mysqlLimit } from '../../storage/mysql/mysqlPagination.js';
 
 type SqlRow = Record<string, unknown>;
 
@@ -98,7 +99,7 @@ export class MySqlTagProposalRepository implements TagProposalRepository {
     return rows(await this.pool.execute(
       `${selectProposal} WHERE state = 'pending'
        ORDER BY created_at, proposal_id LIMIT ? OFFSET ?`,
-      [Math.max(0, limit), Math.max(0, offset)])).map(mapProposal);
+      [mysqlLimit(limit), mysqlLimit(offset)])).map(mapProposal);
   }
 
   async resolve(input: ProposalResolution): Promise<TagProposal> {

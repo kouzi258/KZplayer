@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { Type } from '@sinclair/typebox';
 import { ok } from '../../core/envelope.js';
+import { AccountCreationError, createOrdinaryAccount } from '../accounts/accountCreationService.js';
 import { UploadModerationError } from '../upload/uploadModerationService.js';
 import { TagDomainError } from '../tags/tagTypes.js';
 import type { ProposalDecision } from '../tags/tagProposalService.js';
@@ -43,8 +44,8 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       initialized: (await app.qt.bootstrap?.status())?.initialized ?? true,
       roles: identity?.kind === 'account' ? identity.roles : [],
       capabilities: [
-        'status', 'users', 'devices', 'device-revoke',
-        'upload-review', 'upload-preview', 'inbox-send', 'tag-admin'
+        'status', 'users', 'user-create', 'devices', 'device-revoke',
+        'upload-review', 'upload-preview', 'inbox-send', 'tag-admin', 'mv-admin'
       ]
     });
   });
@@ -61,6 +62,39 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       disabled: account.disabledAt !== null
     }));
     return ok({ users });
+  });
+
+  app.post('/v1/admin/users', {
+    schema: { body: Type.Object({
+      username: Type.String({ minLength: 3, maxLength: 128 }),
+      password: Type.String({ minLength: 10, maxLength: 1024 }),
+      displayName: Type.Optional(Type.String({ minLength: 1, maxLength: 128 }))
+    }) }
+  }, async (request, reply) => {
+    if (!isAdministrator(request)) return denied(reply);
+    const body = request.body as {
+      username: string;
+      password: string;
+      displayName?: string;
+    };
+    const username = body.username.trim();
+    let account;
+    try {
+      account = await createOrdinaryAccount(app.qt.accounts, { ...body, username });
+    } catch (error) {
+      if (error instanceof AccountCreationError)
+        return reply.code(error.status).send({ code: error.status, message: error.message, payload: {} });
+      throw error;
+    }
+    return reply.code(201).send(ok({
+      user: {
+        userId: account.userId,
+        username: account.username,
+        displayName: account.displayName,
+        roles: [account.role],
+        disabled: false
+      }
+    }));
   });
 
   app.post('/v1/admin/inbox', {

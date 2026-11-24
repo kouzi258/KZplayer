@@ -18,6 +18,7 @@ public:
     explicit PluginControlPage(QWidget* parent = nullptr);
 
     void setPluginManager(PluginManager* manager);
+    void setAdministrator(bool administrator);
 
 signals:
     void backRequested();

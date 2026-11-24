@@ -2,6 +2,7 @@ import { Type } from '@sinclair/typebox';
 import type { FastifyPluginAsync } from 'fastify';
 import { ok } from '../../core/envelope.js';
 import { PairingError } from '../../security/pairingService.js';
+import { accountRegistrationPolicy } from '../accounts/accountCreationService.js';
 
 const pairBody = Type.Object({
   code: Type.String({ minLength: 6, maxLength: 6, pattern: '^[0-9]{6}$' }),
@@ -18,7 +19,9 @@ export const connectionRoutes: FastifyPluginAsync = async (app) => {
     displayName: app.qt.identity.displayName,
     protocolVersion: app.qt.config.protocolVersion,
     tlsRequired: true,
-    certificateFingerprint: app.qt.identity.fingerprintSha256
+    certificateFingerprint: app.qt.identity.fingerprintSha256,
+    accountRegistration: accountRegistrationPolicy,
+    musicVideos: { catalogPath: '/catalog/mvs', authenticated: true, rangeSupported: true }
   }));
 
   app.post('/connection/pair', {

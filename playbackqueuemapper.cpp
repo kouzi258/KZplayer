@@ -46,10 +46,17 @@ PlaybackQueueItem PlaybackQueueMapper::fromPlaylistSong(
 {
     PlaybackQueueItem item;
     item.musicId = song.musicId;
+    item.libraryEntryId = song.libraryEntryId;
     item.title = song.title;
     item.artist = song.artist;
     item.album = song.album;
     item.url = QUrl::fromEncoded(song.sourceUrl.toUtf8());
+    item.coverUrl = song.coverUrl;
+    item.lyricUrl = song.lyricUrl;
+    item.downloadUrl = song.downloadUrl;
+    item.quality = song.quality;
+    item.requestContextId = song.requestContextId;
+    item.durationMs = song.durationMs;
     return item;
 }
 

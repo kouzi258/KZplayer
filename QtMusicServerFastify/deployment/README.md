@@ -1,5 +1,8 @@
 # Docker 一键部署
 
+Linux 主机从安装 Docker、准备目录到客户端验收的完整步骤，请先阅读
+[Linux 服务器部署手册](../../docs/linux-server-deployment.md)。
+
 复用现有 Fastify 服务器和 MySQL，不需要在宿主机安装 Node、pnpm、MySQL。
 需 Docker Engine + Compose v2（支持 `up --wait`），或 Windows Docker Desktop 的
 Linux 容器模式。首次构建需要联网下载镜像及锁定版本的依赖。建议预留 2 GB 可用内存，
@@ -86,8 +89,9 @@ docker compose exec server node deployment/admin.mjs pairing-code
 
 ## 上传审核
 
-客户端中的上传、站内信和服务器管理插件均默认禁用。普通账户按需启用上传和站内信；
-owner/admin 账户再启用服务器管理。上传成功只表示进入 `pending_review`。管理员批准后
+客户端中的上传、站内信和服务器管理插件默认启用。普通账户可使用上传和站内信；
+只有已登录的 owner/admin 才显示服务器管理入口。首次 owner 在服务器终端初始化。
+上传成功只表示进入 `pending_review`。管理员批准后
 歌曲进入在线目录并可 Range 播放或下载；驳回会删除隔离文件，并把原因发送给上传者。
 上传接收和最终审核结果各发送一次站内信，客户端标题栏红点表示存在未读消息。
 
@@ -147,13 +151,24 @@ Node 基础镜像更新可使用 `docker compose build --pull server` 后 `docke
 音乐目录和 `.env`，完成后 `docker compose start`。恢复到空环境时恢复同名卷及配置。
 这是停机一致性备份，不承诺复制正在写入的 MySQL 文件可用；升级前备份，回滚必须同时考虑数据兼容性。
 
-日志单个文件限制 10 MB、保留 3 个。镜像包含 FFmpeg/ffprobe，转码默认关闭；设
-`TRANSCODING_ENABLED=true` 后仍由现有转码模块管理配额、并发和缓存清理。
-`/health/live` 只报告进程 `alive`；`/health` 会探测 MySQL 与 SQLite 曲库，返回
-`ready` 或 `degraded`。Compose 仅把 `ready` 视为健康。MySQL 暂停时曲库 SQLite
+日志单个文件限制 10 MB、保留 3 个。镜像包含 FFmpeg/ffprobe，转码默认开启，支持客户端
+“自动（流畅优先）”音质。已有 `.env` 若为 `TRANSCODING_ENABLED=false`，升级时需改为 `true`。
+转码仍由现有模块管理配额、并发和缓存清理；设为 `false` 可显式关闭。
+`/health/live` 只报告进程 `alive`，不等待数据库；`/health` 检查存储连接和曲库首次成功扫描状态，返回
+`ready` 或 `degraded`，HTTP 状态仍为 200，以兼容已有客户端和容器探针。
+`/health/ready` 使用相同检查结果，正常返回 HTTP 200，依赖不可用返回 HTTP 503，适合只检查 HTTP 状态的部署平台。
+存储探测最多等待 2.5 秒，异常与超时统一报告 `unavailable`，不返回连接信息或数据库错误正文。
+并发探测共享一次存储请求；即使探测超时，也会等底层请求实际结束后再发下一次，避免数据库暂停时不断积压查询。
+所有健康响应禁用 HTTP 缓存。曲库健康沿用“存在成功扫描快照”的定义，不等同于重新扫描全部文件。
+Compose 仅把 `ready` 视为健康。MySQL 暂停时曲库 SQLite
 快照仍可用，但账户相关操作暂不可用；客户端会保留待同步队列，数据库恢复后重新同步。
 
 ## 验证与限制
+
+在线 MV 放在宿主 `MUSIC_DIR/MV_Video/` 下（可建子目录），沿用已有音乐目录挂载，无需公开额外端口。
+服务端按同名文件、歌手和歌名进行无歧义匹配；只有实际存在且成功关联的文件才进入客户端 MV 目录。
+特殊文件名可由 owner/admin 通过 `/v1/admin/mvs` 管理绑定。`mv-bindings.json` 存在 server-data 卷内，
+视频文件随音乐目录备份。客户端优先播放本地 MV，点击 MV 后才拉视频流。详见 [在线 MV](../../docs/online-mv-streaming.md)。
 
 ```sh
 docker compose config --quiet

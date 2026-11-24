@@ -13,6 +13,8 @@
 #include "recbox.h"
 #include "immersiveplaybackpage.h"
 #include "library_core/libraryuserdatacoordinator.h"
+#include "library_core/librarycore.h"
+#include "library_core/libraryprojectionadapter.h"
 
 #include <QDebug>
 #include <QDesktopServices>
@@ -114,6 +116,7 @@ void QtMusic::initDownloadPage()
 void QtMusic::initModulePages()
 {
     pluginControlPage = new PluginControlPage(this);
+    initApplicationSettings();
 
     ui->stackedWidget->addWidget(pluginControlPage);
 
@@ -131,12 +134,18 @@ void QtMusic::connectSignalAndSlots()
     connect(ui->local, &BtForm::btClick, this, &QtMusic::onBtFormClick);
     connect(ui->recent, &BtForm::btClick, this, &QtMusic::onBtFormClick);
     connect(ui->pluginSettings, &QPushButton::clicked, this, [this]() {
-        showModulePage(pluginControlPage);
+        openApplicationPage(QStringLiteral("settings"));
     });
     connect(ui->mailbox, &QPushButton::clicked, this, [this]() {
         const QString mailboxPluginId = QStringLiteral("qt_music.mailbox");
         showPluginWidgetPage(mailboxPluginId);
         if (!pluginWidgetHost || !pluginWidgetHost->contains(mailboxPluginId))
+            showModulePage(pluginControlPage);
+    });
+    connect(ui->accountButton, &QPushButton::clicked, this, [this]() {
+        const QString accountPluginId = QStringLiteral("qt_music.online_music");
+        showPluginWidgetPage(accountPluginId);
+        if (!pluginWidgetHost || !pluginWidgetHost->contains(accountPluginId))
             showModulePage(pluginControlPage);
     });
     connect(ui->lineEdit, &QLineEdit::returnPressed, this, [this]() {
@@ -236,6 +245,10 @@ void QtMusic::connectSignalAndSlots()
 
 
     connect(ui->progressBar, &MusicSlider::setMusicSliderPositon, this, &QtMusic::onMusicSliderChanged);
+    connect(ui->progressBar,
+            &MusicSlider::seekPreviewed,
+            playbackCoordinator,
+            &PlaybackCoordinator::previewSeekRatio);
 }
 
 
@@ -248,6 +261,7 @@ void QtMusic::updateBtformAnimal()
         {
             btForm->showAnimal(false);
         }
+        if (pluginWidgetHost) pluginWidgetHost->refreshNavigationSelection();
         return;
     }
 
@@ -296,8 +310,8 @@ void QtMusic::mousePressEvent(QMouseEvent* event)
     QWidget* header = findChild<QWidget*>(
         QStringLiteral("headerBar"));
     const bool inHeader = header
-        && header->geometry().contains(
-            event->position().toPoint());
+        && header->rect().contains(
+            header->mapFrom(this, event->position().toPoint()));
     if (event->button() == Qt::LeftButton
         && inHeader
         && windowHandle()
@@ -386,25 +400,13 @@ void QtMusic::showDownloadPage()
         return;
     }
 
-    pageBeforeDownload = currentPage;
-    currentPage = nullptr;
-    ui->stackedWidget->setCurrentWidget(downloadPage);
-    updateBtformAnimal();
+    showModulePage(downloadPage);
 }
 
 
 void QtMusic::returnFromDownloadPage()
 {
-    if (!downloadPage)
-    {
-        return;
-    }
-
-    QWidget* targetPage = pageBeforeDownload ? static_cast<QWidget*>(pageBeforeDownload) : static_cast<QWidget*>(ui->localPage);
-    ui->stackedWidget->setCurrentWidget(targetPage);
-    currentPage = pageBeforeDownload ? pageBeforeDownload : ui->localPage;
-    pageBeforeDownload = nullptr;
-    updateBtformAnimal();
+    returnFromModulePage();
 }
 
 
@@ -415,7 +417,7 @@ void QtMusic::showModulePage(QWidget* page)
         return;
     }
 
-    pageBeforeModule = currentPage;
+    moduleHistory.record(ui->stackedWidget->currentWidget(), page);
     currentPage = nullptr;
     ui->stackedWidget->setCurrentWidget(page);
     updateBtformAnimal();
@@ -424,15 +426,9 @@ void QtMusic::showModulePage(QWidget* page)
 
 void QtMusic::returnFromModulePage()
 {
-    if (!pageBeforeModule)
-    {
-        showMainPage();
-        return;
-    }
-
-    ui->stackedWidget->setCurrentWidget(pageBeforeModule);
-    currentPage = qobject_cast<CommonPage*>(pageBeforeModule);
-    pageBeforeModule = nullptr;
+    auto* target = moduleHistory.takePrevious(ui->stackedWidget, ui->localPage);
+    ui->stackedWidget->setCurrentWidget(target);
+    currentPage = qobject_cast<CommonPage*>(target);
     updateBtformAnimal();
 }
 
@@ -556,6 +552,7 @@ void QtMusic::onBtFormClick(int pageId)
 
     if (targetPage)
     {
+        moduleHistory.clear();
         ui->stackedWidget->setCurrentWidget(targetPage);
         currentPage = qobject_cast<CommonPage*>(targetPage);
     }
@@ -566,10 +563,21 @@ void QtMusic::onBtFormClick(int pageId)
     {
         refreshLikePage();
     }
+    else if (pageId == 5 && libraryCore && libraryCore->isReady())
+    {
+        QString error;
+        recentMusicList = LibraryProjectionAdapter::toMusicList(
+            libraryCore->tracks(LibraryView::Recent, &error));
+        if (error.isEmpty())
+            ui->recentPage->reFresh(recentMusicList);
+        else
+            qWarning() << "Unable to refresh recent projection:" << error;
+    }
 }
 
 void QtMusic::showMainPage()
 {
+    moduleHistory.clear();
     currentPage = ui->localPage;
     ui->stackedWidget->setCurrentWidget(ui->localPage);
     updateBtformAnimal();

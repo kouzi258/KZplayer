@@ -11,6 +11,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QTableWidget;
+class QTabWidget;
 
 class AdminPage final : public QWidget
 {
@@ -27,11 +28,10 @@ public:
     bool tagReviewControlsVisible() const;
 
 signals:
-    void statusRequested(const QString& serverId);
-    void initializeOwnerRequested(const QString& serverId,
-                                  const QString& code,
-                                  const QString& username,
-                                  const QString& password);
+    void statusRequested();
+    void createUserRequested(const QString& username,
+                             const QString& displayName,
+                             const QString& password);
     void usersRequested();
     void devicesRequested();
     void revokeDeviceRequested(const QString& deviceId);
@@ -53,17 +53,19 @@ private:
     QString selectedUploadId() const;
     QString selectedUploadState() const;
     void updateUploadActions(bool busy);
+    void updateCreateUserEnabled();
     QString selectedTagProposalId() const;
     void refreshUploadTagSummaries();
 
-    QLineEdit* m_serverId = nullptr;
+    QLabel* m_serverId = nullptr;
     QLabel* m_status = nullptr;
-    QGroupBox* m_bootstrapGroup = nullptr;
-    QLineEdit* m_code = nullptr;
-    QLineEdit* m_username = nullptr;
-    QLineEdit* m_password = nullptr;
     QGroupBox* m_managementGroup = nullptr;
+    QTabWidget* m_managementTabs = nullptr;
     QPushButton* m_usersButton = nullptr;
+    QLineEdit* m_newUsername = nullptr;
+    QLineEdit* m_newDisplayName = nullptr;
+    QLineEdit* m_newPassword = nullptr;
+    QPushButton* m_createUserButton = nullptr;
     QPushButton* m_devicesButton = nullptr;
     QPushButton* m_revokeDeviceButton = nullptr;
     QGroupBox* m_uploadReviewGroup = nullptr;
@@ -85,6 +87,7 @@ private:
     bool m_serverTagCapabilityAvailable = false;
     bool m_uploadReviewAvailable = false;
     bool m_busy = false;
+    bool m_canCreateUser = false;
 };
 
 #endif // ADMINPAGE_H

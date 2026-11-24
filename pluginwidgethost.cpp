@@ -32,6 +32,13 @@ void PluginWidgetHost::registerNavigationTarget(PluginNavigationPlacement placem
     m_navigationTargets.insert(key, NavigationTarget{entryParent, entryLayout});
 }
 
+void PluginWidgetHost::registerPageTarget(const QString& pluginId, QStackedWidget* stack)
+{
+    if (!isOnOwnerThread() || m_entries.contains(pluginId)) return;
+    if (stack) m_pageTargets.insert(pluginId, stack);
+    else m_pageTargets.remove(pluginId);
+}
+
 bool PluginWidgetHost::mount(const QString& pluginId,
                              IPluginWidget* pluginWidget,
                              PluginNavigationPlacement placement)
@@ -50,8 +57,10 @@ bool PluginWidgetHost::commitGeneration(
     IPluginWidget* pluginWidget,
     PluginNavigationPlacement placement)
 {
+    QStackedWidget* stack = m_pageTargets.contains(pluginId)
+        ? m_pageTargets.value(pluginId).data() : m_pageStack;
     if (!isOnOwnerThread() || pluginId.trimmed().isEmpty()
-        || !pluginWidget || !m_pageStack)
+        || !pluginWidget || !stack)
     {
         return false;
     }
@@ -66,8 +75,10 @@ bool PluginWidgetHost::commitGeneration(
     if (existing == m_entries.end())
     {
         Entry entry;
+        entry.stack = stack;
         const bool showInNavigation =
-            placement != PluginNavigationPlacement::Hidden;
+            placement != PluginNavigationPlacement::Hidden
+            && !m_pageTargets.contains(pluginId);
         entry.pageId = showInNavigation ? m_nextPageId++ : -1;
         if (showInNavigation)
         {
@@ -80,6 +91,7 @@ bool PluginWidgetHost::commitGeneration(
             auto* button = new BtForm(target.parent);
             entry.button = button;
             target.layout->addWidget(button);
+            button->setVisible(isAccessAllowed(pluginId));
             connect(button, &BtForm::btClick, this,
                     [this](int clickedPageId) {
                 emit pluginEntryClicked(
@@ -89,9 +101,9 @@ bool PluginWidgetHost::commitGeneration(
 
         page->setProperty("pluginPage", true);
         ThemeRuntime::instance().registerWidget(page);
-        if (m_pageStack->indexOf(page) < 0)
+        if (stack->indexOf(page) < 0)
         {
-            m_pageStack->addWidget(page);
+            stack->addWidget(page);
         }
         entry.page = page;
         entry.committedGeneration = generation;
@@ -101,6 +113,7 @@ bool PluginWidgetHost::commitGeneration(
         {
             m_pageIdToPluginId.insert(entry.pageId, pluginId);
         }
+        emit pluginPageAvailabilityChanged(pluginId, true);
         return true;
     }
 
@@ -111,11 +124,11 @@ bool PluginWidgetHost::commitGeneration(
     }
 
     const bool replaceVisiblePage =
-        m_pageStack->currentWidget() == entry.fallbackPage
-        || m_pageStack->currentWidget() == entry.page;
+        stack->currentWidget() == entry.fallbackPage
+        || stack->currentWidget() == entry.page;
     page->setProperty("pluginPage", true);
     ThemeRuntime::instance().registerWidget(page);
-    m_pageStack->addWidget(page);
+    stack->addWidget(page);
 
     destroyPluginPage(entry);
     entry.page = page;
@@ -126,15 +139,17 @@ bool PluginWidgetHost::commitGeneration(
     {
         entry.button->setEnabled(true);
     }
-    if (replaceVisiblePage)
+    if (replaceVisiblePage && isAccessAllowed(pluginId))
     {
-        m_pageStack->setCurrentWidget(page);
+        stack->setCurrentWidget(page);
     }
     return true;
 }
 
 bool PluginWidgetHost::unmount(const QString& pluginId)
 {
+    QStackedWidget* stack = m_pageTargets.contains(pluginId)
+        ? m_pageTargets.value(pluginId).data() : m_pageStack;
     if (!m_entries.contains(pluginId))
     {
         return false;
@@ -143,17 +158,18 @@ bool PluginWidgetHost::unmount(const QString& pluginId)
     Entry entry = m_entries.take(pluginId);
     m_pageIdToPluginId.remove(entry.pageId);
 
-    const bool wasCurrent = m_pageStack
-        && (m_pageStack->currentWidget() == entry.page
-            || m_pageStack->currentWidget() == entry.fallbackPage);
+    const bool wasCurrent = stack
+        && (stack->currentWidget() == entry.page
+            || stack->currentWidget() == entry.fallbackPage);
     destroyPluginPage(entry);
-    if (m_pageStack && entry.fallbackPage)
+    if (stack && entry.fallbackPage)
     {
         QWidget* fallback = entry.fallbackPage.data();
-        m_pageStack->removeWidget(fallback);
+        stack->removeWidget(fallback);
         delete fallback;
     }
     removeEntryButton(entry);
+    emit pluginPageAvailabilityChanged(pluginId, false);
 
     if (wasCurrent)
     {
@@ -164,8 +180,11 @@ bool PluginWidgetHost::unmount(const QString& pluginId)
 
 QWidget* PluginWidgetHost::show(const QString& pluginId)
 {
+    if (!isAccessAllowed(pluginId)) return nullptr;
+    QStackedWidget* stack = m_pageTargets.contains(pluginId)
+        ? m_pageTargets.value(pluginId).data() : m_pageStack;
     auto found = m_entries.find(pluginId);
-    if (found == m_entries.end() || !m_pageStack)
+    if (found == m_entries.end() || !stack)
     {
         return nullptr;
     }
@@ -179,18 +198,67 @@ QWidget* PluginWidgetHost::show(const QString& pluginId)
         return nullptr;
     }
 
-    m_pageStack->setCurrentWidget(page);
-    if (entry.button)
-    {
-        static_cast<BtForm*>(entry.button.data())->showAnimal(true);
-    }
+    stack->setCurrentWidget(page);
+    page->show();
+    refreshNavigationSelection();
     return page;
+}
+
+void PluginWidgetHost::refreshNavigationSelection()
+{
+    for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) {
+        const auto& entry = it.value();
+        if (!entry.button) continue;
+        const bool selected = entry.stack && m_pageStack && isAccessAllowed(it.key())
+            && (entry.stack == m_pageStack || (m_pageStack->isAncestorOf(entry.stack) && entry.stack->isVisibleTo(m_pageStack)))
+            && ((entry.page && entry.stack->currentWidget() == entry.page)
+                || (entry.fallbackPage && entry.stack->currentWidget() == entry.fallbackPage));
+        static_cast<BtForm*>(entry.button.data())->setActive(selected);
+    }
+}
+
+void PluginWidgetHost::setAccessAllowed(const QString& pluginId, bool allowed)
+{
+    if (!isOnOwnerThread() || pluginId.isEmpty()) return;
+    if (allowed) m_deniedPlugins.remove(pluginId);
+    else m_deniedPlugins.insert(pluginId);
+    auto found = m_entries.find(pluginId);
+    if (found == m_entries.end()) return;
+    const Entry& entry = found.value();
+    if (entry.button) entry.button->setVisible(allowed);
+    if (!allowed && entry.stack
+        && (entry.stack->currentWidget() == entry.page
+            || entry.stack->currentWidget() == entry.fallbackPage))
+    {
+        // Move off the protected widget before notifying shell navigation.
+        for (int index = 0; index < entry.stack->count(); ++index)
+        {
+            QWidget* candidate = entry.stack->widget(index);
+            if (candidate == entry.page || candidate == entry.fallbackPage) continue;
+            bool protectedPage = false;
+            for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it)
+                if (!isAccessAllowed(it.key())
+                    && (candidate == it->page || candidate == it->fallbackPage))
+                    protectedPage = true;
+            if (!protectedPage) { entry.stack->setCurrentWidget(candidate); break; }
+        }
+        if (entry.page) entry.page->hide();
+        if (entry.fallbackPage) entry.fallbackPage->hide();
+        emit currentPluginPageRemoved(pluginId);
+    }
+}
+
+bool PluginWidgetHost::isAccessAllowed(const QString& pluginId) const
+{
+    return !m_deniedPlugins.contains(pluginId);
 }
 
 bool PluginWidgetHost::prepareForQuiesce(const QString& pluginId,
                                          quint64 generation)
 {
-    if (!isOnOwnerThread() || !m_pageStack)
+    QStackedWidget* stack = m_pageTargets.contains(pluginId)
+        ? m_pageTargets.value(pluginId).data() : m_pageStack;
+    if (!isOnOwnerThread() || !stack)
     {
         return false;
     }
@@ -210,11 +278,11 @@ bool PluginWidgetHost::prepareForQuiesce(const QString& pluginId,
     {
         return false;
     }
-    if (m_pageStack->currentWidget() == entry.page)
+    if (stack->currentWidget() == entry.page)
     {
-        m_pageStack->setCurrentWidget(fallback);
+        stack->setCurrentWidget(fallback);
     }
-    m_pageStack->removeWidget(entry.page);
+    stack->removeWidget(entry.page);
     entry.quiescing = true;
     if (entry.button)
     {
@@ -226,7 +294,9 @@ bool PluginWidgetHost::prepareForQuiesce(const QString& pluginId,
 bool PluginWidgetHost::restoreGeneration(const QString& pluginId,
                                          quint64 generation)
 {
-    if (!isOnOwnerThread() || !m_pageStack)
+    QStackedWidget* stack = m_pageTargets.contains(pluginId)
+        ? m_pageTargets.value(pluginId).data() : m_pageStack;
+    if (!isOnOwnerThread() || !stack)
     {
         return false;
     }
@@ -242,19 +312,19 @@ bool PluginWidgetHost::restoreGeneration(const QString& pluginId,
     }
 
     const bool fallbackWasCurrent =
-        m_pageStack->currentWidget() == entry.fallbackPage;
-    if (m_pageStack->indexOf(entry.page) < 0)
+        stack->currentWidget() == entry.fallbackPage;
+    if (stack->indexOf(entry.page) < 0)
     {
-        m_pageStack->addWidget(entry.page);
+        stack->addWidget(entry.page);
     }
     entry.quiescing = false;
     if (entry.button)
     {
         entry.button->setEnabled(true);
     }
-    if (fallbackWasCurrent)
+    if (fallbackWasCurrent && isAccessAllowed(pluginId))
     {
-        m_pageStack->setCurrentWidget(entry.page);
+        stack->setCurrentWidget(entry.page);
     }
     return true;
 }
@@ -262,7 +332,9 @@ bool PluginWidgetHost::restoreGeneration(const QString& pluginId,
 void PluginWidgetHost::showFailedFallback(const QString& pluginId,
                                           const QString& diagnostic)
 {
-    if (!isOnOwnerThread() || !m_pageStack)
+    QStackedWidget* stack = m_pageTargets.contains(pluginId)
+        ? m_pageTargets.value(pluginId).data() : m_pageStack;
+    if (!isOnOwnerThread() || !stack)
     {
         return;
     }
@@ -282,13 +354,15 @@ void PluginWidgetHost::showFailedFallback(const QString& pluginId,
     {
         label->setText(diagnostic);
     }
+    const bool wasCurrent = stack->currentWidget() == entry.page
+        || stack->currentWidget() == entry.fallbackPage;
     destroyPluginPage(entry);
     entry.quiescing = true;
     if (entry.button)
     {
         entry.button->setEnabled(true);
     }
-    m_pageStack->setCurrentWidget(fallback);
+    if (wasCurrent && isAccessAllowed(pluginId)) stack->setCurrentWidget(fallback);
 }
 
 bool PluginWidgetHost::hasLiveGenerationObjects(
@@ -326,12 +400,12 @@ QWidget* PluginWidgetHost::ensureFallback(const QString& pluginId,
     {
         return entry.fallbackPage;
     }
-    if (!m_pageStack)
+    if (!entry.stack)
     {
         return nullptr;
     }
 
-    auto* fallback = new QWidget(m_pageStack);
+    auto* fallback = new QWidget(entry.stack);
     fallback->setObjectName(QStringLiteral("pluginGenerationFallback"));
     fallback->setProperty("pluginFallback", true);
     auto* layout = new QVBoxLayout(fallback);
@@ -346,7 +420,7 @@ QWidget* PluginWidgetHost::ensureFallback(const QString& pluginId,
     layout->addWidget(diagnostic, 0, Qt::AlignHCenter);
     layout->addStretch();
     ThemeRuntime::instance().registerWidget(fallback);
-    m_pageStack->addWidget(fallback);
+    entry.stack->addWidget(fallback);
     entry.fallbackPage = fallback;
     return fallback;
 }
@@ -361,6 +435,7 @@ void PluginWidgetHost::updateNavigationButton(
         return;
     }
     auto* button = static_cast<BtForm*>(entry.button.data());
+    button->setVisible(isAccessAllowed(pluginId));
     const QString title = pluginWidget->widgetTitle().trimmed().isEmpty()
         ? pluginId
         : pluginWidget->widgetTitle().trimmed();
@@ -397,9 +472,9 @@ void PluginWidgetHost::destroyPluginPage(Entry& entry)
         return;
     }
     QWidget* page = entry.page.data();
-    if (m_pageStack)
+    if (entry.stack)
     {
-        m_pageStack->removeWidget(page);
+        entry.stack->removeWidget(page);
     }
     page->setParent(nullptr);
     delete page;

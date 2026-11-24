@@ -35,8 +35,13 @@ public:
         PlayableMedia media;
         media.mediaId = lastItem.musicId;
         media.sourceKind = MediaSourceKind::Local;
+        if (lastItem.url.scheme() == QStringLiteral("https")) media.sourceKind = MediaSourceKind::Http;
         media.playbackUrl = lastItem.url;
         media.title = lastItem.title;
+        if (lastItem.requestedQualityProfile == QStringLiteral("auto"))
+            media.qualityProfile = lastItem.networkHints.rebufferCount > 0
+                || lastItem.networkHints.currentProfile == QStringLiteral("speech-saver")
+                ? QStringLiteral("speech-saver") : QStringLiteral("data-saver");
         emit mediaResolved(lastSessionId, media);
     }
 
@@ -89,7 +94,8 @@ public:
     void seek(qint64 positionMs) override
     {
         lastSeekMs = positionMs;
-        emit positionChanged(activeSessionId, positionMs);
+        ++seekCount;
+        if (!deferSeekPosition) emit positionChanged(activeSessionId, positionMs);
     }
 
     void setVolume(int volume) override
@@ -107,15 +113,23 @@ public:
         emit positionChanged(activeSessionId, positionMs);
     }
 
+    void finishTrack()
+    {
+        emit stateChanged(activeSessionId, PlaybackBackendState::Ended);
+        emit mediaEnded(activeSessionId);
+    }
+
     quint64 activeSessionId = 0;
     qint64 lastSeekMs = -1;
     int openCount = 0;
     int playCount = 0;
     int pauseCount = 0;
     int stopCount = 0;
+    int seekCount = 0;
     int lastVolume = 0;
     bool lastMuted = false;
     bool openSucceeds = true;
+    bool deferSeekPosition = false;
 };
 
 class PlaybackAudioOutputSwitchTest : public QObject
@@ -123,10 +137,135 @@ class PlaybackAudioOutputSwitchTest : public QObject
     Q_OBJECT
 
 private slots:
+    void controlRevisionIgnoresPositionTicks();
     void restoresPlayingPosition();
     void restoresPausedIntent();
     void queueReplacementCancelsTransaction();
+    void previewsSeekWithoutHammeringBackend();
+    void advancesAfterMediaEnds();
+    void sustainedBufferingDowngradesAndResumes();
+    void adaptivePreparationRetainsUserIntent_data();
+    void adaptivePreparationRetainsUserIntent();
+    void manualQualityAndShortBufferingDoNotSwitch();
 };
+
+static PlaybackQueueItem adaptiveTrack()
+{
+    PlaybackQueueItem item;
+    item.musicId = QStringLiteral("adaptive");
+    item.url = QUrl(QStringLiteral("https://music.test/media/stream/adaptive"));
+    item.requestContextId = QStringLiteral("server");
+    item.durationMs = 180000;
+    return item;
+}
+
+void PlaybackAudioOutputSwitchTest::sustainedBufferingDowngradesAndResumes()
+{
+    FakeResolver resolver;
+    FakePlaybackBackend backend;
+    PlaybackCoordinator coordinator(&resolver, &backend);
+    coordinator.replaceQueue({adaptiveTrack()}, 0);
+    QCOMPARE(resolver.lastItem.requestedQualityProfile, QStringLiteral("auto"));
+    backend.publishPosition(15000);
+    const auto firstSession = backend.activeSessionId;
+    backend.deferSeekPosition = true;
+    emit backend.stateChanged(firstSession, PlaybackBackendState::Buffering);
+    QTRY_VERIFY_WITH_TIMEOUT(backend.activeSessionId != firstSession, 3500);
+    QCOMPARE(resolver.lastItem.networkHints.currentProfile, QStringLiteral("data-saver"));
+    QCOMPARE(resolver.lastItem.networkHints.rebufferCount, 1);
+    QCOMPARE(backend.lastSeekMs, 15000);
+    QCOMPARE(coordinator.snapshot().positionMs, 15000);
+    emit backend.positionChanged(firstSession, 0);
+    QCOMPARE(coordinator.snapshot().positionMs, 15000);
+    backend.publishPosition(0);
+    QCOMPARE(coordinator.snapshot().positionMs, 15000);
+    backend.publishPosition(15100);
+    QCOMPARE(coordinator.snapshot().positionMs, 15100);
+    // The lowest rendition cannot cause an endless sequence of reopen attempts.
+    const auto lowSession = backend.activeSessionId;
+    emit backend.stateChanged(lowSession, PlaybackBackendState::Buffering);
+    QTest::qWait(2200);
+    QCOMPARE(backend.activeSessionId, lowSession);
+}
+
+void PlaybackAudioOutputSwitchTest::adaptivePreparationRetainsUserIntent_data()
+{
+    QTest::addColumn<QString>("intent");
+    QTest::newRow("pause-and-resume") << QStringLiteral("pause");
+    QTest::newRow("stop-cancels-late-result") << QStringLiteral("stop");
+    QTest::newRow("seek-during-preparation") << QStringLiteral("seek");
+}
+
+void PlaybackAudioOutputSwitchTest::adaptivePreparationRetainsUserIntent()
+{
+    QFETCH(QString, intent);
+    FakeResolver resolver;
+    FakePlaybackBackend backend;
+    PlaybackCoordinator coordinator(&resolver, &backend);
+    coordinator.replaceQueue({adaptiveTrack()}, 0);
+    backend.publishPosition(15000);
+    const auto first = backend.activeSessionId;
+    resolver.deferred = true;
+    emit backend.stateChanged(first, PlaybackBackendState::Buffering);
+    QTRY_VERIFY_WITH_TIMEOUT(resolver.lastSessionId != first, 3500);
+    if (intent == QStringLiteral("pause")) coordinator.pause();
+    if (intent == QStringLiteral("stop")) coordinator.stop();
+    if (intent == QStringLiteral("seek")) coordinator.seekTo(30000);
+    resolver.resolveNow();
+    if (intent == QStringLiteral("stop")) {
+        QCOMPARE(backend.openCount, 1);
+        QCOMPARE(coordinator.snapshot().status, PlaybackStatus::Stopped);
+    } else if (intent == QStringLiteral("pause")) {
+        QCOMPARE(coordinator.snapshot().status, PlaybackStatus::Paused);
+        QCOMPARE(backend.playCount, 1);
+        coordinator.play();
+        QCOMPARE(backend.lastSeekMs, 15000);
+    } else {
+        QCOMPARE(backend.lastSeekMs, 30000);
+        QCOMPARE(coordinator.snapshot().positionMs, 30000);
+    }
+}
+
+void PlaybackAudioOutputSwitchTest::manualQualityAndShortBufferingDoNotSwitch()
+{
+    FakeResolver resolver;
+    FakePlaybackBackend backend;
+    PlaybackCoordinator coordinator(&resolver, &backend);
+    auto item = adaptiveTrack();
+    item.requestedQualityProfile = QStringLiteral("original");
+    coordinator.replaceQueue({item}, 0);
+    const auto original = backend.activeSessionId;
+    emit backend.stateChanged(original, PlaybackBackendState::Buffering);
+    QTest::qWait(2200);
+    QCOMPARE(backend.activeSessionId, original);
+    coordinator.replaceQueue({adaptiveTrack()}, 0);
+    const auto automatic = backend.activeSessionId;
+    emit backend.stateChanged(automatic, PlaybackBackendState::Buffering);
+    QTest::qWait(100);
+    emit backend.stateChanged(automatic, PlaybackBackendState::Playing);
+    QTest::qWait(2200);
+    QCOMPARE(backend.activeSessionId, automatic);
+}
+
+void PlaybackAudioOutputSwitchTest::controlRevisionIgnoresPositionTicks()
+{
+    FakeResolver resolver;
+    FakePlaybackBackend backend;
+    PlaybackCoordinator coordinator(&resolver, &backend);
+    PlaybackQueueItem track; track.musicId="revision-test";
+    track.url=QUrl::fromLocalFile("C:/music/revision-test.wav");
+    coordinator.replaceQueue({track},0);
+    const auto playing=coordinator.snapshot().controlRevision;
+    QVERIFY(playing>0);
+    backend.publishPosition(1000);
+    backend.publishPosition(2000);
+    QCOMPARE(coordinator.snapshot().controlRevision,playing);
+    coordinator.pause();
+    QVERIFY(coordinator.snapshot().controlRevision>playing);
+    const auto paused=coordinator.snapshot().controlRevision;
+    coordinator.play();
+    QVERIFY(coordinator.snapshot().controlRevision>paused);
+}
 
 namespace
 {
@@ -209,6 +348,50 @@ void PlaybackAudioOutputSwitchTest::queueReplacementCancelsTransaction()
     const QList<QVariant> result = completed.takeFirst();
     QVERIFY(!result.at(1).toBool());
     QVERIFY(result.at(2).toBool());
+}
+
+void PlaybackAudioOutputSwitchTest::previewsSeekWithoutHammeringBackend()
+{
+    FakeResolver resolver;
+    FakePlaybackBackend backend;
+    PlaybackCoordinator coordinator(&resolver, &backend);
+    PlaybackQueueItem item = queueItem(QStringLiteral("track-preview"));
+    item.durationMs = 100000;
+    coordinator.replaceQueue({item}, 0);
+
+    coordinator.previewSeekRatio(0.25);
+    QCOMPARE(backend.seekCount, 0);
+    QCOMPARE(coordinator.snapshot().positionMs, qint64(25000));
+    QVERIFY(coordinator.snapshot().seeking);
+
+    backend.publishPosition(1200);
+    QCOMPARE(coordinator.snapshot().positionMs, qint64(25000));
+
+    coordinator.seekRatio(0.6);
+    QCOMPARE(backend.seekCount, 1);
+    QCOMPARE(backend.lastSeekMs, qint64(60000));
+    QCOMPARE(coordinator.snapshot().positionMs, qint64(60000));
+    QVERIFY(!coordinator.snapshot().seeking);
+}
+
+void PlaybackAudioOutputSwitchTest::advancesAfterMediaEnds()
+{
+    FakeResolver resolver;
+    FakePlaybackBackend backend;
+    PlaybackCoordinator coordinator(&resolver, &backend);
+    coordinator.replaceQueue({queueItem(QStringLiteral("first")),
+                              queueItem(QStringLiteral("second"))}, 0);
+    QCOMPARE(coordinator.snapshot().currentIndex, 0);
+    QCOMPARE(coordinator.snapshot().status, PlaybackStatus::Playing);
+
+    backend.finishTrack();
+    QCOMPARE(coordinator.snapshot().currentIndex, 1);
+    QCOMPARE(coordinator.snapshot().status, PlaybackStatus::Playing);
+    QCOMPARE(resolver.lastItem.musicId, QStringLiteral("second"));
+
+    backend.finishTrack();
+    QCOMPARE(coordinator.snapshot().currentIndex, 0);
+    QCOMPARE(coordinator.snapshot().status, PlaybackStatus::Playing);
 }
 
 QTEST_MAIN(PlaybackAudioOutputSwitchTest)

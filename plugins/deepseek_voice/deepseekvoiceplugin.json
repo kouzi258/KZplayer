@@ -1,0 +1,14 @@
+{
+  "id": "qt_music.deepseek_voice",
+  "name": "DeepSeek Voice",
+  "version": "1.0.0",
+  "description": "用本机元气声线生成并朗读小汐的聊天回复。",
+  "author": "QtMusic",
+  "defaultEnabled": true,
+  "requiresSession": false,
+  "provides": [{"capability": "assistant.pet-voice", "version": "1.0.0"}],
+  "requires": [
+    {"capability": "host.assistant-chat", "version": ">=1.0.0 <2.0.0"},
+    {"capability": "host.assistant-voice", "version": ">=1.0.0 <2.0.0"}
+  ]
+}

@@ -275,6 +275,13 @@ void BasicThemeManager::setTheme(const QString& themeName)
 
 QStringList BasicThemeManager::availableThemes() const { return QtMusicTheme::availableThemeIds(); }
 
+bool BasicThemeManager::setBackgroundImage(const QString& filePath, QString* error)
+{
+    if (!QtMusicTheme::setThemeBackgroundImage(m_currentTheme, filePath, error)) return false;
+    setTheme(m_currentTheme);
+    return true;
+}
+
 ThemeSnapshot BasicThemeManager::currentSnapshot() const
 {
     return snapshotForTheme(m_currentTheme);

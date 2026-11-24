@@ -10,6 +10,7 @@ import { PairingService } from '../src/security/pairingService.js';
 import { SqliteDeviceRepository } from '../src/security/sqlite/sqliteDeviceRepository.js';
 import { loadOrCreateServerIdentity } from '../src/security/serverIdentity.js';
 import { MySqlStore } from '../src/storage/mysql/mysqlStore.js';
+import { columnMigrations, schemaStatements } from '../src/storage/mysql/schema.js';
 // Deployment utilities are plain Node modules so they need no TypeScript runtime in the image.
 import { adminRequest } from '../deployment/admin.mjs';
 import { probe } from '../deployment/healthcheck.mjs';
@@ -119,6 +120,19 @@ test('deployment keeps data and administration out of the build and published po
     assert.match(script, /--wait --wait-timeout 300/);
     assert.doesNotMatch(script, /down\s+-v|volume\s+rm|prune/);
   }
+});
+
+test('MySQL schema migrations use syntax supported by MySQL 8.4', () => {
+  assert.doesNotMatch(schemaStatements.join('\n'), /ALTER\s+TABLE[\s\S]*ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS/i);
+  assert.deepEqual(columnMigrations
+    .filter(({ table }) => table === 'uploads')
+    .map(({ table, column }) => `${table}.${column}`), [
+    'uploads.updated_at',
+    'uploads.reviewer_user_id',
+    'uploads.review_detail',
+    'uploads.published_media_id',
+    'uploads.current_operation_id'
+  ]);
 });
 
 test('MySQL shutdown drains queued writes before ending its pool and can be repeated', async () => {

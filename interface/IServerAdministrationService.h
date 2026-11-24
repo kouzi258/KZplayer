@@ -68,6 +68,9 @@ public:
     virtual void loadBootstrapStatus(const QString& serverId) = 0;
     virtual void initializeOwner(const QString& serverId, const QString& code,
                                  const QString& username, const QString& password) = 0;
+    virtual void createUser(const QString& username,
+                            const QString& displayName,
+                            const QString& password) = 0;
     virtual void loadUsers() = 0;
     virtual void loadDevices() = 0;
     virtual void revokeDevice(const QString& deviceId) = 0;

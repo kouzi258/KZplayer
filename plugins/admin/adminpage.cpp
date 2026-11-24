@@ -1,18 +1,25 @@
+#include "widgets/pageinsets.h"
 #include "adminpage.h"
+#include "widgets/pagetransitioncontroller.h"
 
 #include <QFormLayout>
+#include <QDateTime>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QStyle>
 #include <QTableWidget>
 #include <QTableWidgetItem>
+#include <QTabWidget>
 #include <QVBoxLayout>
 #include <QUuid>
+#include <QGridLayout>
+#include <QScrollArea>
 
 namespace
 {
@@ -28,44 +35,65 @@ QString fileSizeText(qint64 bytes)
         return QObject::tr("%1 KiB").arg(bytes / 1024.0, 0, 'f', 1);
     return QObject::tr("%1 MiB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1);
 }
+
+QString displayTime(const QString& value)
+{
+    const auto time = QDateTime::fromString(value, Qt::ISODate);
+    return time.isValid() ? time.toLocalTime().toString(QStringLiteral("MM-dd HH:mm")) : value;
+}
+
+QString uploadStateText(const QString& state)
+{
+    if (state == "pending_review") return QObject::tr("待审核");
+    if (state == "processing") return QObject::tr("处理中");
+    if (state == "approved") return QObject::tr("已通过");
+    if (state == "published") return QObject::tr("已入库");
+    if (state == "rejected") return QObject::tr("已拒绝");
+    if (state == "failed") return QObject::tr("处理失败");
+    return state;
+}
 }
 
 AdminPage::AdminPage(QWidget* parent)
     : QWidget(parent)
 {
     setObjectName(QStringLiteral("adminPage"));
+    setProperty("pluginPage", true);
     auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(24, 20, 24, 20);
+    layout->setSpacing(12);
+    PageInsets::apply(this);
     auto* title = new QLabel(tr("服务器管理"), this);
     title->setObjectName(QStringLiteral("pageTitle"));
-    layout->addWidget(title);
+    title->setProperty("textRole", QStringLiteral("title"));
+    auto* heading = new QHBoxLayout;
+    heading->addWidget(title, 1);
+    layout->addLayout(heading);
 
     auto* serverRow = new QHBoxLayout;
-    m_serverId = new QLineEdit(this);
-    m_serverId->setPlaceholderText(tr("已配对服务器 ID"));
-    auto* statusButton = new QPushButton(tr("检查状态"), this);
+    m_serverId = new QLabel(this);
+    m_serverId->setObjectName(QStringLiteral("adminServerIdentity"));
+    m_serverId->setTextFormat(Qt::PlainText);
+    m_serverId->setWordWrap(true);
+    auto* statusButton = new QPushButton(tr("刷新管理状态"), this);
+    statusButton->setObjectName(QStringLiteral("adminStatusButton"));
     serverRow->addWidget(m_serverId, 1);
-    serverRow->addWidget(statusButton);
+    heading->addWidget(statusButton);
+    m_serverId->setProperty("textRole", QStringLiteral("secondary"));
     layout->addLayout(serverRow);
-    m_status = new QLabel(tr("选择服务器后检查初始化状态"), this);
+    m_status = new QLabel(this);
+    m_status->setProperty("textRole", QStringLiteral("secondary"));
+    m_status->setTextFormat(Qt::PlainText);
     m_status->setWordWrap(true);
     layout->addWidget(m_status);
 
-    m_bootstrapGroup = new QGroupBox(tr("创建唯一管理员"), this);
-    auto* bootstrapForm = new QFormLayout(m_bootstrapGroup);
-    m_code = new QLineEdit(m_bootstrapGroup);
-    m_code->setMaxLength(128);
-    m_username = new QLineEdit(m_bootstrapGroup);
-    m_password = new QLineEdit(m_bootstrapGroup);
-    m_password->setEchoMode(QLineEdit::Password);
-    auto* initializeButton = new QPushButton(tr("初始化管理员"), m_bootstrapGroup);
-    bootstrapForm->addRow(tr("一次性代码"), m_code);
-    bootstrapForm->addRow(tr("用户名"), m_username);
-    bootstrapForm->addRow(tr("密码"), m_password);
-    bootstrapForm->addRow(initializeButton);
-    layout->addWidget(m_bootstrapGroup);
-
-    m_managementGroup = new QGroupBox(tr("管理控制台"), this);
+    m_managementGroup = new QGroupBox(this);
+    m_managementGroup->setObjectName(QStringLiteral("adminManagementGroup"));
     auto* management = new QVBoxLayout(m_managementGroup);
+    management->setContentsMargins(0, 0, 0, 0);
+    m_managementTabs = new QTabWidget(m_managementGroup);
+    m_managementTabs->setObjectName(QStringLiteral("adminManagementTabs"));
+    management->addWidget(m_managementTabs, 1);
 
     m_uploadReviewGroup = new QGroupBox(tr("音乐上传审核"), m_managementGroup);
     m_uploadReviewGroup->setObjectName(QStringLiteral("adminUploadReviewGroup"));
@@ -104,7 +132,7 @@ AdminPage::AdminPage(QWidget* parent)
     m_uploads->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_uploads->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Stretch);
     uploadLayout->addWidget(m_uploads);
-    management->addWidget(m_uploadReviewGroup, 2);
+    m_managementTabs->addTab(m_uploadReviewGroup, tr("音乐审核"));
 
     m_tagReviewGroup = new QGroupBox(tr("标签审核"), m_managementGroup);
     m_tagReviewGroup->setObjectName(QStringLiteral("adminTagReviewGroup"));
@@ -133,43 +161,131 @@ AdminPage::AdminPage(QWidget* parent)
         {tr("标签"), tr("级别"), tr("上传"), tr("提交者")});
     m_tagProposals->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     tagLayout->addWidget(m_tagProposals);
-    management->addWidget(m_tagReviewGroup, 1);
+    m_managementTabs->addTab(m_tagReviewGroup, tr("标签审核"));
+    auto* accountsPage = new QWidget(m_managementTabs);
+    auto* accountsLayout = new QVBoxLayout(accountsPage);
+    accountsLayout->setSpacing(10);
+    auto* accountsScroll = new QScrollArea(m_managementTabs);
+    accountsScroll->setObjectName(QStringLiteral("adminAccountsScroll"));
+    accountsScroll->setFrameShape(QFrame::NoFrame);
+    accountsScroll->setWidgetResizable(true);
+    accountsScroll->setWidget(accountsPage);
+    m_managementTabs->addTab(accountsScroll, tr("用户与设备"));
 
     auto* actions = new QHBoxLayout;
     m_usersButton = new QPushButton(tr("刷新用户"), m_managementGroup);
     m_devicesButton = new QPushButton(tr("刷新设备"), m_managementGroup);
     m_revokeDeviceButton = new QPushButton(tr("撤销所选设备"), m_managementGroup);
+    auto* createToggle = new QPushButton(tr("新建用户"), accountsPage);
+    createToggle->setObjectName(QStringLiteral("adminToggleCreateUser"));
+    createToggle->setCheckable(true);
     actions->addWidget(m_usersButton);
     actions->addWidget(m_devicesButton);
     actions->addWidget(m_revokeDeviceButton);
     actions->addStretch();
-    management->addLayout(actions);
+    actions->addWidget(createToggle);
+    accountsLayout->addLayout(actions);
+    auto* createUserArea = new QWidget(accountsPage);
+    createUserArea->setObjectName(QStringLiteral("adminCreateUserForm"));
+    auto* createUserRow = new QGridLayout(createUserArea);
+    createUserRow->setContentsMargins(0, 8, 0, 8);
+    createUserRow->setHorizontalSpacing(12);
+    createUserRow->setVerticalSpacing(6);
+    m_newUsername = new QLineEdit(m_managementGroup);
+    m_newDisplayName = new QLineEdit(m_managementGroup);
+    m_newPassword = new QLineEdit(m_managementGroup);
+    m_createUserButton = new QPushButton(tr("创建普通用户"), m_managementGroup);
+    m_newUsername->setObjectName(QStringLiteral("adminNewUsername"));
+    m_newDisplayName->setObjectName(QStringLiteral("adminNewDisplayName"));
+    m_newPassword->setObjectName(QStringLiteral("adminNewPassword"));
+    m_createUserButton->setObjectName(QStringLiteral("adminCreateUserButton"));
+    m_newUsername->setMaxLength(128);
+    m_newDisplayName->setMaxLength(128);
+    m_newPassword->setMaxLength(1024);
+    m_newUsername->setPlaceholderText(tr("用户名（至少 3 个字符）"));
+    m_newDisplayName->setPlaceholderText(tr("显示名称"));
+    m_newPassword->setPlaceholderText(tr("密码（至少 10 个字符）"));
+    m_newPassword->setEchoMode(QLineEdit::Password);
+    const QStringList fieldNames = {tr("用户名"), tr("显示名称"), tr("登录密码")};
+    const QList<QLineEdit*> fields = {m_newUsername, m_newDisplayName, m_newPassword};
+    for (int column = 0; column < fields.size(); ++column) {
+        auto* label = new QLabel(fieldNames[column], createUserArea);
+        label->setBuddy(fields[column]);
+        label->setProperty("textRole", QStringLiteral("secondary"));
+        fields[column]->setMinimumWidth(0);
+        createUserRow->addWidget(label, 0, column);
+        createUserRow->addWidget(fields[column], 1, column);
+        createUserRow->setColumnStretch(column, 1);
+    }
+    m_createUserButton->setProperty("primary", true);
+    createUserRow->addWidget(m_createUserButton, 2, 0, 1, 3, Qt::AlignRight);
+    accountsLayout->addWidget(createUserArea);
+    createUserArea->hide();
+    connect(createToggle,&QPushButton::toggled,createUserArea,[this,createUserArea,createToggle,accountsScroll](bool expanded) {
+        createUserArea->setVisible(expanded);
+        createToggle->setText(expanded ? tr("收起表单") : tr("新建用户"));
+        if (expanded) {
+            accountsScroll->ensureWidgetVisible(createUserArea);
+            m_newUsername->setFocus();
+            PageTransitionController::install(createUserArea)->reveal();
+        }
+    });
     m_users = new QTableWidget(0, 3, m_managementGroup);
     m_users->setHorizontalHeaderLabels({tr("用户"), tr("显示名称"), tr("角色")});
     m_users->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     m_devices = new QTableWidget(0, 3, m_managementGroup);
     m_devices->setHorizontalHeaderLabels({tr("设备"), tr("名称"), tr("最后在线")});
     m_devices->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    management->addWidget(m_users);
-    management->addWidget(m_devices);
+    auto* accountTables = new QTabWidget(accountsPage);
+    accountTables->addTab(m_users, tr("用户列表"));
+    accountTables->addTab(m_devices, tr("设备列表"));
+    accountsLayout->addWidget(accountTables, 1);
+    accountTables->setObjectName(QStringLiteral("adminAccountTables"));
+    const auto showAccountSection = [this, createUserArea,createToggle](int index) {
+        m_usersButton->setVisible(index == 0);
+        m_devicesButton->setVisible(index == 1);
+        m_revokeDeviceButton->setVisible(index == 1);
+        createToggle->setVisible(index == 0);
+        createUserArea->setVisible(index == 0 && createToggle->isChecked());
+    };
+    connect(accountTables, &QTabWidget::currentChanged, this, showAccountSection);
+    showAccountSection(0);
+    for (auto* table : {m_uploads, m_tagProposals, m_users, m_devices}) {
+        table->setMinimumHeight(100);
+        table->verticalHeader()->hide();
+        table->verticalHeader()->setDefaultSectionSize(48);
+        table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        table->setAlternatingRowColors(true);
+        table->setShowGrid(false);
+        table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    }
     layout->addWidget(m_managementGroup, 1);
 
-    m_bootstrapGroup->hide();
     m_managementGroup->hide();
-    m_uploadReviewGroup->hide();
-    m_tagReviewGroup->hide();
+    m_managementTabs->setTabVisible(0, false);
+    m_managementTabs->setTabVisible(1, false);
+    PageTransitionController::watch(this);
     connect(statusButton, &QPushButton::clicked, this,
-            [this]() { emit statusRequested(m_serverId->text().trimmed()); });
-    connect(initializeButton, &QPushButton::clicked, this, [this]() {
-        const QString password = m_password->text();
-        m_password->clear();
-        emit initializeOwnerRequested(m_serverId->text().trimmed(),
-                                      m_code->text().trimmed(),
-                                      m_username->text().trimmed(),
-                                      password);
-    });
+            &AdminPage::statusRequested);
     connect(m_usersButton, &QPushButton::clicked,
             this, &AdminPage::usersRequested);
+    connect(m_createUserButton, &QPushButton::clicked, this, [this]() {
+        if (!m_createUserButton->isEnabled()) return;
+        const QString password = m_newPassword->text();
+        if (m_newUsername->text().trimmed().size() < 3 || password.size() < 10)
+        {
+            QMessageBox::information(
+                this, tr("创建用户"), tr("用户名至少 3 个字符，密码至少 10 个字符。"));
+            return;
+        }
+        m_newPassword->clear();
+        emit createUserRequested(m_newUsername->text().trimmed(),
+                                 m_newDisplayName->text().trimmed(),
+                                 password);
+    });
+    for (auto* edit : {m_newUsername, m_newDisplayName, m_newPassword})
+        connect(edit, &QLineEdit::textChanged, this, &AdminPage::updateCreateUserEnabled);
+    connect(m_newPassword, &QLineEdit::returnPressed, m_createUserButton, &QPushButton::click);
     connect(m_devicesButton, &QPushButton::clicked,
             this, &AdminPage::devicesRequested);
     connect(m_revokeDeviceButton, &QPushButton::clicked, this, [this]() {
@@ -262,69 +378,94 @@ AdminPage::AdminPage(QWidget* parent)
 void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
 {
     m_busy = snapshot.busy;
-    if (m_serverId->text().isEmpty() && !snapshot.serverId.isEmpty())
-        m_serverId->setText(snapshot.serverId);
+    m_serverId->setText(snapshot.authorized
+        ? tr("当前服务器：%1").arg(snapshot.serverId) : QString{});
+    findChild<QPushButton*>(QStringLiteral("adminStatusButton"))->setEnabled(
+        snapshot.authorized && !snapshot.busy);
     m_status->setText(!snapshot.errorMessage.isEmpty()
         ? snapshot.errorMessage
         : snapshot.statusMessage);
-    m_bootstrapGroup->setVisible(snapshot.statusKnown && !snapshot.initialized);
-    m_managementGroup->setVisible(snapshot.initialized && snapshot.authorized);
-    m_uploadReviewAvailable = snapshot.initialized && snapshot.authorized
+    m_managementGroup->setVisible(snapshot.authorized);
+    const bool previousReviewAvailable = m_uploadReviewAvailable;
+    m_uploadReviewAvailable = snapshot.authorized
         && snapshot.capabilities.contains(QStringLiteral("upload-review"));
-    m_uploadReviewGroup->setVisible(m_uploadReviewAvailable);
+    m_managementTabs->setTabVisible(0, m_uploadReviewAvailable);
+    if (m_uploadReviewAvailable && !previousReviewAvailable) m_managementTabs->setCurrentIndex(0);
     m_usersButton->setEnabled(!snapshot.busy
         && snapshot.capabilities.contains(QStringLiteral("users")));
+    m_canCreateUser = snapshot.authorized
+        && snapshot.capabilities.contains(QStringLiteral("user-create"));
+    findChild<QPushButton*>(QStringLiteral("adminToggleCreateUser"))->setEnabled(m_canCreateUser && !snapshot.busy);
+    for (auto* edit : {m_newUsername, m_newDisplayName, m_newPassword})
+        edit->setEnabled(m_canCreateUser && !snapshot.busy);
+    updateCreateUserEnabled();
     m_devicesButton->setEnabled(!snapshot.busy
         && snapshot.capabilities.contains(QStringLiteral("devices")));
     m_revokeDeviceButton->setEnabled(!snapshot.busy
         && snapshot.capabilities.contains(QStringLiteral("device-revoke")));
 
-    m_uploads->setRowCount(snapshot.uploads.size());
-    for (int row = 0; row < snapshot.uploads.size(); ++row)
+    const QList<ServerAdminUpload> uploads = snapshot.authorized ? snapshot.uploads : QList<ServerAdminUpload>{};
+    const QList<ServerAdminUser> users = snapshot.authorized ? snapshot.users : QList<ServerAdminUser>{};
+    const QList<ServerAdminDevice> devices = snapshot.authorized ? snapshot.devices : QList<ServerAdminDevice>{};
+    if (!snapshot.authorized)
     {
-        const ServerAdminUpload& upload = snapshot.uploads.at(row);
+        m_newUsername->clear();
+        m_newDisplayName->clear();
+        m_newPassword->clear();
+        m_tagSnapshot = {};
+        m_tagProposals->setRowCount(0);
+        m_managementTabs->setTabVisible(1, false);
+    }
+    m_uploads->setRowCount(uploads.size());
+    for (int row = 0; row < uploads.size(); ++row)
+    {
+        const ServerAdminUpload& upload = uploads.at(row);
         auto* uploader = new QTableWidgetItem(upload.uploader);
         uploader->setData(Qt::UserRole, upload.uploadId);
         uploader->setData(Qt::UserRole + 1, upload.state);
         m_uploads->setItem(row, 0, uploader);
         m_uploads->setItem(row, 1, new QTableWidgetItem(upload.originalName));
         m_uploads->setItem(row, 2, new QTableWidgetItem(fileSizeText(upload.size)));
-        m_uploads->setItem(row, 3, new QTableWidgetItem(upload.submittedAt));
-        m_uploads->setItem(row, 4, new QTableWidgetItem(upload.state));
+        m_uploads->setItem(row, 3, new QTableWidgetItem(displayTime(upload.submittedAt)));
+        m_uploads->setItem(row, 4, new QTableWidgetItem(uploadStateText(upload.state)));
         m_uploads->setItem(row, 5, new QTableWidgetItem);
         m_uploads->setItem(row, 6, new QTableWidgetItem(upload.failureDetail));
+        for (int column = 0; column < m_uploads->columnCount(); ++column)
+            m_uploads->item(row, column)->setToolTip(m_uploads->item(row, column)->text());
+        m_uploads->item(row, 3)->setToolTip(upload.submittedAt);
     }
     refreshUploadTagSummaries();
     updateUploadActions(snapshot.busy);
 
-    m_users->setRowCount(snapshot.users.size());
-    for (int row = 0; row < snapshot.users.size(); ++row)
+    m_users->setRowCount(users.size());
+    for (int row = 0; row < users.size(); ++row)
     {
-        const ServerAdminUser& user = snapshot.users.at(row);
+        const ServerAdminUser& user = users.at(row);
         m_users->setItem(row, 0, new QTableWidgetItem(user.username));
         m_users->setItem(row, 1, new QTableWidgetItem(user.displayName));
         m_users->setItem(row, 2, new QTableWidgetItem(user.roles.join(QStringLiteral(", "))));
     }
-    m_devices->setRowCount(snapshot.devices.size());
-    for (int row = 0; row < snapshot.devices.size(); ++row)
+    m_devices->setRowCount(devices.size());
+    for (int row = 0; row < devices.size(); ++row)
     {
-        const ServerAdminDevice& device = snapshot.devices.at(row);
+        const ServerAdminDevice& device = devices.at(row);
         m_devices->setItem(row, 0, new QTableWidgetItem(device.deviceId));
         m_devices->setItem(row, 1, new QTableWidgetItem(device.displayName));
-        m_devices->setItem(row, 2, new QTableWidgetItem(device.lastSeen));
+        m_devices->setItem(row, 2, new QTableWidgetItem(displayTime(device.lastSeen)));
+        m_devices->item(row, 2)->setToolTip(device.lastSeen);
     }
 }
 
 void AdminPage::renderTags(const MusicTagServiceSnapshot& snapshot,
                            bool serverCapabilityAvailable)
 {
-    m_tagSnapshot = snapshot;
+    m_tagSnapshot = managementControlsVisible() ? snapshot : MusicTagServiceSnapshot{};
     m_serverTagCapabilityAvailable = serverCapabilityAvailable;
-    const bool visible = snapshot.canModerate && serverCapabilityAvailable;
-    m_tagReviewGroup->setVisible(visible);
+    const bool visible = managementControlsVisible() && snapshot.canModerate && serverCapabilityAvailable;
+    m_managementTabs->setTabVisible(1, visible);
     m_tagRefreshButton->setEnabled(visible && !snapshot.busy);
-    m_tagProposals->setRowCount(snapshot.pendingProposals.size());
-    for (int row = 0; row < snapshot.pendingProposals.size(); ++row)
+    m_tagProposals->setRowCount(visible ? snapshot.pendingProposals.size() : 0);
+    for (int row = 0; visible && row < snapshot.pendingProposals.size(); ++row)
     {
         const MusicTagProposalView& proposal = snapshot.pendingProposals.at(row);
         auto* title = new QTableWidgetItem(proposal.title);
@@ -343,6 +484,13 @@ void AdminPage::renderTags(const MusicTagServiceSnapshot& snapshot,
     refreshUploadTagSummaries();
 }
 
+void AdminPage::updateCreateUserEnabled()
+{
+    m_createUserButton->setEnabled(m_canCreateUser && !m_busy
+        && m_newUsername->text().trimmed().size() >= 3
+        && m_newPassword->text().size() >= 10);
+}
+
 bool AdminPage::managementControlsVisible() const
 {
     return !m_managementGroup->isHidden();
@@ -350,12 +498,12 @@ bool AdminPage::managementControlsVisible() const
 
 bool AdminPage::reviewControlsVisible() const
 {
-    return !m_uploadReviewGroup->isHidden();
+    return m_uploadReviewAvailable;
 }
 
 bool AdminPage::tagReviewControlsVisible() const
 {
-    return !m_tagReviewGroup->isHidden();
+    return m_managementTabs->isTabVisible(1);
 }
 
 bool AdminPage::requestRejectForCurrent(const QString& reason)

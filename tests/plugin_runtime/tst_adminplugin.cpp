@@ -5,6 +5,8 @@
 #include "interface/IMusicTagService.h"
 
 #include <QPointer>
+#include <QGroupBox>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTest>
@@ -18,6 +20,7 @@ class FakeAdministration final
 public:
     ServerAdministrationSnapshot value;
     int statusRequests = 0;
+    int userRequests = 0;
     int uploadRequests = 0;
     QString previewedUploadId;
     QString approvedUploadId;
@@ -25,10 +28,15 @@ public:
     QString rejectedUploadId;
     QString rejectedOperationId;
     QString rejectedReason;
+    QString createdUsername;
+    QString createdDisplayName;
+    QString createdPassword;
     ServerAdministrationSnapshot snapshot() const override { return value; }
     void loadBootstrapStatus(const QString&) override { ++statusRequests; }
     void initializeOwner(const QString&, const QString&, const QString&, const QString&) override {}
-    void loadUsers() override {}
+    void createUser(const QString& username, const QString& displayName, const QString& password) override
+    { createdUsername = username; createdDisplayName = displayName; createdPassword = password; }
+    void loadUsers() override { ++userRequests; }
     void loadDevices() override {}
     void revokeDevice(const QString&) override {}
     void setAdministrator(const QString&, bool) override {}
@@ -104,6 +112,69 @@ class AdminPluginTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void administratorCanCreateUserWithoutBootstrapState()
+    {
+        FakeAdministration service;
+        FakeAdminTagService tags;
+        service.value.authorized = true;
+        service.value.capabilities = {QStringLiteral("users"), QStringLiteral("user-create")};
+        AdminHost host;
+        host.service = &service;
+        host.tagService = &tags;
+        AdminPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        auto* page = qobject_cast<AdminPage*>(plugin.widget());
+        QVERIFY(page->managementControlsVisible());
+        auto* username = page->findChild<QLineEdit*>(QStringLiteral("adminNewUsername"));
+        auto* password = page->findChild<QLineEdit*>(QStringLiteral("adminNewPassword"));
+        auto* submit = page->findChild<QPushButton*>(QStringLiteral("adminCreateUserButton"));
+        QVERIFY(username && password && submit);
+        QVERIFY(!submit->isEnabled());
+        username->setText(QStringLiteral(" new-user "));
+        password->setText(QStringLiteral("short"));
+        QVERIFY(!submit->isEnabled());
+        password->setText(QStringLiteral("long-password"));
+        QVERIFY(submit->isEnabled());
+        service.value.busy = true;
+        service.publish();
+        QVERIFY(!submit->isEnabled());
+        service.value.busy = false;
+        service.publish();
+        submit->click();
+        QCOMPARE(service.createdUsername, QStringLiteral("new-user"));
+        QCOMPARE(service.createdPassword, QStringLiteral("long-password"));
+        QVERIFY(password->text().isEmpty());
+        QVERIFY(!submit->isEnabled());
+        service.value.authorized = false;
+        service.publish();
+        QVERIFY(!page->managementControlsVisible());
+        QVERIFY(username->text().isEmpty());
+    }
+
+    void ordinaryUserDoesNotRequestOrExposeAdministration()
+    {
+        FakeAdministration service;
+        FakeAdminTagService tags;
+        service.value.serverId = QStringLiteral("server-a");
+        service.value.statusKnown = true;
+        service.value.initialized = true;
+        AdminHost host;
+        host.service = &service;
+        host.tagService = &tags;
+        AdminPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        QCOMPARE(service.statusRequests, 0);
+        auto* page = qobject_cast<AdminPage*>(plugin.widget());
+        QVERIFY(page);
+        QVERIFY(!page->managementControlsVisible());
+        page->usersRequested();
+        QCOMPARE(service.userRequests, 0);
+        for (auto* group : page->findChildren<QGroupBox*>())
+            QVERIFY(!group->title().contains(QStringLiteral("创建唯一管理员")));
+    }
+
     void hidesManagementUntilOwnerSession()
     {
         FakeAdministration service;
@@ -128,7 +199,7 @@ private slots:
         QVERIFY(plugin.stopPlugin());
         service.value.authorized = false;
         service.publish();
-        QVERIFY(page->managementControlsVisible());
+        QVERIFY(!page->managementControlsVisible());
         plugin.cleanup();
         QVERIFY(!plugin.widget());
     }

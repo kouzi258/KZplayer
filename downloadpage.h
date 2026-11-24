@@ -25,7 +25,7 @@ public:
                          const QString& title,
                          const QString& sourceUrl,
                          const QString& savePath);
-    void updateTaskProgress(const QString& musicId, qint64 bytesReceived, qint64 bytesTotal);
+    void updateTaskProgress(const QString& musicId, qint64 current, qint64 total);
     void updateTaskStatus(const QString& musicId, const QString& statusText);
     void markTaskFinished(const QString& musicId, const QString& statusText);
 

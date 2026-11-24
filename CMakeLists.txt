@@ -1,8 +1,24 @@
 cmake_minimum_required(VERSION 3.19)
 project(QtMusic LANGUAGES CXX)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets LinguistTools Sql Network)
-find_package(Qt6 6.5 QUIET COMPONENTS Multimedia)
+if(ANDROID)
+    set(_qtmusic_desktop_default OFF)
+    set(_qtmusic_mobile_default ON)
+else()
+    set(_qtmusic_desktop_default ON)
+    set(_qtmusic_mobile_default OFF)
+endif()
+option(QTMUSIC_BUILD_DESKTOP "Build the QWidget desktop client and its plugins" ${_qtmusic_desktop_default})
+option(QTMUSIC_BUILD_MOBILE "Build the Qt Quick mobile client (desktop preview supported)" ${_qtmusic_mobile_default})
+if(ANDROID AND QTMUSIC_BUILD_DESKTOP)
+    message(FATAL_ERROR "The Android build uses QTMUSIC_BUILD_MOBILE; disable QTMUSIC_BUILD_DESKTOP.")
+endif()
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Sql Network)
+if(QTMUSIC_BUILD_DESKTOP)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets LinguistTools)
+    find_package(Qt6 6.5 QUIET COMPONENTS Multimedia)
+endif()
+option(BUILD_TESTING "Build test targets (requires the local test sources)" OFF)
 include(CTest)
 if(BUILD_TESTING)
     add_test(
@@ -19,9 +35,11 @@ endif()
 
 # Try to find VLC-Qt (wrapper for libVLC). On Windows you may need to install/build VLC-Qt
 # and ensure its config file is on CMAKE_PREFIX_PATH or provide paths to the package.
-find_package(VLCQt COMPONENTS Core Widgets QUIET)
-if(NOT VLCQt_FOUND)
-    message(STATUS "VLC-Qt not found via find_package(VLCQt). Will attempt to find libVLC later or you can set CMAKE_PREFIX_PATH to VLC-Qt installation.")
+if(QTMUSIC_BUILD_DESKTOP)
+    find_package(VLCQt COMPONENTS Core Widgets QUIET)
+    if(NOT VLCQt_FOUND)
+        message(STATUS "VLC-Qt not found via find_package(VLCQt). Will attempt to find libVLC later or you can set CMAKE_PREFIX_PATH to VLC-Qt installation.")
+    endif()
 endif()
 
 qt_standard_project_setup()
@@ -31,248 +49,18 @@ set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-add_library(QtMusicUserDataCore STATIC
-    user_data/userdatabootstrap.cpp
-    user_data/userdatabootstrap.h
-    user_data/userdatatypes.h
-    user_data/userdataruntimecontext.cpp
-    user_data/userdataruntimecontext.h
-)
+include(cmake/QtMusicCore.cmake)
 
-target_link_libraries(QtMusicUserDataCore
-    PUBLIC
-        Qt::Core
-        Qt::Sql
-)
-
-target_include_directories(QtMusicUserDataCore
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-)
-
-set_target_properties(QtMusicUserDataCore PROPERTIES
-    POSITION_INDEPENDENT_CODE ON
-)
-
-add_library(QtMusicLanConnectionCore STATIC
-    lan_connection/lanconnectiontypes.h
-    lan_connection/lancatalogclient.cpp
-    lan_connection/lancatalogclient.h
-    lan_connection/lancredentialstore.cpp
-    lan_connection/lancredentialstore.h
-    lan_connection/landiscoverysource.h
-    lan_connection/manualdiscoverysource.cpp
-    lan_connection/manualdiscoverysource.h
-    lan_connection/windowsdnssdsource.cpp
-    lan_connection/windowsdnssdsource.h
-    lan_connection/lanconnectionservice.cpp
-    lan_connection/lanconnectionservice.h
-    lan_connection/pinnedrequestpolicy.cpp
-    lan_connection/pinnedrequestpolicy.h
-    interface/ILanConnectionService.h
-)
-
-target_link_libraries(QtMusicLanConnectionCore
-    PUBLIC Qt::Core Qt::Network
-)
-if(WIN32)
-    target_link_libraries(QtMusicLanConnectionCore PRIVATE Crypt32 Dnsapi)
+if(QTMUSIC_BUILD_MOBILE)
+    add_subdirectory(mobile/android)
 endif()
-target_include_directories(QtMusicLanConnectionCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-set_target_properties(QtMusicLanConnectionCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
-add_library(QtMusicAccountSyncCore STATIC
-    account_sync/accountcredentialstore.cpp
-    account_sync/accountcredentialstore.h
-    account_sync/accountsessionruntime.cpp
-    account_sync/accountsessionruntime.h
-    account_sync/userdatasyncruntime.cpp
-    account_sync/userdatasyncruntime.h
-    account_sync/serveradministrationruntime.cpp
-    account_sync/serveradministrationruntime.h
-    account_sync/musicuploadruntime.cpp
-    account_sync/musicuploadruntime.h
-    account_sync/musictagruntime.cpp
-    account_sync/musictagruntime.h
-    interface/AccountSyncTypes.h
-    interface/IAccountSessionService.h
-    interface/IUserDataSyncService.h
-    interface/IServerAdministrationService.h
-    interface/IMusicUploadService.h
-    interface/IMusicTagService.h
-)
-
-target_link_libraries(QtMusicAccountSyncCore
-    PUBLIC Qt::Core Qt::Network QtMusicLanConnectionCore QtMusicLibraryCore
-)
-if(WIN32)
-    target_link_libraries(QtMusicAccountSyncCore PRIVATE Crypt32)
+if(NOT QTMUSIC_BUILD_DESKTOP)
+    return()
 endif()
-target_include_directories(QtMusicAccountSyncCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-set_target_properties(QtMusicAccountSyncCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
-add_library(QtMusicLibraryCore STATIC
-    library_core/librarycore.cpp
-    library_core/librarycore.h
-    library_core/libraryuserdatacoordinator.cpp
-    library_core/libraryuserdatacoordinator.h
-    library_core/libraryusersyncstore.cpp
-    library_core/libraryusersyncstore.h
-    library_core/libraryprojectionadapter.cpp
-    library_core/libraryprojectionadapter.h
-    library_core/libraryplaylistbridge.cpp
-    library_core/libraryplaylistbridge.h
-    library_core/librarytypes.h
-    library_core/remotecatalogprojection.cpp
-    library_core/remotecatalogprojection.h
-    library_core/remotecatalogtypes.h
-)
-
-target_link_libraries(QtMusicLibraryCore
-    PUBLIC
-        Qt::Core
-        Qt::Sql
-    PRIVATE
-        Qt::Gui
-)
-
-target_include_directories(QtMusicLibraryCore
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-)
-
-set_target_properties(QtMusicLibraryCore PROPERTIES
-    POSITION_INDEPENDENT_CODE ON
-)
-
-add_library(QtMusicLanLibraryCore STATIC
-    lan_connection/lanlibraryruntime.cpp
-    lan_connection/lanlibraryruntime.h
-    interface/ILanLibraryService.h
-)
-
-target_link_libraries(QtMusicLanLibraryCore
-    PUBLIC
-        Qt::Core
-        QtMusicLanConnectionCore
-        QtMusicLibraryCore
-)
-
-target_include_directories(QtMusicLanLibraryCore
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-)
-
-set_target_properties(QtMusicLanLibraryCore PROPERTIES
-    POSITION_INDEPENDENT_CODE ON
-)
-
-add_library(QtMusicUserTaskCore STATIC
-    task_core/usertasktypes.h
-    task_core/usertaskstore.cpp
-    task_core/usertaskstore.h
-    task_core/usertaskexecutor.cpp
-    task_core/usertaskexecutor.h
-    task_core/usertaskruntime.cpp
-    task_core/usertaskruntime.h
-)
-
-target_link_libraries(QtMusicUserTaskCore
-    PUBLIC
-        Qt::Core
-        Qt::Sql
-        QtMusicLibraryCore
-)
-
-target_include_directories(QtMusicUserTaskCore
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-)
-
-set_target_properties(QtMusicUserTaskCore PROPERTIES
-    POSITION_INDEPENDENT_CODE ON
-)
-
-add_library(QtMusicMediaResolutionCore STATIC
-    httpmediaprobe.cpp
-    httpmediaprobe.h
-    mediasourceresolver.cpp
-    mediasourceresolver.h
-    playablemedia.h
-    playbackqueue.h
-    lan_connection/ilanrepresentationclient.h
-    lan_connection/lanrepresentationclient.cpp
-    lan_connection/lanrepresentationclient.h
-)
-
-target_link_libraries(QtMusicMediaResolutionCore
-    PUBLIC
-        Qt::Core
-        Qt::Network
-        QtMusicLanConnectionCore
-)
-
-target_include_directories(
-    QtMusicMediaResolutionCore
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-)
-
-set_target_properties(
-    QtMusicMediaResolutionCore
-    PROPERTIES
-        POSITION_INDEPENDENT_CODE ON
-)
-
-add_library(QtMusicMediaCacheCore STATIC
-    media_cache/mediacacheconfig.cpp
-    media_cache/mediacacheconfig.h
-    media_cache/mediacachetypes.h
-    media_cache/mediacachekey.cpp
-    media_cache/mediacachekey.h
-    media_cache/httpbyterange.cpp
-    media_cache/httpbyterange.h
-    media_cache/chunklayout.cpp
-    media_cache/chunklayout.h
-    media_cache/memorychunkcache.cpp
-    media_cache/memorychunkcache.h
-    media_cache/cachemanifest.cpp
-    media_cache/cachemanifest.h
-    media_cache/diskchunkstore.cpp
-    media_cache/diskchunkstore.h
-    media_cache/cacheindex.cpp
-    media_cache/cacheindex.h
-    media_cache/remoterangefetcher.cpp
-    media_cache/remoterangefetcher.h
-    media_cache/mediacacheworker.cpp
-    media_cache/mediacacheworker.h
-    media_cache/loopbackstreamserver.cpp
-    media_cache/loopbackstreamserver.h
-    media_cache/mediacachegateway.cpp
-    media_cache/mediacachegateway.h
-    media_cache/cachejanitor.cpp
-    media_cache/cachejanitor.h
-)
-
-target_link_libraries(QtMusicMediaCacheCore
-    PUBLIC
-        Qt::Core
-        Qt::Sql
-        Qt::Network
-        QtMusicLanConnectionCore
-)
-
-target_include_directories(
-    QtMusicMediaCacheCore
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-)
-
-set_target_properties(QtMusicMediaCacheCore PROPERTIES
-    POSITION_INDEPENDENT_CODE ON
-)
 
 add_library(QtMusicIconRuntime STATIC
+    widgets/pagetransitioncontroller.cpp
+    widgets/pagetransitioncontroller.h
     duotoneiconrenderer.cpp
     duotoneiconrenderer.h
     themediconbutton.cpp
@@ -290,6 +78,14 @@ target_include_directories(QtMusicIconRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR
 set_target_properties(QtMusicIconRuntime PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
+
+if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicPageTransitionTest tests/ui/tst_pagetransition.cpp)
+    target_link_libraries(QtMusicPageTransitionTest PRIVATE QtMusicIconRuntime Qt::Widgets Qt::Test)
+    set_target_properties(QtMusicPageTransitionTest PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME QtMusicPageTransitionTest COMMAND QtMusicPageTransitionTest)
+    set_tests_properties(QtMusicPageTransitionTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 add_library(QtMusicAudioOutputCore STATIC
     audio_output/audiooutputtypes.h
@@ -318,6 +114,8 @@ set_target_properties(QtMusicAudioOutputCore PROPERTIES
 )
 
 add_library(QtMusicStyleRuntime STATIC
+    themescenebackdrop.cpp
+    themescenebackdrop.h
     themehelper.cpp
     themehelper.h
     themeruntime.cpp
@@ -335,6 +133,27 @@ target_link_libraries(QtMusicStyleRuntime
 )
 
 target_include_directories(QtMusicStyleRuntime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_library(QtMusicStartupUi STATIC
+    startup/startupsplash.cpp
+    startup/startupsplash.h
+    startup/startup.qrc)
+target_link_libraries(QtMusicStartupUi PUBLIC Qt::Widgets QtMusicStyleRuntime)
+target_include_directories(QtMusicStartupUi PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+    target_compile_options(QtMusicStartupUi PRIVATE /utf-8)
+endif()
+if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicStartupSplashTest tests/ui/tst_startupsplash.cpp)
+    target_link_libraries(QtMusicStartupSplashTest PRIVATE
+        QtMusicStartupUi QtMusicUserDataCore QtMusicLibraryCore Qt::Test)
+    if(MSVC)
+        target_compile_options(QtMusicStartupSplashTest PRIVATE /utf-8)
+    endif()
+    add_test(NAME QtMusicStartupSplashTest COMMAND QtMusicStartupSplashTest)
+    set_tests_properties(QtMusicStartupSplashTest PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 set(SOURCES
     main.cpp
@@ -376,6 +195,8 @@ set(SOURCES
     audio_analysis/audioanalysisbus.h
     audio_analysis/audioanalysisruntime.cpp
     audio_analysis/audioanalysisruntime.h
+    audio_analysis/musicvisualizationbridge.cpp
+    audio_analysis/musicvisualizationbridge.h
     media_cache/nexttrackprefetcher.cpp
     media_cache/nexttrackprefetcher.h
     playbackqueue.cpp
@@ -444,6 +265,9 @@ set(SOURCES
     qtmusic_favorites.cpp
     qtmusic_library.cpp
     qtmusic_navigation.cpp
+    qtmusic_settings.cpp
+    widgets/appsettingspage.cpp widgets/appsettingspage.h
+    widgets/pagenavigationhistory.h
     qtmusic_import.cpp
     qtmusic_playback.cpp
     qtmusic_hostmedia.cpp
@@ -471,6 +295,9 @@ set(SOURCES
     recboxitem.h
     volumetool.cpp
     volumetool.h
+    widgets/playbackpreferencesdialog.cpp
+    widgets/playbackpreferenceswidget.cpp widgets/playbackpreferenceswidget.h
+    widgets/playbackpreferencesdialog.h
     musicslider.cpp
     musicslider.h
     listitembox.cpp
@@ -486,10 +313,13 @@ set(SOURCES
     interface/IPluginLifecycleParticipant.h
 )
 
+# Compile the desktop resources once for the app and the tests that use them.
+add_library(QtMusicDesktopResources OBJECT images.qrc)
+target_link_libraries(QtMusicDesktopResources PRIVATE Qt::Core)
+
 qt_add_executable(QtMusic
     WIN32 MACOSX_BUNDLE
     ${SOURCES}
-    images.qrc
 )
 
 qt_add_translations(
@@ -499,6 +329,10 @@ qt_add_translations(
 
 target_link_libraries(QtMusic
     PRIVATE
+        QtMusicDesktopResources
+        QtMusicMusicCommandCore
+        QtMusicMusicTools
+        QtMusicAssistantChatCore
         Qt::Core
         Qt::Gui
         Qt::Widgets
@@ -507,13 +341,16 @@ target_link_libraries(QtMusic
         QtMusicMediaResolutionCore
         QtMusicMediaCacheCore
         QtMusicStyleRuntime
+        QtMusicStartupUi
         QtMusicAudioOutputCore
         QtMusicUserDataCore
+        QtMusicPlaybackStateCore
         QtMusicLibraryCore
         QtMusicUserTaskCore
         QtMusicLanConnectionCore
         QtMusicLanLibraryCore
         QtMusicAccountSyncCore
+        QtMusicMvStreamCore
 )
 
 target_include_directories(QtMusic PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -794,7 +631,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         add_library(${target} MODULE ${QTMUSIC_LAN_PLUGIN_SOURCES})
         target_include_directories(${target} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lan_library")
-        target_link_libraries(${target} PRIVATE Qt::Widgets Qt::Network Qt::Sql)
+        target_link_libraries(${target} PRIVATE Qt::Widgets Qt::Network Qt::Sql QtMusicIconRuntime)
         target_compile_definitions(${target} PRIVATE
             QTMUSIC_LAN_PLUGIN_METADATA_FILE="${CMAKE_CURRENT_SOURCE_DIR}/tests/plugin_runtime/fixtures/${metadata}"
             QTMUSIC_LAN_TEST_FAIL_START=${fail_start})
@@ -814,12 +651,13 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     target_link_libraries(QtMusicLanPluginUpgradeTest PRIVATE
         QtMusicLanLibraryCore QtMusicStyleRuntime Qt::Widgets Qt::Network Qt::Sql)
     target_compile_definitions(QtMusicLanPluginUpgradeTest PRIVATE
+        ADMIN_PLUGIN_PATH="$<TARGET_FILE:QtMusicAdminPlugin>"
         LAN_FIXTURE_V1="$<TARGET_FILE:QtMusicLanLibraryPluginV1>"
         LAN_FIXTURE_V2="$<TARGET_FILE:QtMusicLanLibraryPluginV2>"
         LAN_FIXTURE_FAIL_START="$<TARGET_FILE:QtMusicLanLibraryPluginV2FailStart>"
         LAN_FIXTURE_INCOMPATIBLE="$<TARGET_FILE:QtMusicLanLibraryPluginV2Incompatible>"
         LAN_FIXTURE_MISSING="$<TARGET_FILE:QtMusicLanLibraryPluginV2Missing>")
-    add_dependencies(QtMusicLanPluginUpgradeTest QtMusicLanLibraryPluginV1
+    add_dependencies(QtMusicLanPluginUpgradeTest QtMusicAdminPlugin QtMusicLanLibraryPluginV1
         QtMusicLanLibraryPluginV2 QtMusicLanLibraryPluginV2FailStart
         QtMusicLanLibraryPluginV2Incompatible QtMusicLanLibraryPluginV2Missing)
     set_tests_properties(QtMusicLanPluginUpgradeTest PROPERTIES
@@ -834,6 +672,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     endfunction()
 
     qt_add_executable(QtMusicLanLibraryLifecycleTest
+        plugineventbus.cpp plugineventbus.h
         tests/plugin_runtime/tst_lanlibrarylifecycle.cpp
         plugins/lan_library/lanlibraryplugin.cpp
         plugins/lan_library/lanlibraryplugin.h
@@ -842,7 +681,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         plugins/lan_library/lanlibrarypage.ui
         plugins/lan_library/lanlibrarymodel.cpp)
     target_link_libraries(QtMusicLanLibraryLifecycleTest PRIVATE
-        QtMusicLanLibraryCore Qt::Widgets Qt::Network Qt::Sql Qt::Test)
+        QtMusicLanLibraryCore QtMusicIconRuntime Qt::Widgets Qt::Network Qt::Sql Qt::Test)
     target_include_directories(QtMusicLanLibraryLifecycleTest PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/plugins/lan_library")
     add_test(NAME QtMusicLanLibraryLifecycleTest COMMAND QtMusicLanLibraryLifecycleTest)
@@ -1133,6 +972,18 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         QtMusicLibraryCoreTest
         tests/library_core/tst_librarycore.cpp
     )
+    qt_add_executable(QtMusicLibraryMvStoreTest tests/library_core/tst_librarymvstore.cpp)
+    target_link_libraries(QtMusicLibraryMvStoreTest PRIVATE QtMusicMvStreamCore Qt::Core Qt::Sql Qt::Test)
+    qt_add_executable(QtMusicLanMvClientTest tests/lan_connection/tst_lanmvclient.cpp
+        tests/lan_connection/lan_server_process.cpp)
+    target_link_libraries(QtMusicLanMvClientTest PRIVATE QtMusicMvStreamCore Qt::Test)
+    add_test(NAME QtMusicLanMvClientTest COMMAND QtMusicLanMvClientTest)
+    set_tests_properties(QtMusicLanMvClientTest PROPERTIES TIMEOUT 60 ENVIRONMENT
+        "QTMUSIC_TEST_NODE=${QTMUSIC_NODE_EXECUTABLE};QTMUSIC_TEST_LAN_SERVER_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/QtMusicServerFastify")
+    if(MSVC)
+        target_compile_options(QtMusicLibraryMvStoreTest PRIVATE /utf-8)
+    endif()
+    add_test(NAME QtMusicLibraryMvStoreTest COMMAND QtMusicLibraryMvStoreTest)
     target_link_libraries(
         QtMusicLibraryCoreTest
         PRIVATE
@@ -1336,6 +1187,23 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         COMMAND QtMusicPlaybackAudioOutputSwitchTest
     )
 
+    qt_add_executable(QtMusicPlaybackPersistenceTest
+        tests/playback/tst_playbackpersistence.cpp
+        playbackbackend.h playbackcoordinator.cpp playbackcoordinator.h
+        playbackrecoverycontroller.cpp playbackrecoverycontroller.h
+        playbackqueue.cpp media_cache/nexttrackprefetcher.cpp
+        volumetool.cpp widgets/playbackpreferencesdialog.cpp
+        widgets/playbackpreferenceswidget.cpp widgets/playbackpreferenceswidget.h)
+    target_link_libraries(QtMusicPlaybackPersistenceTest PRIVATE
+        Qt::Widgets Qt::Test QtMusicPlaybackStateCore QtMusicMediaResolutionCore
+        QtMusicMediaCacheCore QtMusicAudioOutputCore QtMusicStyleRuntime QtMusicDesktopResources)
+    target_include_directories(QtMusicPlaybackPersistenceTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(MSVC)
+        target_compile_options(QtMusicPlaybackPersistenceTest PRIVATE /utf-8)
+    endif()
+    add_test(NAME QtMusicPlaybackPersistenceTest COMMAND QtMusicPlaybackPersistenceTest)
+    set_tests_properties(QtMusicPlaybackPersistenceTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     find_package(
         Python3
         COMPONENTS Interpreter
@@ -1407,6 +1275,163 @@ target_link_libraries(QtMusicPlaylistPlugin
 
 target_include_directories(QtMusicPlaylistPlugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
+set(QTMUSIC_MV_PLAYER_SOURCES
+    plugins/mv_player/mvplayerplugin.cpp
+    plugins/mv_player/mvplayerplugin.h
+    plugins/mv_player/mvplayerplugin.json
+    plugins/mv_player/mvplayerpage.cpp
+    plugins/mv_player/mvcatalogwidget.cpp
+    plugins/mv_player/mvcatalogwidget.h
+    plugins/mv_player/mvplayerpage.h
+    plugins/mv_player/mvvideobackend.cpp
+    plugins/mv_player/mvvideobackend.h
+)
+add_library(QtMusicMvPlayerPlugin SHARED ${QTMUSIC_MV_PLAYER_SOURCES})
+target_link_libraries(QtMusicMvPlayerPlugin PRIVATE QtMusicIconRuntime)
+target_link_libraries(QtMusicMvPlayerPlugin PRIVATE Qt::Core Qt::Gui Qt::Widgets)
+target_include_directories(QtMusicMvPlayerPlugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+    target_compile_options(QtMusicMvPlayerPlugin PRIVATE /utf-8)
+endif()
+
+set(QTMUSIC_DESKTOP_PET_SOURCES
+    plugins/desktop_pet/petchatbubble.cpp
+    plugins/desktop_pet/petchatbubble.h
+    widgets/musiclineedit.cpp
+    widgets/musiclineedit.h
+    plugins/desktop_pet/petchatpopup.cpp
+    plugins/desktop_pet/petchatpopup.h
+    plugins/desktop_pet/desktoppetplugin.cpp
+    plugins/desktop_pet/desktoppetplugin.h
+    plugins/desktop_pet/desktoppetwindow.cpp
+    plugins/desktop_pet/desktoppetwindow.h
+    plugins/desktop_pet/stickerpopup.cpp
+    plugins/desktop_pet/stickerpopup.h
+    plugins/desktop_pet/petanimation.cpp
+    plugins/desktop_pet/petanimation.h
+)
+add_library(QtMusicDesktopPetResources OBJECT plugins/desktop_pet/desktoppet.qrc)
+target_link_libraries(QtMusicDesktopPetResources PRIVATE Qt::Core)
+set_target_properties(QtMusicDesktopPetResources PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(QtMusicDesktopPetPlugin SHARED ${QTMUSIC_DESKTOP_PET_SOURCES})
+target_link_libraries(QtMusicDesktopPetPlugin PRIVATE Qt::Core Qt::Gui Qt::Widgets
+    QtMusicMusicCommandCore QtMusicIconRuntime QtMusicDesktopPetResources)
+target_include_directories(QtMusicDesktopPetPlugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicDesktopPetTest
+        tests/plugin_runtime/tst_desktoppet.cpp
+        ${QTMUSIC_DESKTOP_PET_SOURCES}
+        plugineventbus.cpp pluginconfigmanager.cpp plugincorepaths.cpp
+    )
+    target_link_libraries(QtMusicDesktopPetTest PRIVATE Qt::Widgets Qt::Test
+        QtMusicUserDataCore QtMusicMusicCommandCore QtMusicStyleRuntime QtMusicDesktopPetResources)
+    target_include_directories(QtMusicDesktopPetTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(QtMusicDesktopPetTest PRIVATE
+        QTMUSIC_DESKTOP_PET_PLUGIN_PATH="$<TARGET_FILE:QtMusicDesktopPetPlugin>")
+    add_dependencies(QtMusicDesktopPetTest QtMusicDesktopPetPlugin)
+    add_test(NAME QtMusicDesktopPetTest COMMAND QtMusicDesktopPetTest)
+    set_tests_properties(QtMusicDesktopPetTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(QtMusicMusicVisualizationBridgeTest
+        tests/audio_analysis/tst_musicvisualizationbridge.cpp
+        audio_analysis/musicvisualizationbridge.cpp
+        audio_analysis/audioanalysisbus.cpp
+        plugineventbus.cpp
+    )
+    target_link_libraries(QtMusicMusicVisualizationBridgeTest PRIVATE Qt::Core Qt::Test)
+    target_include_directories(QtMusicMusicVisualizationBridgeTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicMusicVisualizationBridgeTest COMMAND QtMusicMusicVisualizationBridgeTest)
+
+    if(WIN32
+       AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VLC/lib/libvlc.lib"
+       AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VLC/lib/libvlccore.lib")
+        qt_add_executable(QtMusicAudioAnalysisRuntimeTest
+            tests/audio_analysis/tst_audioanalysisruntime.cpp
+            plugins/visualizer/visualizeronsetdetector.cpp
+            plugins/visualizer/visualizeronsetdetector.h
+            audio_analysis/musicvisualizationbridge.cpp
+            audio_analysis/musicvisualizationbridge.h
+            plugineventbus.cpp
+            plugineventbus.h
+            playbackbackend.h
+            vlcplaybackbackend.cpp
+            vlcplaybackbackend.h
+            vlceventbridge.cpp
+            vlceventbridge.h
+            vlceventmailbox.cpp
+            vlceventmailbox.h
+            audio_analysis/audioanalysisruntime.cpp
+            audio_analysis/audioanalysisruntime.h
+            audio_analysis/audioanalysisbus.cpp
+            audio_analysis/audioanalysisbus.h
+            audio_analysis/audioanalysisworker.cpp
+            audio_analysis/audioanalysisworker.h
+            audio_analysis/audioframeanalyzer.cpp
+            audio_analysis/audioframeanalyzer.h
+            audio_analysis/pcmframequeue.cpp
+            audio_analysis/pcmframequeue.h
+            audio_analysis/vlcanalysistap.cpp
+            audio_analysis/vlcanalysistap.h
+            vlcruntime.cpp
+            vlcruntime.h
+        )
+        target_link_libraries(QtMusicAudioAnalysisRuntimeTest PRIVATE
+            Qt::Core
+            Qt::Test
+            "${CMAKE_CURRENT_SOURCE_DIR}/VLC/lib/libvlc.lib"
+            "${CMAKE_CURRENT_SOURCE_DIR}/VLC/lib/libvlccore.lib"
+        )
+        target_include_directories(QtMusicAudioAnalysisRuntimeTest PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/VLC"
+        )
+        set_target_properties(QtMusicAudioAnalysisRuntimeTest PROPERTIES
+            WIN32_EXECUTABLE FALSE)
+        add_test(NAME QtMusicAudioAnalysisRuntimeTest COMMAND QtMusicAudioAnalysisRuntimeTest)
+    endif()
+endif()
+
+set(QTMUSIC_VISUALIZER_SOURCES
+    plugins/visualizer/visualizerplugin.cpp
+    plugins/visualizer/visualizerplugin.h
+    plugins/visualizer/visualizerplugin.json
+    plugins/visualizer/visualizerwidget.cpp
+    plugins/visualizer/visualizerwidget.h
+    plugins/visualizer/visualizeronsetdetector.cpp
+    plugins/visualizer/visualizeronsetdetector.h
+)
+add_library(QtMusicVisualizerPlugin SHARED ${QTMUSIC_VISUALIZER_SOURCES})
+target_link_libraries(QtMusicVisualizerPlugin PRIVATE Qt::Core Qt::Gui Qt::Widgets QtMusicIconRuntime)
+target_include_directories(QtMusicVisualizerPlugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicVisualizerTest
+        tests/plugin_runtime/tst_visualizer.cpp
+        pluginwidgethost.cpp pluginwidgethost.h btform.cpp btform.h
+        immersiveplaybackpage.cpp immersiveplaybackpage.h
+        immersivelyricsview.cpp immersivelyricsview.h
+        ambientbackgroundwidget.cpp ambientbackgroundwidget.h
+        vinylrecordwidget.cpp vinylrecordwidget.h
+        audiohorizonwidget.cpp audiohorizonwidget.h
+        musicslider.cpp musicslider.h
+        audio_analysis/audioframeanalyzer.cpp
+        audio_analysis/audioframeanalyzer.h
+        ${QTMUSIC_VISUALIZER_SOURCES}
+        plugineventbus.cpp pluginconfigmanager.cpp plugincorepaths.cpp
+    )
+    target_link_libraries(QtMusicVisualizerTest PRIVATE Qt::Widgets Qt::Test
+        QtMusicUserDataCore QtMusicStyleRuntime QtMusicDesktopResources)
+    target_include_directories(QtMusicVisualizerTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_target_properties(QtMusicVisualizerTest PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_compile_definitions(QtMusicVisualizerTest PRIVATE
+        QTMUSIC_VISUALIZER_PLUGIN_PATH="$<TARGET_FILE:QtMusicVisualizerPlugin>")
+    add_dependencies(QtMusicVisualizerTest QtMusicVisualizerPlugin)
+    add_test(NAME QtMusicVisualizerTest COMMAND QtMusicVisualizerTest)
+    set_tests_properties(QtMusicVisualizerTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 add_library(QtMusicThemeSwitcherPlugin SHARED
     plugins/theme_switcher/themeswitcherplugin.cpp
     plugins/theme_switcher/themeswitcherplugin.h
@@ -1418,9 +1443,23 @@ target_link_libraries(QtMusicThemeSwitcherPlugin
         Qt::Core
         Qt::Gui
         Qt::Widgets
+        QtMusicStyleRuntime
 )
 
 target_include_directories(QtMusicThemeSwitcherPlugin PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicThemeSceneTest
+        tests/ui/tst_themescene.cpp
+        plugins/theme_switcher/themeswitcherplugin.cpp
+        plugins/theme_switcher/themeswitcherplugin.h)
+    target_include_directories(QtMusicThemeSceneTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(QtMusicThemeSceneTest PRIVATE
+        QtMusicStyleRuntime QtMusicDesktopResources Qt::Widgets Qt::Test)
+    set_target_properties(QtMusicThemeSceneTest PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME QtMusicThemeSceneTest COMMAND QtMusicThemeSceneTest)
+    set_tests_properties(QtMusicThemeSceneTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 set(QTMUSIC_UPLOAD_PLUGIN_SOURCES
     plugins/upload/uploadplugin.cpp
@@ -1442,6 +1481,7 @@ target_link_libraries(QtMusicUploadPlugin
         Qt::Core
         Qt::Gui
         Qt::Widgets
+        QtMusicIconRuntime
 )
 
 target_include_directories(QtMusicUploadPlugin PRIVATE
@@ -1488,6 +1528,7 @@ target_link_libraries(QtMusicOnlineMusicPlugin
         Qt::Core
         Qt::Gui
         Qt::Widgets
+        QtMusicIconRuntime
 )
 
 target_include_directories(QtMusicOnlineMusicPlugin PRIVATE
@@ -1510,12 +1551,21 @@ set(QTMUSIC_ADMIN_PLUGIN_SOURCES
 )
 add_library(QtMusicAdminPlugin SHARED ${QTMUSIC_ADMIN_PLUGIN_SOURCES})
 target_link_libraries(QtMusicAdminPlugin
-    PRIVATE Qt::Core Qt::Gui Qt::Widgets)
+    PRIVATE Qt::Core Qt::Gui Qt::Widgets QtMusicIconRuntime)
 target_include_directories(QtMusicAdminPlugin PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/admin")
 
 if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicLyricsTimelineTest
+        tests/lyrics/tst_lyricstimeline.cpp
+        lyricstimeline.cpp
+        lyricstimeline.h)
+    target_link_libraries(QtMusicLyricsTimelineTest PRIVATE Qt::Core Qt::Test)
+    target_include_directories(QtMusicLyricsTimelineTest PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME QtMusicLyricsTimelineTest COMMAND QtMusicLyricsTimelineTest)
+
     qt_add_executable(QtMusicImmersivePlaybackLayoutTest
         tests/ui/tst_immersiveplaybacklayout.cpp
         immersiveplaybackpage.cpp
@@ -1540,9 +1590,10 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(QtMusicOnlineBridgeTest
+        plugineventbus.cpp plugineventbus.h
         tests/plugin_runtime/tst_onlinebridge.cpp
         ${QTMUSIC_ONLINE_PLUGIN_SOURCES})
-    target_link_libraries(QtMusicOnlineBridgeTest PRIVATE Qt::Widgets Qt::Test)
+    target_link_libraries(QtMusicOnlineBridgeTest PRIVATE Qt::Widgets Qt::Test QtMusicIconRuntime)
     target_include_directories(QtMusicOnlineBridgeTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicOnlineBridgeTest COMMAND QtMusicOnlineBridgeTest)
     set_tests_properties(QtMusicOnlineBridgeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -1557,7 +1608,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     qt_add_executable(QtMusicAdminPluginTest
         tests/plugin_runtime/tst_adminplugin.cpp
         ${QTMUSIC_ADMIN_PLUGIN_SOURCES})
-    target_link_libraries(QtMusicAdminPluginTest PRIVATE Qt::Widgets Qt::Test)
+    target_link_libraries(QtMusicAdminPluginTest PRIVATE Qt::Widgets Qt::Test QtMusicIconRuntime)
     target_include_directories(QtMusicAdminPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicAdminPluginTest COMMAND QtMusicAdminPluginTest)
     set_tests_properties(QtMusicAdminPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -1565,7 +1616,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     qt_add_executable(QtMusicUploadPluginTest
         tests/plugin_runtime/tst_uploadplugin.cpp
         ${QTMUSIC_UPLOAD_PLUGIN_SOURCES})
-    target_link_libraries(QtMusicUploadPluginTest PRIVATE Qt::Widgets Qt::Test)
+    target_link_libraries(QtMusicUploadPluginTest PRIVATE Qt::Widgets Qt::Test QtMusicIconRuntime)
     target_include_directories(QtMusicUploadPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicUploadPluginTest COMMAND QtMusicUploadPluginTest)
     set_tests_properties(QtMusicUploadPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -1587,7 +1638,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
         interface/IMusicUploadService.h
         interface/IMusicTagService.h
         interface/IServerAdministrationService.h)
-    target_link_libraries(QtMusicTagModerationUiTest PRIVATE Qt::Widgets Qt::Test)
+    target_link_libraries(QtMusicTagModerationUiTest PRIVATE Qt::Widgets Qt::Test QtMusicIconRuntime)
     target_include_directories(QtMusicTagModerationUiTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(QtMusicTagModerationUiTest PRIVATE
         QTMUSIC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -1597,7 +1648,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
     qt_add_executable(QtMusicMailboxPluginTest
         tests/plugin_runtime/tst_mailboxplugin.cpp
         ${QTMUSIC_MAILBOX_PLUGIN_SOURCES})
-    target_link_libraries(QtMusicMailboxPluginTest PRIVATE Qt::Widgets Qt::Test)
+    target_link_libraries(QtMusicMailboxPluginTest PRIVATE Qt::Widgets Qt::Test QtMusicIconRuntime)
     target_include_directories(QtMusicMailboxPluginTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME QtMusicMailboxPluginTest COMMAND QtMusicMailboxPluginTest)
     set_tests_properties(QtMusicMailboxPluginTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -1615,6 +1666,7 @@ add_library(QtMusicLanLibraryPlugin SHARED
 
 target_link_libraries(QtMusicLanLibraryPlugin
     PRIVATE
+        QtMusicIconRuntime
         Qt::Core
         Qt::Gui
         Qt::Widgets
@@ -1630,6 +1682,7 @@ target_link_libraries(QtMusicMailboxPlugin
         Qt::Core
         Qt::Gui
         Qt::Widgets
+        QtMusicIconRuntime
 )
 
 target_include_directories(QtMusicMailboxPlugin PRIVATE
@@ -1637,8 +1690,43 @@ target_include_directories(QtMusicMailboxPlugin PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/mailbox"
 )
 
+set(QTMUSIC_MUSIC_ASSISTANT_SOURCES
+    plugins/music_assistant/musicassistantplugin.cpp
+    plugins/music_assistant/musicassistantplugin.h
+    plugins/music_assistant/commandterminalpanel.cpp
+    plugins/music_assistant/commandterminalpanel.h
+    plugins/music_assistant/feedbackterminalpanel.cpp
+    plugins/music_assistant/feedbackterminalpanel.h
+    widgets/musiclineedit.cpp
+    widgets/musiclineedit.h
+)
+add_library(QtMusicMusicAssistantPlugin SHARED ${QTMUSIC_MUSIC_ASSISTANT_SOURCES})
+target_link_libraries(QtMusicMusicAssistantPlugin PRIVATE Qt::Widgets QtMusicMusicCommandCore QtMusicIconRuntime)
+if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicMusicAssistantTest
+        tests/plugin_runtime/tst_musicassistant.cpp ${QTMUSIC_MUSIC_ASSISTANT_SOURCES})
+    target_link_libraries(QtMusicMusicAssistantTest PRIVATE Qt::Widgets Qt::Test QtMusicMusicCommandCore QtMusicIconRuntime)
+    target_compile_definitions(QtMusicMusicAssistantTest PRIVATE
+        QTMUSIC_MUSIC_ASSISTANT_PLUGIN_PATH="$<TARGET_FILE:QtMusicMusicAssistantPlugin>")
+    add_dependencies(QtMusicMusicAssistantTest QtMusicMusicAssistantPlugin)
+    add_qtmusic_plugin_runtime_test(QtMusicMusicCommandCapabilityTest
+        tests/plugin_runtime/tst_musiccommandcapability.cpp ${QTMUSIC_PLUGIN_MANAGER_TEST_SOURCES})
+    target_link_libraries(QtMusicMusicCommandCapabilityTest PRIVATE
+        QtMusicMusicCommandCore QtMusicStyleRuntime Qt::Widgets Qt::Network Qt::Sql)
+    target_compile_definitions(QtMusicMusicCommandCapabilityTest PRIVATE
+        QTMUSIC_MUSIC_ASSISTANT_PLUGIN_PATH="$<TARGET_FILE:QtMusicMusicAssistantPlugin>")
+    add_dependencies(QtMusicMusicCommandCapabilityTest QtMusicMusicAssistantPlugin)
+    set_tests_properties(QtMusicMusicCommandCapabilityTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME QtMusicMusicAssistantTest COMMAND QtMusicMusicAssistantTest)
+    set_tests_properties(QtMusicMusicAssistantTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
 set_target_properties(
+    QtMusicMusicAssistantPlugin
     QtMusicPlaylistPlugin
+    QtMusicMvPlayerPlugin
+    QtMusicVisualizerPlugin
+    QtMusicDesktopPetPlugin
     QtMusicThemeSwitcherPlugin
     QtMusicUploadPlugin
     QtMusicMailboxPlugin
@@ -1655,6 +1743,29 @@ add_custom_command(TARGET QtMusicPlaylistPlugin POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:QtMusicPlaylistPlugin>" "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
     COMMENT "Copying playlist plugin to QtMusic app_plugins directory"
+)
+
+add_custom_command(TARGET QtMusicMusicAssistantPlugin POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:QtMusicMusicAssistantPlugin>" "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+)
+
+add_custom_command(TARGET QtMusicMvPlayerPlugin POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:QtMusicMvPlayerPlugin>" "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMENT "Copying MV player plugin to QtMusic app_plugins directory"
+)
+
+add_custom_command(TARGET QtMusicDesktopPetPlugin POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:QtMusicDesktopPetPlugin>" "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMENT "Copying desktop pet plugin to QtMusic app_plugins directory"
+)
+
+add_custom_command(TARGET QtMusicVisualizerPlugin POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:QtMusicVisualizerPlugin>" "$<TARGET_FILE_DIR:QtMusic>/app_plugins"
+    COMMENT "Copying visualizer plugin to QtMusic app_plugins directory"
 )
 
 add_custom_command(TARGET QtMusicThemeSwitcherPlugin POST_BUILD
@@ -1695,7 +1806,11 @@ add_custom_command(TARGET QtMusicLanLibraryPlugin POST_BUILD
 
 add_dependencies(
     QtMusic
+    QtMusicMusicAssistantPlugin
+    QtMusicVisualizerPlugin
+    QtMusicDesktopPetPlugin
     QtMusicPlaylistPlugin
+    QtMusicMvPlayerPlugin
     QtMusicThemeSwitcherPlugin
     QtMusicUploadPlugin
     QtMusicMailboxPlugin
@@ -1705,6 +1820,10 @@ add_dependencies(
 )
 
 # Optional MyLog integration.
+if(TARGET Qt6::Multimedia)
+    add_subdirectory(assistant_voice)
+endif()
+
 set(MYLOG_ROOT "${CMAKE_SOURCE_DIR}/Thired-party/MyLog")
 set(MYLOG_INCLUDE_DIR "${MYLOG_ROOT}/include")
 set(MYLOG_LIB_DIR "${MYLOG_ROOT}/lib")
@@ -1740,6 +1859,7 @@ if(EXISTS "${VLC_LOCAL_DIR}")
 
     target_include_directories(QtMusic PRIVATE "${VLC_LOCAL_DIR}")
     target_include_directories(QtMusicPlaylistPlugin PRIVATE "${VLC_LOCAL_DIR}")
+    target_include_directories(QtMusicMvPlayerPlugin PRIVATE "${VLC_LOCAL_DIR}")
 
     find_path(LIBVLC_INCLUDE_DIR NAMES vlc.h PATHS "${VLC_LOCAL_DIR}/vlc" NO_DEFAULT_PATH)
     if(LIBVLC_INCLUDE_DIR)
@@ -1755,12 +1875,105 @@ if(EXISTS "${VLC_LOCAL_DIR}")
         message(STATUS "Found libVLCcore library: ${LIBVLCCORE_LIBRARY}")
         target_link_libraries(QtMusic PRIVATE ${LIBVLC_LIBRARY} ${LIBVLCCORE_LIBRARY})
         target_link_libraries(QtMusicPlaylistPlugin PRIVATE ${LIBVLC_LIBRARY} ${LIBVLCCORE_LIBRARY})
+        target_link_libraries(QtMusicMvPlayerPlugin PRIVATE ${LIBVLC_LIBRARY} ${LIBVLCCORE_LIBRARY})
     elseif(LIBVLC_LIBRARY)
         message(STATUS "Found libVLC library: ${LIBVLC_LIBRARY}")
         target_link_libraries(QtMusic PRIVATE ${LIBVLC_LIBRARY})
         target_link_libraries(QtMusicPlaylistPlugin PRIVATE ${LIBVLC_LIBRARY})
+        target_link_libraries(QtMusicMvPlayerPlugin PRIVATE ${LIBVLC_LIBRARY})
     else()
         message(STATUS "libVLC .lib not found; VLC playback runtime remains unresolved")
+    endif()
+
+    if(TARGET QtMusicStartupSplashTest AND LIBVLC_LIBRARY)
+        target_sources(QtMusicStartupSplashTest PRIVATE vlcruntime.cpp vlcruntime.h)
+        target_include_directories(QtMusicStartupSplashTest PRIVATE "${VLC_LOCAL_DIR}")
+        target_link_libraries(QtMusicStartupSplashTest PRIVATE ${LIBVLC_LIBRARY})
+        target_compile_definitions(QtMusicStartupSplashTest PRIVATE QTMUSIC_STARTUP_TEST_VLC=1)
+    endif()
+
+    if(BUILD_TESTING AND TARGET Qt6::Test AND LIBVLC_LIBRARY)
+        qt_add_executable(QtMusicMvPlayerTest
+            tests/plugin_runtime/tst_mvplayer.cpp
+            listitembox.cpp listitembox.h
+            ${QTMUSIC_MV_PLAYER_SOURCES}
+        )
+        target_include_directories(QtMusicMvPlayerTest PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}" "${VLC_LOCAL_DIR}")
+        target_link_libraries(QtMusicMvPlayerTest PRIVATE
+            Qt::Core Qt::Gui Qt::Widgets Qt::Test Qt::Network QtMusicIconRuntime ${LIBVLC_LIBRARY})
+        set_target_properties(QtMusicMvPlayerTest PROPERTIES WIN32_EXECUTABLE FALSE)
+        target_compile_definitions(QtMusicMvPlayerTest PRIVATE
+            MV_PLAYER_PLUGIN_PATH="$<TARGET_FILE:QtMusicMvPlayerPlugin>"
+            MV_PLAYER_TEST_VLC_DIR="${VLC_LOCAL_DIR}")
+        if(MSVC)
+            target_compile_options(QtMusicMvPlayerTest PRIVATE /utf-8)
+        endif()
+        add_dependencies(QtMusicMvPlayerTest QtMusicMvPlayerPlugin)
+        qt_add_executable(QtMusicPluginLayoutAuditTest
+            tests/ui/tst_pluginlayoutaudit.cpp
+            qtmusicshell.cpp qtmusicshell.h qtmusic.ui
+            commonpage.cpp commonpage.h listitembox.cpp listitembox.h
+            btform.cpp btform.h recbox.cpp recbox.h recboxitem.cpp recboxitem.h
+            musicslider.cpp musicslider.h music.cpp music.h musiclist.cpp musiclist.h
+            mediametadatareader.cpp mediametadatareader.h vlcruntime.cpp vlcruntime.h
+            plugins/admin/adminpage.cpp plugins/admin/adminpage.h
+            plugins/upload/uploadmodulepage.cpp plugins/upload/uploadmodulepage.h
+            plugins/mailbox/mailboxmodulepage.cpp plugins/mailbox/mailboxmodulepage.h
+            plugins/online_music/onlinemusicpage.cpp plugins/online_music/onlinemusicpage.h
+            plugins/online_music/accountpanel.cpp plugins/online_music/accountpanel.h
+            plugins/lan_library/lanlibrarypage.cpp plugins/lan_library/lanlibrarypage.h
+            plugins/lan_library/lanlibrarymodel.cpp plugins/lan_library/lanlibrarymodel.h
+            plugins/mv_player/mvplayerpage.cpp plugins/mv_player/mvplayerpage.h
+            plugins/mv_player/mvcatalogwidget.cpp plugins/mv_player/mvcatalogwidget.h
+            plugins/mv_player/mvvideobackend.cpp plugins/mv_player/mvvideobackend.h
+            pluginconfigmanager.cpp plugincorepaths.cpp)
+        target_include_directories(QtMusicPluginLayoutAuditTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${VLC_LOCAL_DIR}")
+        target_link_libraries(QtMusicPluginLayoutAuditTest PRIVATE QtMusicStyleRuntime QtMusicMvStreamCore QtMusicDesktopResources
+            QtMusicMusicCommandCore QtMusicIconRuntime QtMusicUserDataCore Qt::Widgets Qt::Test Qt::Network ${LIBVLC_LIBRARY})
+        target_compile_definitions(QtMusicPluginLayoutAuditTest PRIVATE
+            QTMUSIC_UI_PLUGIN_DIR="$<TARGET_FILE_DIR:QtMusicPlaylistPlugin>"
+            QTMUSIC_UI_PLUGIN_PREFIX="${CMAKE_SHARED_LIBRARY_PREFIX}"
+            QTMUSIC_UI_PLUGIN_SUFFIX="${CMAKE_SHARED_LIBRARY_SUFFIX}")
+        if(MSVC)
+            target_compile_options(QtMusicPluginLayoutAuditTest PRIVATE /utf-8)
+        endif()
+        set_target_properties(QtMusicPluginLayoutAuditTest PROPERTIES WIN32_EXECUTABLE FALSE)
+        add_dependencies(QtMusicPluginLayoutAuditTest QtMusicPlaylistPlugin QtMusicThemeSwitcherPlugin
+            QtMusicMusicAssistantPlugin QtMusicDesktopPetPlugin QtMusicVisualizerPlugin)
+        add_test(NAME QtMusicPluginLayoutAuditTest COMMAND QtMusicPluginLayoutAuditTest
+            -o "${CMAKE_CURRENT_BINARY_DIR}/QtMusicPluginLayoutAuditTest-result.txt,txt")
+        set_tests_properties(QtMusicPluginLayoutAuditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+        if(TARGET QtMusicMusicCommandCapabilityTest)
+            target_compile_definitions(QtMusicMusicCommandCapabilityTest PRIVATE
+                QTMUSIC_MV_PLAYER_PLUGIN_PATH="$<TARGET_FILE:QtMusicMvPlayerPlugin>")
+            add_dependencies(QtMusicMusicCommandCapabilityTest QtMusicMvPlayerPlugin)
+        endif()
+        add_test(NAME QtMusicMvPlayerTest COMMAND QtMusicMvPlayerTest
+            -o "${CMAKE_CURRENT_BINARY_DIR}/QtMusicMvPlayerTest-result.txt,txt")
+        if(WIN32)
+            set_tests_properties(QtMusicMvPlayerTest PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=windows")
+        else()
+            set_tests_properties(QtMusicMvPlayerTest PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        endif()
+    endif()
+
+    if(BUILD_TESTING AND LIBVLC_LIBRARY)
+        qt_add_executable(QtMusicVlcPlaybackEndTest
+            tests/playback/tst_vlcplaybackendend.cpp
+            playbackbackend.h
+            vlcplaybackbackend.cpp vlcplaybackbackend.h
+            vlceventbridge.cpp vlceventbridge.h
+            vlceventmailbox.cpp vlceventmailbox.h
+            vlcruntime.cpp vlcruntime.h
+        )
+        target_include_directories(QtMusicVlcPlaybackEndTest PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}" "${VLC_LOCAL_DIR}")
+        target_link_libraries(QtMusicVlcPlaybackEndTest PRIVATE
+            Qt::Core Qt::Test QtMusicAudioOutputCore ${LIBVLC_LIBRARY})
+        add_test(NAME QtMusicVlcPlaybackEndTest COMMAND QtMusicVlcPlaybackEndTest)
     endif()
 
     file(GLOB VLC_DLLS "${VLC_LOCAL_DIR}/*.dll")
@@ -1796,10 +2009,33 @@ install(TARGETS QtMusicPlaylistPlugin
     LIBRARY DESTINATION app_plugins
 )
 
+install(TARGETS QtMusicVisualizerPlugin
+    RUNTIME DESTINATION app_plugins
+    LIBRARY DESTINATION app_plugins
+)
+
+install(TARGETS QtMusicMvPlayerPlugin
+    RUNTIME DESTINATION app_plugins
+    LIBRARY DESTINATION app_plugins
+)
+
 install(TARGETS QtMusicThemeSwitcherPlugin
     RUNTIME DESTINATION app_plugins
     LIBRARY DESTINATION app_plugins
 )
+
+install(TARGETS QtMusicDesktopPetPlugin
+    RUNTIME DESTINATION app_plugins
+    LIBRARY DESTINATION app_plugins
+)
+
+install(TARGETS QtMusicMusicAssistantPlugin
+    RUNTIME DESTINATION app_plugins
+    LIBRARY DESTINATION app_plugins
+)
+install(FILES plugins/desktop_pet/assets/LICENSE-WHALE-GIRL
+              plugins/desktop_pet/assets/NOTICE.md
+        DESTINATION licenses/desktop_pet)
 
 install(TARGETS QtMusicUploadPlugin QtMusicMailboxPlugin
     RUNTIME DESTINATION app_plugins
@@ -1827,6 +2063,26 @@ qt_generate_deploy_app_script(
     NO_UNSUPPORTED_PLATFORM_ERROR
 )
 install(SCRIPT ${deploy_script})
+
+if(BUILD_TESTING AND TARGET Qt6::Test)
+    qt_add_executable(QtMusicAppSettingsTest
+        tests/ui/tst_appsettingspage.cpp
+        widgets/appsettingspage.cpp widgets/appsettingspage.h
+        widgets/playbackpreferenceswidget.cpp widgets/playbackpreferenceswidget.h
+        widgets/pagenavigationhistory.h)
+    target_link_libraries(QtMusicAppSettingsTest PRIVATE QtMusicStyleRuntime QtMusicLanConnectionCore Qt::Widgets Qt::Sql Qt::Test)
+    target_include_directories(QtMusicAppSettingsTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    qt_add_executable(QtMusicRuntimeConfigTest tests/ui/tst_runtimeconfig.cpp runtimeconfig.cpp runtimeconfig.h)
+    target_link_libraries(QtMusicRuntimeConfigTest PRIVATE QtMusicMediaCacheCore Qt::Test)
+    target_include_directories(QtMusicRuntimeConfigTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(MSVC)
+        target_compile_options(QtMusicAppSettingsTest PRIVATE /utf-8)
+        target_compile_options(QtMusicRuntimeConfigTest PRIVATE /utf-8)
+    endif()
+    add_test(NAME QtMusicAppSettingsTest COMMAND QtMusicAppSettingsTest)
+    add_test(NAME QtMusicRuntimeConfigTest COMMAND QtMusicRuntimeConfigTest)
+    set_tests_properties(QtMusicAppSettingsTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+endif()
 
 install(CODE [[
     set(_flat_bin_dir "${CMAKE_INSTALL_PREFIX}/bin")

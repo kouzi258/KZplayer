@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QList>
 #include <QSaveFile>
+#include <QTimer>
 
 #include <algorithm>
 #include <utility>
@@ -70,6 +71,8 @@ void MediaCacheWorker::initialize(
         m_config.maxMergedFetchBytes);
     m_loopback =
         std::make_unique<LoopbackStreamServer>();
+    connect(m_fetcher.get(), &RemoteRangeFetcher::fetchProgress,
+            this, &MediaCacheWorker::onFetchProgress);
     connect(m_fetcher.get(),
             &RemoteRangeFetcher::fetchSucceeded,
             this,
@@ -195,13 +198,14 @@ void MediaCacheWorker::initialize(
 
 void MediaCacheWorker::shutdown()
 {
+    m_initialized = false;
     if (m_fetcher)
     {
-        m_fetcher->cancelAll();
         disconnect(m_fetcher.get(),
                    nullptr,
                    this,
                    nullptr);
+        m_fetcher->cancelAll();
     }
 
     const QList<quint64> requests =
@@ -214,6 +218,10 @@ void MediaCacheWorker::shutdown()
                 MediaCacheErrorCode::Cancelled,
                 QStringLiteral("缓存请求已取消。")));
     }
+    const auto assemblies = m_assemblies.keys();
+    for (const quint64 requestId : assemblies)
+        failExportAssembly(requestId, error(MediaCacheErrorCode::Cancelled,
+            QStringLiteral("下载已取消。"), false));
     resetStorage();
 }
 
@@ -245,11 +253,14 @@ void MediaCacheWorker::ensureMedia(
         MediaCacheKey::fromIdentity(source.identity);
     CacheManifest manifest;
     QString storageError;
+    const QString profile = source.identity.qualityProfile;
+    const bool compactAudio = profile == QStringLiteral("speech-saver")
+        || profile == QStringLiteral("data-saver") || profile == QStringLiteral("balanced");
     if (!m_disk->createManifest(
             source.identity,
             source.fileSize,
             source.contentType,
-            m_config.chunkSizeBytes,
+            compactAudio ? qMin<qint64>(m_config.chunkSizeBytes, 32 * 1024) : m_config.chunkSizeBytes,
             &manifest,
             &storageError))
     {
@@ -432,6 +443,12 @@ void MediaCacheWorker::requestChunks(
 
 void MediaCacheWorker::cancelRequest(quint64 requestId)
 {
+    if (m_assemblies.contains(requestId))
+    {
+        failExportAssembly(requestId, error(MediaCacheErrorCode::Cancelled,
+            QStringLiteral("下载已取消。"), false));
+        return;
+    }
     if (!m_requests.contains(requestId))
     {
         return;
@@ -514,7 +531,8 @@ void MediaCacheWorker::exportCompleteMedia(
     {
         emit requestFailed(
             requestId,
-            error(MediaCacheErrorCode::CacheUnavailable, storageError));
+            error(MediaCacheErrorCode::CacheUnavailable, storageError.isEmpty()
+                ? QStringLiteral("缓存分片尚未完整下载。") : storageError));
         return;
     }
     if (!QDir().mkpath(QFileInfo(destinationPath).absolutePath()))
@@ -720,6 +738,18 @@ void MediaCacheWorker::onFetchSucceeded(
     const ByteSpan& range,
     const QByteArray& bytes)
 {
+    acceptFetchBytes(fetchId, range, bytes, true);
+}
+
+void MediaCacheWorker::onFetchProgress(quint64 fetchId, const ByteSpan& range,
+                                       const QByteArray& bytes)
+{
+    acceptFetchBytes(fetchId, range, bytes, false);
+}
+
+void MediaCacheWorker::acceptFetchBytes(quint64 fetchId, const ByteSpan& range,
+                                        const QByteArray& bytes, bool complete)
+{
     const auto groupIterator =
         m_groups.constFind(fetchId);
     if (groupIterator == m_groups.cend())
@@ -727,15 +757,16 @@ void MediaCacheWorker::onFetchSucceeded(
         return;
     }
     const FetchGroup group = *groupIterator;
-    removeGroup(fetchId);
     m_diagnostics.bytesFromNetwork +=
-        static_cast<quint64>(bytes.size());
-    publishDiagnostics();
+        static_cast<quint64>(qMax<qint64>(0, bytes.size() - group.receivedBytes));
+    m_groups[fetchId].receivedBytes = bytes.size();
 
     if (range.start != group.range.start
         || range.end != group.range.end
-        || bytes.size() != group.range.length())
+        || bytes.size() > group.range.length()
+        || (complete && bytes.size() != group.range.length()))
     {
+        removeGroup(fetchId);
         const MediaCacheError invalid = error(
             MediaCacheErrorCode::InvalidResponse,
             QStringLiteral(
@@ -744,6 +775,7 @@ void MediaCacheWorker::onFetchSucceeded(
         QSet<quint64> affected;
         for (const qint64 chunkIndex : group.chunkIndices)
         {
+            if (group.deliveredChunks.contains(chunkIndex)) continue;
             affected.unite(
                 m_waiters.value(
                     ChunkKey{
@@ -758,31 +790,39 @@ void MediaCacheWorker::onFetchSucceeded(
         pumpFetchQueue();
         return;
     }
-
-    CacheManifest manifest;
-    QString manifestError;
-    if (!m_disk->loadManifest(
-            group.cacheKey,
-            &manifest,
-            &manifestError))
+    if (group.transferClock.isValid() && group.priority >= CacheRequestPriority::Playback)
     {
-        emit cacheDiagnostic(
-            QStringLiteral("manifest-load"),
-            group.cacheKey,
-            -1,
-            manifestError);
+        const qint64 elapsed = group.transferClock.elapsed();
+        if (group.lastSampleBytes < 0)
+        {
+            // Ignore the first TCP burst; counting it as sustained capacity overestimates weak links.
+            m_groups[fetchId].lastSampleMs = elapsed;
+            m_groups[fetchId].lastSampleBytes = bytes.size();
+        }
+        else if (bytes.size() > group.lastSampleBytes && elapsed - group.lastSampleMs >= 250
+            && (complete || elapsed - group.lastSampleMs >= 1000))
+        {
+            m_groups[fetchId].lastSampleMs = elapsed;
+            m_groups[fetchId].lastSampleBytes = bytes.size();
+            emit playbackThroughputMeasured(group.cacheKey,
+                static_cast<int>(qBound<qint64>(1LL,
+                    (bytes.size() - group.lastSampleBytes) * 8LL / (elapsed - group.lastSampleMs), 1000000LL)));
+        }
     }
-    const ChunkLayout layout(
-        m_sources.value(group.cacheKey).fileSize,
-        manifest.isValid()
-            ? manifest.chunkSize()
-            : m_config.chunkSizeBytes);
+    if (complete) removeGroup(fetchId);
 
+    const ChunkLayout layout(
+        group.fileSize, group.chunkSize);
+
+    bool delivered = false;
     for (const qint64 chunkIndex : group.chunkIndices)
     {
+        if (group.deliveredChunks.contains(chunkIndex)) continue;
         const ByteSpan span = layout.chunkSpan(chunkIndex);
         const qint64 sourceOffset =
             span.start - group.range.start;
+        if (sourceOffset + span.length() > bytes.size()) continue;
+        delivered = true;
         const QByteArray chunkBytes =
             bytes.mid(
                 static_cast<qsizetype>(sourceOffset),
@@ -811,13 +851,17 @@ void MediaCacheWorker::onFetchSucceeded(
                 commitError);
         }
         m_memory->put(key, chunkBytes);
+        if (m_chunkGroups.value(key) == fetchId) m_chunkGroups.remove(key);
+        if (!complete && m_groups.contains(fetchId))
+            m_groups[fetchId].deliveredChunks.insert(chunkIndex);
         fulfillChunk(
             key,
             chunkBytes,
             CacheChunkLevel::Network);
     }
 
-    pumpFetchQueue();
+    if (delivered || complete) publishDiagnostics();
+    if (complete) pumpFetchQueue();
 }
 
 void MediaCacheWorker::onFetchFailed(
@@ -835,6 +879,7 @@ void MediaCacheWorker::onFetchFailed(
     QSet<quint64> affected;
     for (const qint64 chunkIndex : group.chunkIndices)
     {
+        if (group.deliveredChunks.contains(chunkIndex)) continue;
         affected.unite(
             m_waiters.value(
                 ChunkKey{group.cacheKey, chunkIndex}));
@@ -862,6 +907,7 @@ void MediaCacheWorker::resetStorage()
     m_sources.clear();
     m_offlineCacheKeys.clear();
     m_exports.clear();
+    m_assemblies.clear();
     m_requests.clear();
     m_waiters.clear();
     m_chunkGroups.clear();
@@ -976,57 +1022,80 @@ void MediaCacheWorker::finalizeExport(quint64 requestId)
     }
     CacheManifest manifest;
     QString storageError;
-    if (!m_disk->validateCompleteEntry(state.cacheKey, &manifest, &storageError))
+    if (!m_disk->loadManifest(state.cacheKey, &manifest, &storageError)
+        || !manifest.isComplete() || manifest.storedBytes() != manifest.fileSize())
     {
         m_offlineCacheKeys.remove(state.cacheKey);
         updateJanitorProtection();
         emit requestFailed(
             requestId,
-            error(MediaCacheErrorCode::CacheUnavailable, storageError));
+            error(MediaCacheErrorCode::CacheUnavailable, storageError.isEmpty()
+                ? QStringLiteral("缓存分片尚未完整下载。") : storageError));
         return;
     }
-    QSaveFile output(state.destinationPath);
-    if (!output.open(QIODevice::WriteOnly))
+    auto output = std::make_shared<QSaveFile>(state.destinationPath);
+    if (!output->open(QIODevice::WriteOnly))
     {
         m_offlineCacheKeys.remove(state.cacheKey);
         updateJanitorProtection();
         emit requestFailed(
             requestId,
             error(MediaCacheErrorCode::CacheUnavailable,
-                  output.errorString(), false));
+                  output->errorString(), false));
         return;
     }
-    for (qint64 index = 0; index < manifest.chunkCount(); ++index)
+    ExportAssembly assembly;
+    assembly.cacheKey = state.cacheKey;
+    assembly.destinationPath = state.destinationPath;
+    assembly.output = std::move(output);
+    assembly.totalChunks = manifest.chunkCount();
+    assembly.expectedBytes = manifest.fileSize();
+    m_assemblies.insert(requestId, std::move(assembly));
+    QTimer::singleShot(0, this, [this, requestId]() { continueExport(requestId); });
+}
+
+void MediaCacheWorker::continueExport(quint64 requestId)
+{
+    auto found = m_assemblies.find(requestId);
+    if (found == m_assemblies.end() || !m_disk) return;
+    if (found->nextChunk < found->totalChunks)
     {
-        const DiskChunkReadResult chunk = m_disk->readVerifiedChunk(state.cacheKey, index);
+        const DiskChunkReadResult chunk = m_disk->readVerifiedChunk(found->cacheKey, found->nextChunk);
         if (chunk.status != DiskChunkReadStatus::Hit
-            || output.write(chunk.bytes) != chunk.bytes.size())
+            || found->output->write(chunk.bytes) != chunk.bytes.size())
         {
-            output.cancelWriting();
-            m_offlineCacheKeys.remove(state.cacheKey);
-            updateJanitorProtection();
-            emit requestFailed(
-                requestId,
-                error(MediaCacheErrorCode::CacheUnavailable,
-                      chunk.error.isEmpty() ? output.errorString() : chunk.error,
-                      false));
+            failExportAssembly(requestId, error(MediaCacheErrorCode::CacheUnavailable,
+                chunk.error.isEmpty() ? found->output->errorString() : chunk.error, false));
             return;
         }
-    }
-    if (!output.commit())
-    {
-        m_offlineCacheKeys.remove(state.cacheKey);
-        updateJanitorProtection();
-        emit requestFailed(
-            requestId,
-            error(MediaCacheErrorCode::CacheUnavailable,
-                  output.errorString(), false));
+        found->writtenBytes += chunk.bytes.size();
+        ++found->nextChunk;
+        // Yield to loopback reads, incoming network data and cancellation between chunks.
+        QTimer::singleShot(0, this, [this, requestId]() { continueExport(requestId); });
         return;
     }
+    if (found->writtenBytes != found->expectedBytes || !found->output->commit())
+    {
+        failExportAssembly(requestId, error(MediaCacheErrorCode::CacheUnavailable,
+            found->output->errorString().isEmpty() ? QStringLiteral("下载文件长度不一致。")
+                                                 : found->output->errorString(), false));
+        return;
+    }
+    const ExportAssembly state = m_assemblies.take(requestId);
     m_offlineCacheKeys.remove(state.cacheKey);
     updateJanitorProtection();
     emit exportReady(requestId, state.destinationPath);
     emit requestCompleted(requestId);
+}
+
+void MediaCacheWorker::failExportAssembly(quint64 requestId, const MediaCacheError& failure)
+{
+    const auto assembly = m_assemblies.take(requestId);
+    if (!assembly.output) return;
+    assembly.output->cancelWriting();
+    m_offlineCacheKeys.remove(assembly.cacheKey);
+    updateJanitorProtection();
+    emit requestFailed(requestId, failure);
 }
 
 void MediaCacheWorker::enqueueFetchGroups(
@@ -1058,6 +1127,8 @@ void MediaCacheWorker::enqueueFetchGroups(
         group.fetchId = m_nextFetchId++;
         group.cacheKey = cacheKey;
         group.range = span;
+        group.fileSize = source.fileSize;
+        group.chunkSize = manifest.chunkSize();
         group.priority = priority;
         for (const qint64 chunkIndex : missingChunks)
         {
@@ -1095,7 +1166,7 @@ void MediaCacheWorker::elevateFetchGroup(
 
 void MediaCacheWorker::pumpFetchQueue()
 {
-    if (!m_fetcher)
+    if (!m_fetcher || !m_initialized)
     {
         return;
     }
@@ -1165,6 +1236,7 @@ void MediaCacheWorker::pumpFetchQueue()
         const CacheMediaSource source =
             m_sources.value(group->cacheKey);
         group->active = true;
+        group->transferClock.start();
         m_activeGroups.insert(fetchId);
         ++m_diagnostics.remoteFetches;
         publishDiagnostics();
@@ -1215,6 +1287,7 @@ bool MediaCacheWorker::groupHasWaiters(
 {
     for (const qint64 chunkIndex : group.chunkIndices)
     {
+        if (group.deliveredChunks.contains(chunkIndex)) continue;
         if (!m_waiters.value(
                  ChunkKey{
                      group.cacheKey,
@@ -1236,8 +1309,8 @@ void MediaCacheWorker::removeGroup(quint64 fetchId)
     }
     for (const qint64 chunkIndex : group->chunkIndices)
     {
-        m_chunkGroups.remove(
-            ChunkKey{group->cacheKey, chunkIndex});
+        const ChunkKey key{group->cacheKey, chunkIndex};
+        if (m_chunkGroups.value(key) == fetchId) m_chunkGroups.remove(key);
     }
     m_pendingGroups.removeAll(fetchId);
     m_activeGroups.remove(fetchId);

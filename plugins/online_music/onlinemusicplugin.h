@@ -54,6 +54,7 @@ public:
 
 public slots:
     void onSearchRequested(const QString& eventType, const QVariantMap& data);
+    void onAccountRegistrationRequested(const QString& eventType, const QVariantMap& data);
 
 private:
     void refreshFromHost(const LanLibrarySnapshot& snapshot);
@@ -68,6 +69,9 @@ private:
     QPointer<QObject> m_serviceObject;
     QPointer<QObject> m_accountObject;
     QPointer<QObject> m_syncObject;
+    QPointer<QObject> m_accountObservationContext;
+    QString m_presentedAccountId;
+    QString m_presentedServerId;
     ILanLibraryService* m_service = nullptr;
     IAccountSessionService* m_account = nullptr;
     IUserDataSyncService* m_sync = nullptr;

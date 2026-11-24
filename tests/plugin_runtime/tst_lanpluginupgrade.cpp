@@ -6,6 +6,7 @@
 #include "lan_connection/lanlibraryruntime.h"
 #include "lan_connection/lanconnectionservice.h"
 #include <QFile>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QTableWidget>
@@ -23,14 +24,34 @@ const QString pluginId = QStringLiteral("qt_music.lan_library");
 
 bool replaceLibrary(const QString& from, const QString& to)
 {
-    QFile source(from);
-    QSaveFile target(to);
-    if (!source.open(QIODevice::ReadOnly) || !target.open(QIODevice::WriteOnly)) return false;
-    while (!source.atEnd()) {
-        const auto bytes = source.read(256 * 1024);
-        if (bytes.isEmpty() || target.write(bytes) != bytes.size()) return false;
+    // Windows may briefly deny the atomic rename while the watcher or an
+    // external reader inspects the DLL. Permanent copy failures still fail fast.
+    QString lastError;
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        QFile source(from);
+        QSaveFile target(to);
+        if (!source.open(QIODevice::ReadOnly) || !target.open(QIODevice::WriteOnly)) {
+            qWarning() << "Cannot stage plugin replacement:" << source.errorString() << target.errorString();
+            return false;
+        }
+        while (!source.atEnd()) {
+            const auto bytes = source.read(256 * 1024);
+            if (bytes.isEmpty() || target.write(bytes) != bytes.size()) {
+                qWarning() << "Cannot copy plugin replacement:" << source.errorString() << target.errorString();
+                return false;
+            }
+        }
+        if (target.commit()) {
+            if (attempt) qInfo() << "Atomic plugin replacement recovered after" << attempt << "retries:" << lastError;
+            return true;
+        }
+        lastError = target.errorString();
+        if (target.error() != QFileDevice::RenameError
+            && target.error() != QFileDevice::PermissionsError) break;
+        QTest::qWait(25);
     }
-    return target.commit();
+    qWarning() << "Cannot commit atomic plugin replacement:" << lastError;
+    return false;
 }
 
 struct Fixture {
@@ -91,6 +112,38 @@ class LanPluginUpgradeTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void pluginManagementHidesAdministratorEntryUntilAuthorized()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QVERIFY(QFile::copy(QStringLiteral(ADMIN_PLUGIN_PATH),
+                            directory.filePath(QFileInfo(QStringLiteral(ADMIN_PLUGIN_PATH)).fileName())));
+        PluginManager manager;
+        manager.setHotReloadEnabled(false);
+        manager.setPluginDirectories({directory.path()});
+        QString error;
+        manager.loadPlugin(directory.filePath(QFileInfo(QStringLiteral(ADMIN_PLUGIN_PATH)).fileName()), &error);
+        const QString adminId = QStringLiteral("qt_music.admin");
+        QCOMPARE(manager.knownPlugins().size(), 1);
+        PluginAdminModel model(&manager);
+        QVERIFY(model.snapshot().rows.isEmpty());
+        QVERIFY(!model.run(PluginAdminModel::Action::Enable, adminId).ok);
+        model.setAdministrator(true);
+        QCOMPARE(model.snapshot().rows.size(), 1);
+        QCOMPARE(model.snapshot().rows.first().id, adminId);
+        PluginControlPage page;
+        page.setPluginManager(&manager);
+        auto* table = page.findChild<QTableWidget*>(QStringLiteral("pluginTable"));
+        QVERIFY(table);
+        QCOMPARE(table->rowCount(), 0);
+        page.setAdministrator(true);
+        QCOMPARE(table->rowCount(), 1);
+        table->selectRow(0);
+        page.setAdministrator(false);
+        QCOMPARE(table->rowCount(), 0);
+        QVERIFY(page.findChild<QPlainTextEdit*>(QStringLiteral("pluginDiagnostics"))->toPlainText().isEmpty());
+    }
+
     void watcherUpgrade_data()
     {
         QTest::addColumn<QString>("candidate");

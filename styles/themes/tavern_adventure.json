@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "id": "tavern_adventure",
+  "displayName": "酒馆冒险",
+  "colors": {
+    "window": "#19130F",
+    "panel": "#261D16",
+    "elevated": "#382A20",
+    "accent": "#EEC078",
+    "accentSecondary": "#94B887",
+    "textPrimary": "#F4E6CB",
+    "textSecondary": "#C9AF8E",
+    "border": "#816544",
+    "frameBorder": "#BB945E",
+    "divider": "#5A4430",
+    "scrollTrack": "#1E1711",
+    "scrollHandle": "#8B6B46",
+    "lyricText": "#FFF5DF",
+    "secondary": "#94B887",
+    "playerRecordBase": "#110D09",
+    "playerRecordHighlight": "#4C3523",
+    "playerRecordSpindle": "#EEC078",
+    "buttonHover": "rgba(238, 192, 120, 34)",
+    "listHover": "rgba(238, 192, 120, 22)",
+    "listSelected": "rgba(238, 192, 120, 42)",
+    "danger": "#F08F7D",
+    "dangerText": "#FFB6A4",
+    "dangerBackground": "rgba(192, 75, 52, 32)",
+    "dangerHover": "rgba(192, 75, 52, 50)"
+  },
+  "metrics": {
+    "radiusSm": 4, "radiusMd": 8, "radiusLg": 12,
+    "spacingSm": 8, "spacingMd": 12, "spacingLg": 18,
+    "controlHeightMd": 34
+  },
+  "fonts": {
+    "display": "SimSun",
+    "body": "Microsoft YaHei",
+    "utility": "Consolas"
+  }
+}

@@ -9,6 +9,7 @@
 
 #include <vlc/vlc.h>
 
+
 class VlcPlaybackBackend::Impl
 {
 public:
@@ -33,6 +34,7 @@ public:
     qint64 lastDurationMs = -1;
     bool terminalPublished = false;
     bool errorPublished = false;
+    bool playRequested = false;
     AudioOutputKey preferredAudioOutput;
     AudioOutputKey actualAudioOutput;
 };
@@ -64,6 +66,7 @@ bool VlcPlaybackBackend::open(
     d->sessionId = sessionId;
     d->terminalPublished = false;
     d->errorPublished = false;
+    d->playRequested = false;
     d->bufferingPercent = -1;
     d->lastPositionMs = -1;
     d->lastDurationMs = -1;
@@ -83,6 +86,10 @@ bool VlcPlaybackBackend::open(
                          .arg(media.playbackUrl.toDisplayString()));
         return false;
     }
+
+    if (media.playbackUrl.scheme() == QStringLiteral("http")
+        || media.playbackUrl.scheme() == QStringLiteral("https"))
+        libvlc_media_add_option(vlcMedia, ":network-caching=3000");
 
     d->player = libvlc_media_player_new_from_media(vlcMedia);
     libvlc_media_release(vlcMedia);
@@ -153,8 +160,16 @@ void VlcPlaybackBackend::play()
         publishError(QStringLiteral("VLC 无法开始播放当前媒体。"));
         return;
     }
+    d->playRequested = true;
 
-    if (d->deliveryMode == Impl::DeliveryMode::PollingFallback)
+    if (d->deliveryMode == Impl::DeliveryMode::EventDriven)
+    {
+        // Even with callbacks attached, keep a bounded watchdog running in
+        // case a seek/track transition loses the Playing or EndReached event.
+        d->timer->setInterval(500);
+        d->timer->start();
+    }
+    else
     {
         publishState(PlaybackBackendState::Opening);
         d->timer->setInterval(500);
@@ -170,6 +185,7 @@ void VlcPlaybackBackend::pause()
         return;
     }
 
+    d->playRequested = false;
     libvlc_media_player_set_pause(d->player, 1);
     d->timer->stop();
     if (d->deliveryMode == Impl::DeliveryMode::PollingFallback)
@@ -180,13 +196,17 @@ void VlcPlaybackBackend::pause()
 
 void VlcPlaybackBackend::stop()
 {
+    d->playRequested = false;
     if (!d->player)
     {
         publishState(PlaybackBackendState::Stopped);
         return;
     }
 
-    libvlc_media_player_stop(d->player);
+    // VLC has already stopped decoding after EndReached. Calling stop again
+    // on that player can block the UI thread for tens of seconds.
+    if (d->state != PlaybackBackendState::Ended)
+        libvlc_media_player_stop(d->player);
     d->timer->stop();
     if (d->deliveryMode == Impl::DeliveryMode::PollingFallback)
     {
@@ -391,6 +411,34 @@ void VlcPlaybackBackend::onTimer()
     }
     if (d->deliveryMode == Impl::DeliveryMode::EventDriven)
     {
+        // EndReached can be lost when VLC coalesces callbacks around a seek or
+        // a track transition. Keep the inexpensive state watchdog active while
+        // the player is opening/buffering/playing so the queue can advance.
+        switch (libvlc_media_player_get_state(d->player))
+        {
+        case libvlc_Ended:
+            publishEnded();
+            return;
+        case libvlc_Error:
+            publishError(QStringLiteral("VLC 播放当前媒体时发生错误。"));
+            return;
+        case libvlc_Playing:
+            if (d->state != PlaybackBackendState::Playing)
+            {
+                libvlc_media_player_t* const player = d->player;
+                const quint64 generation = d->generation;
+                const quint64 sessionId = d->sessionId;
+                publishBuffering(100);
+                if (d->player != player
+                    || d->generation != generation
+                    || d->sessionId != sessionId)
+                    return;
+                publishState(PlaybackBackendState::Playing);
+            }
+            break;
+        default:
+            break;
+        }
         samplePositionAndDuration();
         return;
     }
@@ -456,7 +504,8 @@ void VlcPlaybackBackend::consumeEventSnapshot(
         publishEnded();
         return;
     }
-    if (!snapshot.has(VlcStatePending)
+    if ((!snapshot.has(VlcStatePending)
+         && !snapshot.has(VlcBufferingPending))
         || d->terminalPublished)
     {
         return;
@@ -481,8 +530,21 @@ void VlcPlaybackBackend::consumeEventSnapshot(
                 libvlc_free(rawDevice);
             }
         }
-        publishBuffering(100);
-        publishState(PlaybackBackendState::Playing);
+        // A cache-only snapshot retains the last true transport state.
+        // Restore Playing when buffering completes even if VLC emits no new
+        // Playing event; Paused/Stopped below must never be resumed by cache.
+        if (!snapshot.has(VlcBufferingPending))
+        {
+            publishBuffering(100);
+        }
+        if (!isCurrentSnapshot())
+        {
+            return;
+        }
+        publishState(snapshot.has(VlcBufferingPending)
+                             && snapshot.bufferingPercent < 100
+                         ? PlaybackBackendState::Buffering
+                         : PlaybackBackendState::Playing);
         break;
     case VlcEventState::Paused:
         publishState(PlaybackBackendState::Paused);
@@ -611,7 +673,10 @@ void VlcPlaybackBackend::releasePlayer()
     }
     if (d->player)
     {
-        libvlc_media_player_stop(d->player);
+        if (d->state != PlaybackBackendState::Ended)
+        {
+            libvlc_media_player_stop(d->player);
+        }
         libvlc_media_player_release(d->player);
         d->player = nullptr;
     }
@@ -623,6 +688,7 @@ void VlcPlaybackBackend::releasePlayer()
     d->state = PlaybackBackendState::Idle;
     d->terminalPublished = false;
     d->errorPublished = false;
+    d->playRequested = false;
     d->bufferingPercent = -1;
     d->lastPositionMs = -1;
     d->lastDurationMs = -1;
@@ -668,6 +734,7 @@ void VlcPlaybackBackend::publishEnded()
     }
     const quint64 sessionId = d->sessionId;
     d->terminalPublished = true;
+    d->playRequested = false;
     d->timer->stop();
     publishState(PlaybackBackendState::Ended);
     emit mediaEnded(sessionId);
@@ -685,7 +752,20 @@ void VlcPlaybackBackend::publishState(
     const bool changed = d->state != state;
     d->state = state;
 
-    if (state == PlaybackBackendState::Playing)
+    if (d->deliveryMode == Impl::DeliveryMode::EventDriven)
+    {
+        if (d->playRequested && !d->terminalPublished)
+        {
+            d->timer->setInterval(500);
+            if (!d->timer->isActive())
+                d->timer->start();
+        }
+        else
+        {
+            d->timer->stop();
+        }
+    }
+    else if (state == PlaybackBackendState::Playing)
     {
         d->timer->setInterval(
             d->deliveryMode == Impl::DeliveryMode::EventDriven
@@ -696,10 +776,8 @@ void VlcPlaybackBackend::publishState(
             d->timer->start();
         }
     }
-    else if (d->deliveryMode
-                 == Impl::DeliveryMode::PollingFallback
-             && (state == PlaybackBackendState::Opening
-                 || state == PlaybackBackendState::Buffering))
+    else if (state == PlaybackBackendState::Opening
+             || state == PlaybackBackendState::Buffering)
     {
         d->timer->setInterval(500);
         if (!d->timer->isActive())
@@ -729,6 +807,7 @@ void VlcPlaybackBackend::publishError(
     const quint64 sessionId = d->sessionId;
     d->errorPublished = true;
     d->terminalPublished = true;
+    d->playRequested = false;
     d->timer->stop();
     publishState(PlaybackBackendState::Failed);
     emit errorOccurred(

@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QRandomGenerator>
+#include <QTimer>
 #include <QtGlobal>
 
 namespace
@@ -141,6 +142,9 @@ PlaybackCoordinator::PlaybackCoordinator(
     qRegisterMetaType<PlaybackRecoverySnapshot>();
 
     connectDependencies();
+    m_adaptiveBufferTimer = new QTimer(this);
+    m_adaptiveBufferTimer->setSingleShot(true);
+    connect(m_adaptiveBufferTimer, &QTimer::timeout, this, &PlaybackCoordinator::downgradeForBuffering);
     m_backend->setVolume(m_snapshot.volume);
     m_backend->setMuted(m_snapshot.muted);
 }
@@ -166,6 +170,12 @@ PlaybackCoordinator::~PlaybackCoordinator()
 PlaybackSnapshot PlaybackCoordinator::snapshot() const
 {
     return m_snapshot;
+}
+bool PlaybackCoordinator::isPlaybackRequested() const { return m_transportIntent == TransportIntent::Play; }
+void PlaybackCoordinator::noteControlIntent()
+{
+    ++m_snapshot.controlRevision;
+    emit controlIntentChanged(m_snapshot.controlRevision);
 }
 
 PlaybackQueueSnapshot PlaybackCoordinator::queueSnapshot() const
@@ -258,6 +268,7 @@ void PlaybackCoordinator::replaceQueue(
     const QVector<PlaybackQueueItem>& items,
     int currentIndex)
 {
+    noteControlIntent();
     cancelAudioOutputReopen(
         QStringLiteral("播放队列已被替换。"));
     m_snapshotPublishingSuspended = true;
@@ -286,6 +297,7 @@ void PlaybackCoordinator::replaceQueue(
 
 void PlaybackCoordinator::clearQueue()
 {
+    noteControlIntent();
     cancelAudioOutputReopen(
         QStringLiteral("播放队列已清空。"));
     m_snapshotPublishingSuspended = true;
@@ -300,8 +312,36 @@ void PlaybackCoordinator::clearQueue()
     publishSnapshot();
 }
 
+void PlaybackCoordinator::restoreQueue(const QVector<PlaybackQueueItem>& items,
+                                       int currentIndex, qint64 positionMs)
+{
+    noteControlIntent();
+    cancelAudioOutputReopen(QStringLiteral("正在恢复播放队列。"));
+    m_snapshotPublishingSuspended = true;
+    cancelRecovery();
+    invalidateSession();
+    m_backend->stop();
+    m_queue.setItems(items, currentIndex);
+    resetMediaState();
+    syncQueueSnapshot();
+    m_transportIntent = TransportIntent::Pause;
+    if (m_queue.hasCurrent()) {
+        m_snapshot.durationMs = qMax<qint64>(0, m_queue.currentItem()->durationMs);
+        m_restoredPositionMs = qMax<qint64>(0, positionMs);
+        if (m_snapshot.durationMs > 0)
+            m_restoredPositionMs = qMin(m_restoredPositionMs, m_snapshot.durationMs);
+        m_snapshot.positionMs = m_restoredPositionMs;
+        m_snapshot.status = PlaybackStatus::Paused;
+    }
+    m_snapshotPublishingSuspended = false;
+    publishQueueSnapshot();
+    if (m_queue.hasCurrent()) publishCurrentItem();
+    publishSnapshot();
+}
+
 void PlaybackCoordinator::play()
 {
+    noteControlIntent();
     if (m_audioOutputReopenActive)
     {
         m_audioOutputRestoreIntent = TransportIntent::Play;
@@ -330,7 +370,8 @@ void PlaybackCoordinator::play()
             publishSnapshot();
             return;
         }
-        beginCurrentResolution(m_transportIntent);
+        const qint64 resumePosition = m_restoredPositionMs;
+        beginCurrentResolution(m_transportIntent, false, resumePosition);
         return;
     }
 
@@ -339,6 +380,8 @@ void PlaybackCoordinator::play()
 
 void PlaybackCoordinator::pause()
 {
+    m_adaptiveBufferTimer->stop();
+    noteControlIntent();
     if (m_audioOutputReopenActive)
     {
         m_audioOutputRestoreIntent = TransportIntent::Pause;
@@ -377,6 +420,11 @@ void PlaybackCoordinator::pause()
 
 void PlaybackCoordinator::stop()
 {
+    m_restoredPositionMs = -1;
+    m_adaptiveBufferTimer->stop();
+    m_adaptiveSeekGuard.invalidate();
+    m_adaptiveResumePositionMs = -1;
+    noteControlIntent();
     cancelAudioOutputReopen(
         QStringLiteral("播放已停止。"));
     if (!ensureCurrentMedia(QStringLiteral("停止")))
@@ -390,6 +438,7 @@ void PlaybackCoordinator::stop()
     if (!m_activeMediaValid)
     {
         invalidateSession();
+        m_snapshot.positionMs = 0;
         m_snapshot.status = PlaybackStatus::Stopped;
         publishSnapshot();
         return;
@@ -419,6 +468,7 @@ void PlaybackCoordinator::togglePlayback()
 
 void PlaybackCoordinator::previous()
 {
+    noteControlIntent();
     if (!ensureCurrentMedia(QStringLiteral("切换到上一首")))
     {
         return;
@@ -431,6 +481,7 @@ void PlaybackCoordinator::previous()
 
 void PlaybackCoordinator::next()
 {
+    noteControlIntent();
     if (!ensureCurrentMedia(QStringLiteral("切换到下一首")))
     {
         return;
@@ -452,6 +503,7 @@ void PlaybackCoordinator::next()
 
 void PlaybackCoordinator::playIndex(int index)
 {
+    noteControlIntent();
     selectIndex(index, TransportIntent::Play);
 }
 
@@ -473,6 +525,7 @@ void PlaybackCoordinator::cyclePlaybackMode()
 
 void PlaybackCoordinator::setPlaybackMode(PlaybackMode mode)
 {
+    noteControlIntent();
     if (m_snapshot.mode == mode)
     {
         return;
@@ -492,8 +545,28 @@ void PlaybackCoordinator::setPlaybackMode(PlaybackMode mode)
 
 void PlaybackCoordinator::seekTo(qint64 positionMs)
 {
+    m_adaptiveBufferTimer->stop();
+    m_adaptiveSeekGuard.invalidate();
+    m_adaptiveHasPlayed = false;
+    noteControlIntent();
     if (!ensureCurrentMedia(QStringLiteral("跳转")))
     {
+        return;
+    }
+    if (m_restoredPositionMs >= 0) {
+        m_restoredPositionMs = qBound<qint64>(0, positionMs,
+            m_snapshot.durationMs > 0 ? m_snapshot.durationMs : qMax<qint64>(0, positionMs));
+        m_snapshot.positionMs = m_restoredPositionMs;
+        m_snapshot.seeking = false;
+        publishSnapshot();
+        return;
+    }
+    if (m_adaptiveResumePositionMs >= 0)
+    {
+        m_adaptiveResumePositionMs = qBound<qint64>(0, positionMs,
+            m_snapshot.durationMs > 0 ? m_snapshot.durationMs : qMax<qint64>(0, positionMs));
+        m_snapshot.positionMs = m_adaptiveResumePositionMs;
+        publishSnapshot();
         return;
     }
     if (!m_activeMediaValid)
@@ -510,6 +583,7 @@ void PlaybackCoordinator::seekTo(qint64 positionMs)
             : qMax<qint64>(0, positionMs);
     m_snapshot.positionMs =
         qBound<qint64>(0, positionMs, upperBound);
+    m_snapshot.seeking = false;
     m_snapshot.errorText.clear();
     m_backend->seek(m_snapshot.positionMs);
     publishSnapshot();
@@ -530,8 +604,30 @@ void PlaybackCoordinator::seekRatio(qreal ratio)
     seekTo(qRound64(m_snapshot.durationMs * boundedRatio));
 }
 
+void PlaybackCoordinator::previewSeekRatio(qreal ratio)
+{
+    m_adaptiveBufferTimer->stop();
+    if (m_snapshot.durationMs <= 0 || !m_activeMediaValid)
+    {
+        return;
+    }
+
+    const qreal boundedRatio = qBound<qreal>(0.0, ratio, 1.0);
+    const qint64 positionMs =
+        qRound64(m_snapshot.durationMs * boundedRatio);
+    if (m_snapshot.seeking && m_snapshot.positionMs == positionMs)
+    {
+        return;
+    }
+    m_snapshot.positionMs = positionMs;
+    m_snapshot.seeking = true;
+    m_snapshot.errorText.clear();
+    publishSnapshot();
+}
+
 void PlaybackCoordinator::setVolume(int volume)
 {
+    noteControlIntent();
     m_snapshot.volume = qBound(0, volume, 100);
     m_backend->setVolume(m_snapshot.volume);
     publishSnapshot();
@@ -539,6 +635,7 @@ void PlaybackCoordinator::setVolume(int volume)
 
 void PlaybackCoordinator::setMuted(bool muted)
 {
+    noteControlIntent();
     if (m_snapshot.muted == muted)
     {
         return;
@@ -648,7 +745,8 @@ void PlaybackCoordinator::connectDependencies()
 
 void PlaybackCoordinator::beginCurrentResolution(
     TransportIntent intent,
-    bool recoveryAttempt)
+    bool recoveryAttempt,
+    qint64 adaptiveResumePositionMs)
 {
     if (!m_queue.hasCurrent())
     {
@@ -670,6 +768,8 @@ void PlaybackCoordinator::beginCurrentResolution(
     m_backend->stop();
     m_transportIntent = intent;
     resetMediaState();
+    m_adaptiveResumePositionMs = adaptiveResumePositionMs;
+    if (adaptiveResumePositionMs >= 0) m_snapshot.positionMs = adaptiveResumePositionMs;
     syncQueueSnapshot();
     if (recoveryAttempt)
     {
@@ -691,8 +791,63 @@ void PlaybackCoordinator::beginCurrentResolution(
     const PlaybackQueueItem* item = m_queue.currentItem();
     if (item)
     {
-        m_resolver->resolve(m_sessionId, *item);
+        m_resolver->resolve(m_sessionId, withNetworkHints(*item));
     }
+}
+
+bool PlaybackCoordinator::automaticPlayback() const
+{
+    const auto* item = m_queue.currentItem();
+    return item && !item->requestContextId.isEmpty() && !item->url.isLocalFile()
+        && (item->requestedQualityProfile.trimmed().isEmpty()
+            || item->requestedQualityProfile.trimmed().compare(QStringLiteral("auto"), Qt::CaseInsensitive) == 0);
+}
+
+PlaybackQueueItem PlaybackCoordinator::withNetworkHints(const PlaybackQueueItem& item)
+{
+    PlaybackQueueItem request = item;
+    if (item.requestContextId.isEmpty() || item.url.isLocalFile()) return request;
+    request.requestedQualityProfile = request.requestedQualityProfile.trimmed().toLower();
+    if (request.requestedQualityProfile.trimmed().isEmpty()) request.requestedQualityProfile = QStringLiteral("auto");
+    if (request.requestedQualityProfile != QStringLiteral("auto")) return request;
+    const auto network = m_networkStates.value(item.requestContextId);
+    request.networkHints.throughputKbps = network.sampleAge.isValid() && network.sampleAge.elapsed() < 60000
+        ? network.throughputKbps : 0;
+    request.networkHints.currentProfile = network.currentProfile;
+    request.networkHints.rebufferCount = network.rebufferCount;
+    request.networkHints.stableSeconds = static_cast<int>(qMin<qint64>(3600, network.stableMs / 1000));
+    return request;
+}
+
+void PlaybackCoordinator::considerAdaptiveBuffering()
+{
+    if (!automaticPlayback() || !m_activeMediaValid || m_transportIntent != TransportIntent::Play
+        || m_audioOutputReopenActive || m_recoveryController->snapshot().active
+        || m_snapshot.seeking || m_adaptiveResumePositionMs >= 0
+        || m_activeMedia.qualityProfile == QStringLiteral("speech-saver")) return;
+    m_networkStates[m_queue.currentItem()->requestContextId].stableMs = 0;
+    if (!m_adaptiveBufferTimer->isActive())
+    {
+        if (m_prefetcher) m_prefetcher->cancel();
+        m_plannedNextIndex = -1;
+        m_adaptiveBufferTimer->start(m_adaptiveHasPlayed ? 2000 : 8000);
+    }
+}
+
+void PlaybackCoordinator::downgradeForBuffering()
+{
+    if (!automaticPlayback() || !m_activeMediaValid || m_transportIntent != TransportIntent::Play
+        || m_audioOutputReopenActive || m_recoveryController->snapshot().active
+        || m_snapshot.seeking || m_adaptiveResumePositionMs >= 0
+        || (m_snapshot.status != PlaybackStatus::Buffering && m_snapshot.bufferedPercent >= 100)) return;
+    const QString profile = m_activeMedia.qualityProfile;
+    if (profile != QStringLiteral("balanced") && profile != QStringLiteral("data-saver")) return;
+    auto& network = m_networkStates[m_queue.currentItem()->requestContextId];
+    network.currentProfile = profile;
+    network.rebufferCount = 1;
+    network.stableMs = 0;
+    const qint64 resumePosition = m_snapshot.positionMs;
+    beginCurrentResolution(TransportIntent::Play, false, resumePosition);
 }
 
 void PlaybackCoordinator::selectIndex(
@@ -720,6 +875,11 @@ void PlaybackCoordinator::selectIndex(
 
 void PlaybackCoordinator::invalidateSession()
 {
+    m_restoredPositionMs = -1;
+    m_adaptiveBufferTimer->stop();
+    m_adaptiveSeekGuard.invalidate();
+    m_adaptiveResumePositionMs = -1;
+    m_adaptiveHasPlayed = false;
     const quint64 previousSession = m_sessionId;
     if (previousSession != 0)
     {
@@ -755,6 +915,7 @@ void PlaybackCoordinator::invalidateSession()
 void PlaybackCoordinator::resetMediaState()
 {
     m_snapshot.positionMs = 0;
+    m_snapshot.seeking = false;
     m_snapshot.durationMs =
         m_queue.currentItem()
             ? qMax<qint64>(
@@ -853,7 +1014,12 @@ int PlaybackCoordinator::randomIndex() const
 
 void PlaybackCoordinator::planNextTrackPrefetch()
 {
+    const auto* current = m_queue.currentItem();
+    const int measured = current ? m_networkStates.value(current->requestContextId).throughputKbps : 0;
+    const bool weakNetwork = automaticPlayback()
+        && (m_activeMedia.qualityProfile == QStringLiteral("speech-saver") || (measured > 0 && measured < 192));
     if (!m_prefetcher
+        || weakNetwork
         || m_queue.size() <= 1
         || m_snapshot.mode == PlaybackMode::RepeatOne)
     {
@@ -878,7 +1044,7 @@ void PlaybackCoordinator::planNextTrackPrefetch()
         return;
     }
     m_plannedNextIndex = candidate;
-    m_prefetcher->schedule(m_sessionId, *item);
+    m_prefetcher->schedule(m_sessionId, withNetworkHints(*item));
 }
 
 bool PlaybackCoordinator::beginRecovery(
@@ -1114,6 +1280,13 @@ void PlaybackCoordinator::openResolvedMedia(
     m_resolutionPending = false;
     m_activeMedia = media;
     m_activeMediaValid = true;
+    if (automaticPlayback())
+    {
+        auto& network = m_networkStates[m_queue.currentItem()->requestContextId];
+        if (network.currentProfile != media.qualityProfile) network.stableMs = 0;
+        network.currentProfile = media.qualityProfile;
+        network.rebufferCount = 0;
+    }
     if (media.durationMs > 0)
     {
         m_snapshot.durationMs = media.durationMs;
@@ -1162,6 +1335,20 @@ void PlaybackCoordinator::connectCacheGateway()
     {
         return;
     }
+    connect(m_cacheGateway, &MediaCacheGateway::playbackThroughputMeasured, this,
+        [this](quint64 sessionId, int kbps) {
+            if (!acceptsSession(sessionId) || !automaticPlayback() || kbps <= 0) return;
+            auto& network = m_networkStates[m_queue.currentItem()->requestContextId];
+            // Falling throughput takes effect immediately; recovery is deliberately smoothed.
+            network.throughputKbps = network.throughputKbps <= 0 || kbps < network.throughputKbps
+                ? kbps : (network.throughputKbps * 85 + kbps * 15) / 100;
+            network.sampleAge.restart();
+            if (kbps < 192 && m_prefetcher && m_plannedNextIndex >= 0)
+            {
+                m_prefetcher->cancel();
+                m_plannedNextIndex = -1;
+            }
+        });
     connect(m_cacheGateway,
             &MediaCacheGateway::leaseReady,
             this,
@@ -1278,12 +1465,14 @@ void PlaybackCoordinator::onMediaResolveFailed(
         return;
     }
 
-    if (error.code
-            == MediaResolveErrorCode::NetworkUnavailable
+    const PlaybackQueueItem* item = m_queue.currentItem();
+    const bool remoteContextUnavailable = item
+        && !item->requestContextId.isEmpty()
+        && error.code == MediaResolveErrorCode::AuthenticationRequired;
+    if ((error.code == MediaResolveErrorCode::NetworkUnavailable
+         || remoteContextUnavailable)
         && m_cacheGateway)
     {
-        const PlaybackQueueItem* item =
-            m_queue.currentItem();
         if (item)
         {
             PlayableMedia offlineTemplate;
@@ -1333,6 +1522,21 @@ void PlaybackCoordinator::onBackendStateChanged(
     {
         return;
     }
+    if (state == PlaybackBackendState::Playing)
+    {
+        m_adaptiveBufferTimer->stop();
+        m_adaptiveHasPlayed = true;
+        if (m_adaptiveResumePositionMs >= 0)
+        {
+            const qint64 target = m_adaptiveResumePositionMs;
+            m_adaptiveResumePositionMs = -1;
+            m_adaptiveSeekTargetMs = target;
+            m_adaptiveSeekGuard.start();
+            m_backend->seek(target);
+        }
+    }
+    else if (state == PlaybackBackendState::Buffering) considerAdaptiveBuffering();
+    else m_adaptiveBufferTimer->stop();
 
     if (m_audioOutputReopenActive
         && sessionId == m_audioOutputSessionId)
@@ -1430,8 +1634,21 @@ void PlaybackCoordinator::onBackendPositionChanged(
     {
         return;
     }
+    if (m_snapshot.seeking || m_adaptiveResumePositionMs >= 0)
+    {
+        return;
+    }
 
     const qint64 normalized = qMax<qint64>(0, positionMs);
+    if (m_adaptiveSeekGuard.isValid())
+    {
+        // VLC can report positions from its opening-at-zero phase after an asynchronous seek.
+        if (m_adaptiveSeekGuard.elapsed() < 5000 && normalized < m_adaptiveSeekTargetMs - 1500) return;
+        m_adaptiveSeekGuard.invalidate();
+    }
+    const qint64 delta = normalized - m_snapshot.positionMs;
+    if (automaticPlayback() && m_snapshot.status == PlaybackStatus::Playing && delta > 0 && delta <= 2000)
+        m_networkStates[m_queue.currentItem()->requestContextId].stableMs += delta;
     if (m_snapshot.positionMs == normalized
         && !m_recoveryAwaitingPosition)
     {
@@ -1477,6 +1694,8 @@ void PlaybackCoordinator::onBackendBufferingChanged(
     }
 
     const int normalized = qBound(0, percent, 100);
+    if (normalized < 100) considerAdaptiveBuffering();
+    else m_adaptiveBufferTimer->stop();
     if (m_snapshot.bufferedPercent == normalized)
     {
         return;

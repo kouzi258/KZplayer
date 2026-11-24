@@ -1,0 +1,22 @@
+{
+  "date": "2026-10-13",
+  "feature": "Pet voice assistant toggle; headless voice plugin",
+  "testSuitesPassed": 7,
+  "testLog": "build/deepseek-voice-release-en/pet-voice-toggle-tests-20261013.txt",
+  "checks": [
+    "No IPluginWidget interface or voice navigation metadata",
+    "Real background DLL + pet integration for both start orders",
+    "Voice switch cancellation and pet-stop cancellation",
+    "Context-menu and settings synchronization",
+    "Preference persistence and no old-history replay",
+    "Headless/host-ownership guard"
+  ],
+  "package": {
+    "zip": "dist/DeepSeekVoice-QtMusic-Windows-x64-20261013.zip",
+    "sha256": "80b94fdb9f29f550fa9f30896c4378f508a79b88adf33afbd75b3514449768d3",
+    "files": 434,
+    "businessPlugins": 12,
+    "extractedVerification": "passed",
+    "readyDirectory": "D:\\workspace\\Qt\\QtMusic\\dist\\DeepSeekVoice-QtMusic-ready-20261013"
+  }
+}

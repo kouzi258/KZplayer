@@ -13,7 +13,8 @@ public:
     QList<PendingUserMutation> pending(
         const QString& accountId,
         int limit,
-        QString* errorMessage = nullptr) const;
+        QString* errorMessage = nullptr,
+        const QString& commandScope = {}) const;
     bool acknowledge(
         const QString& mutationId,
         qint64 revision,
@@ -21,6 +22,9 @@ public:
     qint64 cursor(const QString& accountId, QString* errorMessage = nullptr) const;
     int pendingCount(const QString& accountId, QString* errorMessage = nullptr) const;
     QList<SyncedInboxMessage> inbox(
+        const QString& accountId,
+        QString* errorMessage = nullptr) const;
+    QList<SyncedInboxMessage> archivedInbox(
         const QString& accountId,
         QString* errorMessage = nullptr) const;
     bool applyRemoteChanges(
@@ -84,6 +88,8 @@ public:
         QString* errorMessage = nullptr) const;
 
 private:
+    QList<SyncedInboxMessage> inboxByArchiveState(
+        const QString& accountId, bool archived, QString* errorMessage) const;
     QString m_databasePath;
 };
 

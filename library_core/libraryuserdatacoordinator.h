@@ -53,7 +53,8 @@ public:
         QString* errorMessage = nullptr);
     QList<PendingUserMutation> pendingMutations(
         int limit,
-        QString* errorMessage = nullptr) const;
+        QString* errorMessage = nullptr,
+        const QString& commandScope = {}) const;
     bool acknowledge(
         const QString& mutationId,
         qint64 revision,
@@ -61,6 +62,7 @@ public:
     qint64 cursor(QString* errorMessage = nullptr) const;
     int pendingCount(QString* errorMessage = nullptr) const;
     QList<SyncedInboxMessage> inbox(QString* errorMessage = nullptr) const;
+    QList<SyncedInboxMessage> archivedInbox(QString* errorMessage = nullptr) const;
     bool applyRemoteChanges(
         const QList<RemoteUserDataChange>& changes,
         qint64 cursorRevision,

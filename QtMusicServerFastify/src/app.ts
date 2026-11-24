@@ -7,7 +7,7 @@ import { DefaultMediaCatalog } from './catalog/mediaCatalog.js';
 import { MediaCatalogScanner } from './catalog/mediaCatalogScanner.js';
 import { SqliteMediaCatalogRepository } from './catalog/sqlite/sqliteMediaCatalogRepository.js';
 import { loadConfig } from './core/config.js';
-import { ok } from './core/envelope.js';
+import { healthRoutes } from './modules/health/healthRoutes.js';
 import { contextPlugin } from './plugins/contextPlugin.js';
 import { JsonFileStore } from './storage/jsonStore.js';
 import { MySqlStore } from './storage/mysql/mysqlStore.js';
@@ -28,6 +28,7 @@ import { SqliteRepresentationRepository } from './modules/representations/sqlite
 import { ExternalFfmpegAdapter } from './modules/representations/externalFfmpegAdapter.js';
 import { MediaRepresentation } from './modules/representations/mediaRepresentation.js';
 import { representationRoutes } from './modules/representations/representationRoutes.js';
+import { mvRoutes } from './modules/mv/mvRoutes.js';
 import type { TranscodeAdapter } from './modules/representations/transcodeAdapter.js';
 import { LegacyAccountRepository } from './modules/accounts/legacyAccountRepository.js';
 import { MySqlAccountRepository } from './modules/accounts/mysqlAccountRepository.js';
@@ -189,33 +190,17 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(requestAuthPlugin(sessions, devices));
   if (bootstrap) await app.register(bootstrapRoutes(bootstrap));
   await app.register(adminRoutes);
-  app.get('/health/live', {
-    config: { publicConnectionRoute: true }
-  }, async () => ok({ status: 'alive' }));
-  app.get('/health', {
-    config: { publicConnectionRoute: true }
-  }, async () => {
-    const storageReady = await store.health();
-    const catalogStatus = catalog.status();
-    const catalogReadable = Boolean(catalogStatus.lastScanAt);
-    const ready = storageReady && catalogReadable;
-    return ok({
-      status: ready ? 'ready' : 'degraded',
-      alive: true,
-      ready,
-      degraded: !ready,
-      dependencies: {
-        storage: storageReady ? 'ready' : 'unavailable',
-        catalog: catalogReadable ? 'ready' : 'unavailable'
-      }
-    });
-  });
+  await app.register(healthRoutes({
+    storageReady: () => store.health(),
+    catalogReadable: () => Boolean(catalog.status().lastScanAt)
+  }));
   await app.register(connectionRoutes);
   await app.register(sessionRoutes);
   await app.register(syncRoutes);
   await app.register(catalogRoutes);
   await app.register(mediaRoutes);
   await app.register(representationRoutes);
+  await app.register(mvRoutes);
   await app.register(uploadRoutes);
   await app.register(inboxRoutes);
   await app.register(themeRoutes);

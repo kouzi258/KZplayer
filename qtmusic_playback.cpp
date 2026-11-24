@@ -14,6 +14,8 @@
 #include "library_core/librarycore.h"
 #include "library_core/libraryprojectionadapter.h"
 #include "library_core/libraryuserdatacoordinator.h"
+#include "playback_state/playbacksessionruntime.h"
+#include "widgets/playbackpreferencesdialog.h"
 
 #include <QDebug>
 #include <QDir>
@@ -126,6 +128,15 @@ void QtMusic::initPlayer()
     });
 
     initImmersivePlaybackPage();
+    connect(volumeTool, &VolumeTool::playbackPreferencesRequested, this, [this] {
+        if (!playbackSessionRuntime) return;
+        PlaybackPreferencesDialog dialog(playbackSessionRuntime->preferences(),
+                                         playbackSessionRuntime->isWritable(), this);
+        if (dialog.exec() != QDialog::Accepted) return;
+        QString error;
+        if (!playbackSessionRuntime->setPreferences(dialog.preferences(), &error))
+            QMessageBox::warning(this, QStringLiteral("无法保存播放偏好"), error);
+    });
     connect(audioAnalysisRuntime->bus(),
             &AudioAnalysis::AudioAnalysisBus::frameReady,
             immersivePlaybackPage,
@@ -177,6 +188,14 @@ void QtMusic::initImmersivePlaybackPage()
             &ImmersivePlaybackPage::seekRequested,
             playbackCoordinator,
             &PlaybackCoordinator::seekRatio);
+    connect(immersivePlaybackPage,
+            &ImmersivePlaybackPage::lyricSeekRequested,
+            playbackCoordinator,
+            &PlaybackCoordinator::seekTo);
+    connect(immersivePlaybackPage,
+            &ImmersivePlaybackPage::seekPreviewRequested,
+            playbackCoordinator,
+            &PlaybackCoordinator::previewSeekRatio);
     connect(immersivePlaybackPage,
             &ImmersivePlaybackPage::volumeRequested,
             this,
@@ -238,19 +257,20 @@ void QtMusic::updateImmersiveLyrics(qint64 positionMs)
     ImmersiveLyricsSnapshot lyrics;
     const int currentIndex =
         lyricsTimeline.currentLineIndex(positionMs);
-    lyrics.hasLyrics = currentIndex >= 0;
+    lyrics.hasLyrics = !lyricsTimeline.isEmpty();
     if (lyrics.hasLyrics)
     {
-        lyrics.previousLines = {
-            lyricsTimeline.lineAt(currentIndex - 2),
-            lyricsTimeline.lineAt(currentIndex - 1)
-        };
-        lyrics.currentLine =
-            lyricsTimeline.lineAt(currentIndex);
-        lyrics.nextLines = {
-            lyricsTimeline.lineAt(currentIndex + 1),
-            lyricsTimeline.lineAt(currentIndex + 2)
-        };
+        lyrics.currentTimeMs = lyricsTimeline.timeAt(currentIndex);
+        lyrics.previousLines = {lyricsTimeline.lineAt(currentIndex - 2),
+                                lyricsTimeline.lineAt(currentIndex - 1)};
+        lyrics.currentLine = lyricsTimeline.lineAt(currentIndex);
+        lyrics.nextLines = {lyricsTimeline.lineAt(currentIndex + 1),
+                            lyricsTimeline.lineAt(currentIndex + 2)};
+        lyrics.lineTimes = {lyricsTimeline.timeAt(currentIndex - 2),
+                            lyricsTimeline.timeAt(currentIndex - 1),
+                            lyricsTimeline.timeAt(currentIndex),
+                            lyricsTimeline.timeAt(currentIndex + 1),
+                            lyricsTimeline.timeAt(currentIndex + 2)};
     }
     immersivePlaybackPage->renderLyrics(lyrics);
 }
@@ -422,7 +442,15 @@ void QtMusic::onPlaylistPlayRequested(const QList<PlaylistSong>& songs, int inde
                 || (!songUrl.isEmpty()
                     && localMusic.getMusicUrl() == songUrl))
             {
-                item = PlaybackQueueMapper::fromMusic(localMusic);
+                const PlaybackQueueItem projected =
+                    PlaybackQueueMapper::fromMusic(localMusic);
+                // A local file is the preferred playable representation. A remote
+                // projection must retain the playlist's server request context so
+                // authentication and offline-cache fallback keep working.
+                if (projected.url.isLocalFile())
+                {
+                    item = projected;
+                }
                 break;
             }
         }
@@ -456,6 +484,12 @@ void QtMusic::setPlayerVolume(int volume)
 void QtMusic::onPlaybackSnapshotChanged(
     const PlaybackSnapshot& snapshot)
 {
+    volumeTool->renderPlaybackVolume(snapshot.volume, snapshot.muted);
+    if (!snapshot.hasCurrent) m_resumeNeedsHistory = false;
+    if (m_resumeNeedsHistory && snapshot.status == PlaybackStatus::Playing) {
+        m_resumeNeedsHistory = false;
+        onPlaybackCurrentItemChanged(snapshot.currentItem);
+    }
     if (immersivePlaybackPage)
     {
         immersivePlaybackPage->renderPlayback(snapshot);
@@ -496,6 +530,8 @@ void QtMusic::onPlaybackSnapshotChanged(
     {
         ui->musicName->setText(QStringLiteral("未在播放"));
         ui->musicSinger->setText(QStringLiteral("选择一首音乐"));
+        ui->musicName->setToolTip({});
+        ui->musicSinger->setToolTip({});
         ui->musicCover->setPixmap(QPixmap());
         if (immersivePlaybackPage)
         {
@@ -514,6 +550,7 @@ void QtMusic::onPlaybackSnapshotChanged(
 void QtMusic::onPlaybackCurrentItemChanged(
     const PlaybackQueueItem& item)
 {
+    m_resumeNeedsHistory = m_restoringPlayback;
     ui->musicName->setText(
         item.title.isEmpty()
             ? QStringLiteral("未知歌曲")
@@ -522,6 +559,8 @@ void QtMusic::onPlaybackCurrentItemChanged(
         item.artist.isEmpty()
             ? QStringLiteral("未知歌手")
             : item.artist);
+    ui->musicName->setToolTip(ui->musicName->text());
+    ui->musicSinger->setToolTip(ui->musicSinger->text());
     lyricsTimeline.clear();
 
     const QString fallbackCover = QStringLiteral(":/images/rec/001.png");
@@ -549,7 +588,7 @@ void QtMusic::onPlaybackCurrentItemChanged(
         currentPage->setMusicImage(cover);
     }
 
-    if (libraryCore && libraryCore->isReady()
+    if (!m_restoringPlayback && libraryCore && libraryCore->isReady()
         && !item.musicId.isEmpty()
         && !item.libraryEntryId.isEmpty())
     {
@@ -568,7 +607,8 @@ void QtMusic::onPlaybackCurrentItemChanged(
         const bool recorded = libraryUserDataCoordinator
             ? libraryUserDataCoordinator->recordPlayback(record, &error)
             : libraryCore->recordPlayback(record, &error);
-        if (recorded)
+        if (recorded
+            && ui->stackedWidget->currentWidget() == ui->recentPage)
         {
             QString projectionError;
             recentMusicList = LibraryProjectionAdapter::toMusicList(
@@ -587,21 +627,18 @@ void QtMusic::onPlaybackCurrentItemChanged(
             qWarning() << "Unable to record LibraryCore playback:" << error;
         }
     }
-    else
+    else if (!m_restoringPlayback)
     {
         playbackHistory.record(item,
                                &recentMusicList,
                                ui->recentPage);
     }
 
-    if (item.url.isLocalFile())
-    {
-        const QFileInfo info(item.url.toLocalFile());
-        const QString lrcPath =
-            QDir(info.absolutePath()).filePath(
-                info.completeBaseName() + QStringLiteral(".lrc"));
-        lyricsTimeline.parseFile(lrcPath);
-    }
+    const QString lrcPath = LyricsTimeline::findLocalFile(
+        item.url.isLocalFile() ? item.url.toLocalFile() : QString(),
+        item.lyricUrl, item.title, item.artist);
+    if (!lrcPath.isEmpty()) lyricsTimeline.parseFile(lrcPath);
+    updateImmersiveLyrics(0);
 }
 
 

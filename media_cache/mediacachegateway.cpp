@@ -155,6 +155,13 @@ void MediaCacheGateway::start(
             this,
             &MediaCacheGateway::onWorkerDiagnosticsChanged,
             Qt::QueuedConnection);
+    connect(m_worker, &MediaCacheWorker::playbackThroughputMeasured, this,
+        [this](const QString& cacheKey, int kbps) {
+            // Downloads/prefetches have no active playback lease and cannot affect selection.
+            const auto sessions = m_activeSessions;
+            for (auto it = sessions.cbegin(); it != sessions.cend(); ++it)
+                if (it.value() == cacheKey) emit playbackThroughputMeasured(it.key(), kbps);
+        }, Qt::QueuedConnection);
 
     m_state = State::Starting;
     m_thread->start();

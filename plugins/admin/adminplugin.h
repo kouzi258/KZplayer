@@ -47,14 +47,18 @@ public:
 
 private:
     void render();
+    bool canManage() const;
 
     IBasePlugin* m_core = nullptr;
     QPointer<AdminPage> m_page;
     QPointer<QObject> m_serviceObject;
     QPointer<QObject> m_tagServiceObject;
+    QPointer<QObject> m_observationContext;
     IServerAdministrationService* m_service = nullptr;
     IMusicTagService* m_tagService = nullptr;
     bool m_started = false;
+    bool m_statusRequested = false;
+    bool m_tagsRequested = false;
 };
 
 #endif // ADMINPLUGIN_H

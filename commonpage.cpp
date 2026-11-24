@@ -1,3 +1,4 @@
+#include "widgets/pageinsets.h"
 #include "commonpage.h"
 
 #include "listitembox.h"
@@ -22,6 +23,7 @@
 #include <QSizePolicy>
 #include <QVBoxLayout>
 #include <QVariant>
+#include <QResizeEvent>
 
 CommonPage::CommonPage(QWidget* parent)
     : ThemeAwareWidget(parent)
@@ -33,12 +35,15 @@ CommonPage::CommonPage(QWidget* parent)
     , m_favoriteFilter(new QComboBox(this))
     , pageType(LOCAL_PAGE)
 {
+    setObjectName(QStringLiteral("commonLibraryPage"));
     setProperty("surfaceRole", QStringLiteral("window"));
     setAutoFillBackground(true);
 
+    m_titleLabel->setObjectName(QStringLiteral("libraryPageTitle"));
     m_titleLabel->setProperty("textRole", QStringLiteral("title"));
     m_titleLabel->setText(QStringLiteral("音乐"));
-    m_coverLabel->setFixedSize(88, 88);
+    m_coverLabel->setObjectName(QStringLiteral("libraryPageCover"));
+    m_coverLabel->setFixedSize(104, 104);
     m_coverLabel->setAlignment(Qt::AlignCenter);
     m_coverLabel->setText(QStringLiteral("封面"));
     m_coverLabel->setProperty("surfaceRole", QStringLiteral("elevated"));
@@ -53,16 +58,28 @@ CommonPage::CommonPage(QWidget* parent)
     m_playAllButton->setSizePolicy(
         QSizePolicy::Minimum,
         QSizePolicy::Fixed);
+    m_playAllButton->setProperty("primary", true);
+    m_playAllButton->setEnabled(false);
+    m_extractAudioButton->setProperty("quietAction", true);
     m_extractAudioButton->setMinimumHeight(34);
     m_favoriteFilter->addItem(QStringLiteral("全部"));
     m_favoriteFilter->addItem(QStringLiteral("本地来源"));
     m_favoriteFilter->addItem(QStringLiteral("服务器来源"));
     m_favoriteFilter->setVisible(false);
 
-    auto* actionLayout = new QHBoxLayout;
-    actionLayout->setSpacing(10);
+    auto* pageHeader = new QFrame(this);
+    pageHeader->setObjectName(QStringLiteral("libraryPageHeader"));
+    pageHeader->setProperty("pageHeader", true);
+    auto* actionLayout = new QHBoxLayout(pageHeader);
+    actionLayout->setContentsMargins(0, 0, 0, 16);
+    actionLayout->setSpacing(24);
+    m_coverLabel->hide();
     actionLayout->addWidget(m_coverLabel);
     auto* titleLayout = new QVBoxLayout;
+    titleLayout->setSpacing(14);
+    auto* eyebrow = new QLabel(tr("你的音乐收藏"), this);
+    eyebrow->setProperty("textRole", QStringLiteral("eyebrow"));
+    titleLayout->addWidget(eyebrow);
     titleLayout->addWidget(m_titleLabel);
     auto* buttonLayout = new QHBoxLayout;
     buttonLayout->addWidget(m_playAllButton);
@@ -73,32 +90,60 @@ CommonPage::CommonPage(QWidget* parent)
     titleLayout->addStretch(1);
     actionLayout->addLayout(titleLayout, 1);
 
-    auto* columnHeader = new QHBoxLayout;
-    columnHeader->setContentsMargins(14, 0, 14, 0);
+    auto* columnHeaderFrame = new QFrame(this);
+    columnHeaderFrame->setObjectName(QStringLiteral("libraryColumnHeader"));
+    auto* columnHeader = new QHBoxLayout(columnHeaderFrame);
+    columnHeader->setContentsMargins(16, 0, 12, 0);
+    columnHeader->setSpacing(8);
     auto* nameHeader = new QLabel(QStringLiteral("歌曲"));
     auto* artistHeader = new QLabel(QStringLiteral("歌手"));
     auto* albumHeader = new QLabel(QStringLiteral("专辑"));
+    m_albumHeader = albumHeader;
     nameHeader->setProperty("textRole", QStringLiteral("secondary"));
     artistHeader->setProperty("textRole", QStringLiteral("secondary"));
     albumHeader->setProperty("textRole", QStringLiteral("secondary"));
-    nameHeader->setFixedWidth(340);
-    artistHeader->setFixedWidth(180);
-    columnHeader->addWidget(nameHeader);
-    columnHeader->addWidget(artistHeader);
-    columnHeader->addWidget(albumHeader, 1);
-    columnHeader->addSpacing(140);
+    nameHeader->setProperty("columnHeader", true);
+    artistHeader->setProperty("columnHeader", true);
+    albumHeader->setProperty("columnHeader", true);
+    columnHeader->addWidget(nameHeader, 3);
+    columnHeader->addWidget(artistHeader, 2);
+    columnHeader->addWidget(albumHeader, 2);
+    auto* actionsHeader = new QWidget;
+    actionsHeader->setFixedWidth(148);
+    columnHeader->addWidget(actionsHeader);
 
     m_musicListWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_musicListWidget->setObjectName(QStringLiteral("libraryMusicList"));
     m_musicListWidget->setFrameShape(QFrame::NoFrame);
-    m_musicListWidget->setAlternatingRowColors(true);
-    m_musicListWidget->setSpacing(1);
+    m_musicListWidget->setAlternatingRowColors(false);
+    m_musicListWidget->setSpacing(0);
+    m_musicListWidget->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_musicListWidget->setResizeMode(QListView::Adjust);
+    m_musicListWidget->viewport()->installEventFilter(this);
+
+    auto* listPanel = new QFrame(this);
+    listPanel->setObjectName(QStringLiteral("libraryListPanel"));
+    auto* listPanelLayout = new QVBoxLayout(listPanel);
+    listPanelLayout->setContentsMargins(0, 0, 0, 0);
+    listPanelLayout->setSpacing(0);
+    listPanelLayout->addWidget(columnHeaderFrame);
+    m_emptyState = new QLabel(tr("把喜欢的音乐，留在这里\n\n导入音乐，或从音乐馆开始聆听。"), listPanel);
+    m_emptyState->setObjectName(QStringLiteral("libraryEmptyState"));
+    m_emptyState->setProperty("textRole", QStringLiteral("secondary"));
+    m_emptyState->setAlignment(Qt::AlignCenter);
+    m_emptyState->setWordWrap(true);
+    m_emptyState->setMinimumHeight(100);
+    listPanelLayout->addWidget(m_emptyState, 1);
+    m_musicListWidget->hide();
+    listPanelLayout->addWidget(m_musicListWidget, 1);
 
     auto* rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(24, 20, 24, 16);
-    rootLayout->setSpacing(12);
-    rootLayout->addLayout(actionLayout);
-    rootLayout->addLayout(columnHeader);
-    rootLayout->addWidget(m_musicListWidget, 1);
+    rootLayout->setContentsMargins(28, 24, 28, 24);
+    PageInsets::apply(this);
+    rootLayout->setSpacing(0);
+    rootLayout->addWidget(pageHeader);
+    rootLayout->addSpacing(16);
+    rootLayout->addWidget(listPanel, 1);
 
     connect(m_playAllButton, &QPushButton::clicked, this, [this]() {
         emit playAll(pageType);
@@ -120,6 +165,21 @@ CommonPage::CommonPage(QWidget* parent)
 }
 
 CommonPage::~CommonPage() = default;
+
+void CommonPage::resizeEvent(QResizeEvent* event)
+{
+    ThemeAwareWidget::resizeEvent(event);
+    const bool compact = width() < 760;
+    m_albumHeader->setVisible(m_musicListWidget->viewport()->width() >= 620);
+    m_coverLabel->setFixedSize(compact ? 80 : 104, compact ? 80 : 104);
+}
+
+bool CommonPage::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_musicListWidget->viewport() && event->type() == QEvent::Resize)
+        m_albumHeader->setVisible(static_cast<QResizeEvent*>(event)->size().width() >= 620);
+    return ThemeAwareWidget::eventFilter(watched, event);
+}
 
 void CommonPage::setMusicListType(PageType pageType)
 {
@@ -202,6 +262,8 @@ void CommonPage::reFresh(MusicList &musicList)
         }
 
         const QString itemMusicId = it->getMusicId();
+        listItemBox->setShowMvButton(m_mvAssets.contains(itemMusicId));
+        connect(listItemBox, &ListItemBox::mvRequested, this, [this, itemMusicId] { emit mvRequested(itemMusicId); });
         const QUrl itemDownloadUrl = QUrl(it->getDownloadUrl());
 
         if (pageType == ONLINE_PAGE)
@@ -222,7 +284,7 @@ void CommonPage::reFresh(MusicList &musicList)
         }
 
         auto* item = new QListWidgetItem(m_musicListWidget);
-        item->setSizeHint(QSize(listItemBox->sizeHint().width(), listItemBox->sizeHint().height()));
+        item->setSizeHint(QSize(0, listItemBox->sizeHint().height()));
         m_musicListWidget->setItemWidget(item, listItemBox);
 
         connect(listItemBox, &ListItemBox::setIsLike, this, [this, itemMusicId](bool isLike) {
@@ -249,7 +311,11 @@ void CommonPage::reFresh(MusicList &musicList)
         }
     }
 
-    repaint();
+    const bool empty = m_musicListWidget->count() == 0;
+    m_emptyState->setVisible(empty);
+    m_musicListWidget->setVisible(!empty);
+    m_playAllButton->setEnabled(!empty);
+    update();
 }
 
 MusicList CommonPage::visibleMusicList()

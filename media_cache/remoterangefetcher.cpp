@@ -7,6 +7,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QTimer>
 
 #include <utility>
 
@@ -102,7 +103,21 @@ void RemoteRangeFetcher::fetch(
         return;
     }
 
+    Context context;
+    context.request = request;
+    context.bytes.reserve(static_cast<qsizetype>(request.range.length()));
+    startRequest(std::move(context));
+}
+
+void RemoteRangeFetcher::startRequest(Context context)
+{
+    const RemoteRangeRequest request = context.request;
+    context.responseStart = request.range.start + context.bytes.size();
+    context.headersValidated = false;
+    context.responseRejected = false;
     QNetworkRequest networkRequest(request.originUrl);
+    // This is an inactivity timeout; a slow but progressing transfer remains alive.
+    networkRequest.setTransferTimeout(15000);
     networkRequest.setAttribute(
         QNetworkRequest::RedirectPolicyAttribute,
         request.requestContext.isValid()
@@ -111,10 +126,11 @@ void RemoteRangeFetcher::fetch(
     networkRequest.setHeader(
         QNetworkRequest::UserAgentHeader,
         QStringLiteral("QtMusic/1.0"));
+    networkRequest.setRawHeader(QByteArrayLiteral("Accept-Encoding"), QByteArrayLiteral("identity"));
     networkRequest.setRawHeader(
         QByteArrayLiteral("Range"),
         QByteArrayLiteral("bytes=")
-            + QByteArray::number(request.range.start)
+            + QByteArray::number(context.responseStart)
             + '-'
             + QByteArray::number(request.range.end));
     if (isStrongEtag(request.strongEtag))
@@ -134,10 +150,6 @@ void RemoteRangeFetcher::fetch(
         request.requestContext);
 
     QNetworkReply* reply = m_manager->get(networkRequest);
-    Context context;
-    context.request = request;
-    context.bytes.reserve(
-        static_cast<qsizetype>(request.range.length()));
     m_requests.insert(reply, std::move(context));
     PinnedRequestPolicy::attachTlsGuard(
         reply,
@@ -172,6 +184,9 @@ void RemoteRangeFetcher::fetch(
 
 void RemoteRangeFetcher::cancel(quint64 requestId)
 {
+    if (m_retries.remove(requestId))
+        emit fetchFailed(requestId, rangeError(RemoteRangeErrorCode::Cancelled,
+            QStringLiteral("远端分片请求已取消。"), false));
     const QList<QNetworkReply*> replies =
         m_requests.keys();
     for (QNetworkReply* reply : replies)
@@ -193,6 +208,11 @@ void RemoteRangeFetcher::cancel(quint64 requestId)
 
 void RemoteRangeFetcher::cancelAll()
 {
+    const auto pending = m_retries.keys();
+    m_retries.clear();
+    for (const quint64 requestId : pending)
+        emit fetchFailed(requestId, rangeError(RemoteRangeErrorCode::Cancelled,
+            QStringLiteral("远端分片请求已取消。"), false));
     const QList<QNetworkReply*> replies =
         m_requests.keys();
     for (QNetworkReply* reply : replies)
@@ -211,12 +231,26 @@ void RemoteRangeFetcher::readAvailable(
 {
     auto context = m_requests.find(reply);
     if (context == m_requests.end()
-        || context->forcedFailure)
+        || context->forcedFailure || context->responseRejected)
     {
         return;
     }
 
-    context->bytes.append(reply->readAll());
+    if (!validateHeaders(reply))
+    {
+        context = m_requests.find(reply);
+        if (context != m_requests.end() && !context->forcedFailure
+            && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() > 0)
+        {
+            context->responseRejected = true;
+            reply->abort();
+        }
+        return;
+    }
+    context = m_requests.find(reply);
+    if (context == m_requests.end()) return;
+    const QByteArray incoming = reply->readAll();
+    context->bytes.append(incoming);
     if (context->bytes.size()
         > context->request.range.length())
     {
@@ -227,7 +261,79 @@ void RemoteRangeFetcher::readAvailable(
                 "远端返回的分片超过请求范围。"),
             false);
         reply->abort();
+        return;
     }
+    if (!incoming.isEmpty())
+    {
+        const auto request = context->request;
+        const QByteArray bytes = context->bytes;
+        emit fetchProgress(request.requestId, request.range, bytes);
+    }
+}
+
+bool RemoteRangeFetcher::validateHeaders(QNetworkReply* reply)
+{
+    auto context = m_requests.find(reply);
+    if (context == m_requests.end() || context->forcedFailure) return false;
+    if (context->headersValidated) return true;
+    if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 206) return false;
+    const auto contentRange = HttpByteRange::parseContentRange(reply->rawHeader("Content-Range"));
+    RemoteRangeError failure;
+    bool invalid = false;
+    if (contentRange.kind != HttpContentRangeKind::Range
+        || contentRange.range.start != context->responseStart
+        || contentRange.range.end != context->request.range.end
+        || contentRange.totalSize != context->request.expectedTotalSize)
+    {
+        invalid = true;
+        failure = rangeError(RemoteRangeErrorCode::InvalidResponse,
+            QStringLiteral("远端分片响应范围不一致。"), false);
+    }
+    const QString etag = QString::fromLatin1(reply->rawHeader("ETag")).trimmed();
+    const QString modified = QString::fromLatin1(reply->rawHeader("Last-Modified")).trimmed();
+    if ((isStrongEtag(context->request.strongEtag) && !etag.isEmpty()
+         && etag != context->request.strongEtag.trimmed())
+        || (!isStrongEtag(context->request.strongEtag) && !modified.isEmpty()
+            && modified != context->request.lastModified.trimmed()))
+    {
+        invalid = true;
+        failure = rangeError(RemoteRangeErrorCode::OriginVersionChanged,
+            QStringLiteral("远端媒体版本已变化。"), false);
+    }
+    if (invalid)
+    {
+        context->forcedFailure = true;
+        context->forcedError = failure;
+        reply->abort();
+        return false;
+    }
+    context->headersValidated = true;
+    return true;
+}
+
+bool RemoteRangeFetcher::scheduleRetry(QNetworkReply* reply, const RemoteRangeError& error)
+{
+    auto found = m_requests.find(reply);
+    if (found == m_requests.end() || !error.recoverable
+        || error.code == RemoteRangeErrorCode::Cancelled || found->retryCount >= 3) return false;
+    Context context = *found;
+    // An unvalidated response never contributes bytes to the resumed range.
+    ++context.retryCount;
+    context.retrySerial = m_nextRetrySerial++;
+    const quint64 serial = context.retrySerial;
+    const quint64 requestId = context.request.requestId;
+    const int delays[] = {250, 750, 1500};
+    const int delay = delays[context.retryCount - 1];
+    m_requests.erase(found);
+    reply->deleteLater();
+    m_retries.insert(requestId, std::move(context));
+    QTimer::singleShot(delay, this, [this, requestId, serial]() {
+        const auto pending = m_retries.constFind(requestId);
+        if (pending == m_retries.cend() || pending->retrySerial != serial) return;
+        Context next = m_retries.take(requestId);
+        startRequest(std::move(next));
+    });
+    return true;
 }
 
 void RemoteRangeFetcher::finish(
@@ -255,27 +361,17 @@ void RemoteRangeFetcher::finish(
 
     const int status = reply->attribute(
         QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (reply->error() != QNetworkReply::NoError
-        || status != 206)
+    const bool completeRange = status == 206 && context.headersValidated
+        && context.bytes.size() == context.request.range.length();
+    if (status != 206 || (reply->error() != QNetworkReply::NoError && !completeRange))
     {
-        failAndDispose(
-            reply,
-            classifyFailure(reply, status));
+        const auto failure = classifyFailure(reply, status);
+        if (scheduleRetry(reply, failure)) return;
+        failAndDispose(reply, failure);
         return;
     }
 
-    const HttpContentRangeResult contentRange =
-        HttpByteRange::parseContentRange(
-            reply->rawHeader("Content-Range"));
-    if (contentRange.kind != HttpContentRangeKind::Range
-        || contentRange.range.start
-               != context.request.range.start
-        || contentRange.range.end
-               != context.request.range.end
-        || contentRange.totalSize
-               != context.request.expectedTotalSize
-        || context.bytes.size()
-               != context.request.range.length())
+    if (!completeRange)
     {
         failAndDispose(
             reply,
@@ -283,31 +379,6 @@ void RemoteRangeFetcher::finish(
                 RemoteRangeErrorCode::InvalidResponse,
                 QStringLiteral(
                     "远端分片响应范围不一致。"),
-                false));
-        return;
-    }
-
-    const QString responseEtag =
-        QString::fromLatin1(
-            reply->rawHeader("ETag")).trimmed();
-    const QString responseLastModified =
-        QString::fromLatin1(
-            reply->rawHeader("Last-Modified")).trimmed();
-    if ((isStrongEtag(context.request.strongEtag)
-         && !responseEtag.isEmpty()
-         && responseEtag
-                != context.request.strongEtag.trimmed())
-        || (!isStrongEtag(context.request.strongEtag)
-            && !responseLastModified.isEmpty()
-            && responseLastModified
-                   != context.request.lastModified.trimmed()))
-    {
-        failAndDispose(
-            reply,
-            rangeError(
-                RemoteRangeErrorCode::OriginVersionChanged,
-                QStringLiteral(
-                    "远端媒体版本已变化。"),
                 false));
         return;
     }
@@ -356,7 +427,7 @@ RemoteRangeError RemoteRangeFetcher::classifyFailure(
             QStringLiteral("服务器拒绝该字节范围。"),
             false);
     }
-    if (httpStatus >= 500)
+    if (httpStatus >= 500 || httpStatus == 408 || httpStatus == 429)
     {
         return rangeError(
             RemoteRangeErrorCode::ServerFailure,
@@ -370,6 +441,9 @@ RemoteRangeError RemoteRangeFetcher::classifyFailure(
                 "媒体版本变化或服务器忽略了条件范围。"),
             false);
     }
+    if (httpStatus >= 400)
+        return rangeError(RemoteRangeErrorCode::InvalidResponse,
+            QStringLiteral("服务器无法提供该媒体分片。"), false);
     if (isTransportUnavailable(reply->error()))
     {
         return rangeError(

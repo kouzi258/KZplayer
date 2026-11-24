@@ -3,6 +3,7 @@
 
 #include "interface/IMusicUploadService.h"
 #include "interface/IMusicTagService.h"
+#include "interface/AccountSyncTypes.h"
 
 #include <QHash>
 #include <QWidget>
@@ -10,6 +11,7 @@
 class QLabel;
 class QLineEdit;
 class QComboBox;
+class QTabBar;
 class QListWidget;
 class QPushButton;
 class QProgressBar;
@@ -23,6 +25,7 @@ public:
     explicit UploadModulePage(QWidget* parent = nullptr);
 
     void setPolicy(const MusicUploadPolicy& policy);
+    void renderAccount(const AccountSessionSnapshot& account);
     void setSelectedFile(const QString& filePath);
     bool submitSelectedFile(QString* validationError = nullptr);
     void renderTasks(const QList<MusicUploadSnapshot>& tasks);
@@ -33,6 +36,7 @@ public:
 
 signals:
     void backRequested();
+    void loginRequested();
     void uploadRequested(const QString& localPath);
     void cancelRequested(const QString& taskId);
     void tagSearchRequested(const QString& query);
@@ -66,6 +70,10 @@ private:
 
     MusicUploadPolicy m_policy;
     QLabel* m_policyLabel = nullptr;
+    QLabel* m_accountLabel = nullptr;
+    QPushButton* m_loginButton = nullptr;
+    QPushButton* m_chooseButton = nullptr;
+    QPushButton* m_openFolderButton = nullptr;
     QLabel* m_directoryLabel = nullptr;
     QLabel* m_validationLabel = nullptr;
     QLineEdit* m_fileEdit = nullptr;
@@ -74,6 +82,7 @@ private:
     QVBoxLayout* m_tasksLayout = nullptr;
     QLabel* m_emptyLabel = nullptr;
     QWidget* m_tagPanel = nullptr;
+    QTabBar* m_sections = nullptr;
     QComboBox* m_tagUpload = nullptr;
     QLineEdit* m_tagSearch = nullptr;
     QComboBox* m_tagMatches = nullptr;
@@ -83,6 +92,7 @@ private:
     QLabel* m_tagStatus = nullptr;
     QString m_selectedFile;
     QHash<QString, TaskWidgets> m_tasks;
+    bool m_canUpload = true;
 };
 
 #endif // UPLOADMODULEPAGE_H

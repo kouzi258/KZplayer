@@ -149,9 +149,10 @@ bool LibraryUserDataCoordinator::applyInboxState(
 
 QList<PendingUserMutation> LibraryUserDataCoordinator::pendingMutations(
     int limit,
-    QString* errorMessage) const
+    QString* errorMessage,
+    const QString& commandScope) const
 {
-    return m_store.pending(m_accountId, limit, errorMessage);
+    return m_store.pending(m_accountId, limit, errorMessage, commandScope);
 }
 
 bool LibraryUserDataCoordinator::acknowledge(
@@ -175,6 +176,11 @@ int LibraryUserDataCoordinator::pendingCount(QString* errorMessage) const
 QList<SyncedInboxMessage> LibraryUserDataCoordinator::inbox(QString* errorMessage) const
 {
     return m_store.inbox(m_accountId, errorMessage);
+}
+
+QList<SyncedInboxMessage> LibraryUserDataCoordinator::archivedInbox(QString* errorMessage) const
+{
+    return m_store.archivedInbox(m_accountId, errorMessage);
 }
 
 bool LibraryUserDataCoordinator::applyRemoteChanges(

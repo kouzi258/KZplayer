@@ -15,6 +15,11 @@ PluginManager* PluginAdminModel::pluginManager() const
     return m_manager;
 }
 
+void PluginAdminModel::setAdministrator(bool administrator)
+{
+    m_administrator = administrator;
+}
+
 PluginAdminModel::Snapshot PluginAdminModel::snapshot() const
 {
     Snapshot snapshot;
@@ -27,8 +32,11 @@ PluginAdminModel::Snapshot PluginAdminModel::snapshot() const
     const QList<PluginManager::PluginInfo> plugins = m_manager->knownPlugins();
     int started = 0;
     int failed = 0;
+    int visible = 0;
     for (const PluginManager::PluginInfo& plugin : plugins)
     {
+        if (!m_administrator && plugin.id == QStringLiteral("qt_music.admin")) continue;
+        ++visible;
         if (plugin.state == PluginManager::PluginState::Started) ++started;
         if (plugin.state == PluginManager::PluginState::Failed) ++failed;
 
@@ -68,7 +76,7 @@ PluginAdminModel::Snapshot PluginAdminModel::snapshot() const
     }
 
     snapshot.summaryText = QStringLiteral("已发现 %1 个插件，运行中 %2 个，失败 %3 个")
-        .arg(plugins.size())
+        .arg(visible)
         .arg(started)
         .arg(failed);
     return snapshot;
@@ -84,6 +92,11 @@ PluginAdminModel::ActionResult PluginAdminModel::run(Action action, const QStrin
     }
 
     const QString target = pluginIdOrFilePath.trimmed();
+    if (!m_administrator && target == QStringLiteral("qt_music.admin"))
+    {
+        result.errorMessage = QStringLiteral("当前账户无服务器管理权限");
+        return result;
+    }
     if (target.isEmpty())
     {
         result.errorMessage = action == Action::LoadFromFile

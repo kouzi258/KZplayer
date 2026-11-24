@@ -86,8 +86,10 @@ QString normalizedLanQuality(const QString& value)
     const QString normalized = value.trimmed().toLower();
     return normalized == QStringLiteral("high")
             || normalized == QStringLiteral("data-saver")
+            || normalized == QStringLiteral("original")
+            || normalized == QStringLiteral("auto")
         ? normalized
-        : QStringLiteral("original");
+        : QStringLiteral("auto");
 }
 }
 
@@ -242,7 +244,6 @@ QString lanPreferredQualityProfile()
 bool setLanPreferredQualityProfile(const QString& profile)
 {
     const QString normalized = normalizedLanQuality(profile);
-    qputenv("QtMusic_LAN_PREFERRED_QUALITY", normalized.toUtf8());
     QString path = loadedConfigPath();
     if (path.isEmpty())
     {
@@ -254,6 +255,8 @@ bool setLanPreferredQualityProfile(const QString& profile)
     settings.setValue(QStringLiteral("Lan/PreferredQualityProfile"),
                       normalized);
     settings.sync();
-    return settings.status() == QSettings::NoError;
+    if (settings.status() != QSettings::NoError) return false;
+    qputenv("QtMusic_LAN_PREFERRED_QUALITY", normalized.toUtf8());
+    return true;
 }
 }

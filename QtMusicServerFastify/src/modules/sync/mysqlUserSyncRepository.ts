@@ -8,6 +8,7 @@ import type {
   UserChange,
   UserMutation
 } from './syncTypes.js';
+import { mysqlLimit } from '../../storage/mysql/mysqlPagination.js';
 
 const TOMBSTONE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -134,7 +135,7 @@ export class MySqlUserSyncRepository implements UserSyncRepository {
               base_revision, payload, changed_at_ms
        FROM user_change_log WHERE user_id = ? AND revision > ?
        ORDER BY revision LIMIT ?`,
-      [userId, cursor, limit + 1]
+      [userId, cursor, mysqlLimit(limit + 1)]
     );
     const hasMore = rows.length > limit;
     const changes = rows.slice(0, limit).map(mapChange);

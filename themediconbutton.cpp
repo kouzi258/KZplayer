@@ -112,17 +112,31 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
             painter.setRenderHint(QPainter::Antialiasing);
 
             const QColor primary = applicationColor(
-                "qtMusicTheme.color.iconPrimary",
+                "qtMusicTheme.color.accent",
                 palette().color(QPalette::Highlight));
-            const QColor accent = applicationColor(
-                "qtMusicTheme.color.iconAccent",
-                palette().color(QPalette::LinkVisited));
+            const QColor accent = primary.darker(108);
             const bool primaryTransport =
                 property("primaryTransport").toBool();
-            const bool framed = !isFlat()
-                || property("playlistAddCoverButton").toBool();
+            const bool playlistAdd = property("playlistAddCoverButton").toBool();
+            const bool framed = (!isFlat() && !property("iconOnlyAction").toBool()) || playlistAdd;
             QColor fill = mixedColor(primary, accent, m_hoverProgress);
-            if (framed && !primaryTransport)
+            QColor outline = mixedColor(primary, accent, m_hoverProgress);
+            if (playlistAdd)
+            {
+                const QColor surface = applicationColor(
+                    "qtMusicTheme.color.panelBg",
+                    palette().color(QPalette::Base));
+                const QColor border = applicationColor(
+                    "qtMusicTheme.color.border",
+                    palette().color(QPalette::Mid));
+                fill = mixedColor(surface,
+                                  primary,
+                                  0.08 + 0.08 * m_hoverProgress);
+                outline = mixedColor(border,
+                                     primary,
+                                     0.45 + 0.25 * m_hoverProgress);
+            }
+            else if (framed && !primaryTransport)
             {
                 fill = mixedColor(
                     palette().color(QPalette::Button),
@@ -136,15 +150,15 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
                         ? 0.12 + 0.12 * m_hoverProgress
                         : 0.04 + 0.13 * m_hoverProgress);
             }
-            QColor outline = mixedColor(primary, accent, m_hoverProgress);
-            if (framed && !primaryTransport)
+            if (primaryTransport) { fill = primary; outline = primary; }
+            if (!playlistAdd && framed && !primaryTransport)
             {
                 outline = mixedColor(
                     palette().color(QPalette::Mid),
                     outline,
                     0.25 + 0.45 * m_hoverProgress);
             }
-            else
+            else if (!playlistAdd)
             {
                 outline.setAlphaF(
                     primaryTransport
@@ -179,18 +193,23 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
 
             const qreal scale = qMax<qreal>(
                 0.82,
-                1.0 + 0.08 * m_hoverProgress
-                    - 0.12 * m_pressProgress);
+                1.0 + 0.025 * m_hoverProgress
+                    - 0.06 * m_pressProgress);
             const QSize animatedSize(
                 qMax(1, qRound(targetSize.width() * scale)),
                 qMax(1, qRound(targetSize.height() * scale)));
-            const QPixmap pixmap = DuotoneIconRenderer::render(
+            QPixmap pixmap = DuotoneIconRenderer::render(
                 m_iconStem,
                 animatedSize,
                 palette(),
                 devicePixelRatioF());
             if (!pixmap.isNull())
             {
+                if (primaryTransport) {
+                    QPainter tint(&pixmap);
+                    tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    tint.fillRect(pixmap.rect(), palette().color(QPalette::HighlightedText));
+                }
                 painter.setOpacity(isEnabled() ? 1.0 : 0.42);
                 painter.drawPixmap(
                     QPoint((width() - animatedSize.width()) / 2,
@@ -200,13 +219,18 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
             return;
         }
 
-        const QPixmap pixmap = DuotoneIconRenderer::render(
+        QPixmap pixmap = DuotoneIconRenderer::render(
             m_iconStem,
             targetSize,
             palette(),
             devicePixelRatioF());
         if (!pixmap.isNull())
         {
+            if (property("primary").toBool() && isEnabled()) {
+                QPainter tint(&pixmap);
+                tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                tint.fillRect(pixmap.rect(), palette().color(QPalette::HighlightedText));
+            }
             option.icon = QIcon(pixmap);
         }
         QPainter painter(this);
@@ -296,6 +320,12 @@ void ThemedIconButton::animateTo(QPropertyAnimation* animation,
         return;
     }
     animation->stop();
+    if (!style()->styleHint(QStyle::SH_Widget_Animate, nullptr, this)
+        || (qApp && qApp->property("qtMusicReducedMotion").toBool())) {
+        if (animation == m_hoverAnimation) setHoverProgress(value);
+        else setPressProgress(value);
+        return;
+    }
     animation->setStartValue(
         animation == m_hoverAnimation
             ? m_hoverProgress

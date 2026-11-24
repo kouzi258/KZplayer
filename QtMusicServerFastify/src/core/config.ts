@@ -19,6 +19,7 @@ export interface AppConfig {
   storageDriver: StorageDriver;
   dataDir: string;
   musicDir: string;
+  mvDirectory: string;
   uploadDir: string;
   coverDir: string;
   lyricDir: string;
@@ -80,6 +81,7 @@ export function loadConfig(): AppConfig {
     storageDriver,
     dataDir,
     musicDir: resolve(dataDir, 'music'),
+    mvDirectory: resolve(env('QTMUSIC_MV_DIR', resolve(dataDir, 'music', 'MV_Video'))),
     uploadDir: resolve(dataDir, 'uploads'),
     coverDir: resolve(dataDir, 'covers'),
     lyricDir: resolve(dataDir, 'lyrics'),
@@ -128,7 +130,7 @@ export function loadConfig(): AppConfig {
         .filter((item) => item.startsWith('.') && item.length > 1)
     },
     representations: {
-      enabled: boolEnv('QTMUSIC_TRANSCODING_ENABLED', false),
+      enabled: boolEnv('QTMUSIC_TRANSCODING_ENABLED', true),
       databasePath: resolve(env('QTMUSIC_REPRESENTATIONS_DB', resolve(dataDir, 'representations.db'))),
       cacheDir: resolve(env('QTMUSIC_REPRESENTATIONS_DIR', resolve(dataDir, 'representations'))),
       ffmpegPath: env('QTMUSIC_FFMPEG_PATH', 'ffmpeg'),

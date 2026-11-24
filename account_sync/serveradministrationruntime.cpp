@@ -84,6 +84,12 @@ void ServerAdministrationRuntime::loadBootstrapStatus(const QString& serverId)
     }
     m_snapshot.serverId = requested;
     refreshAuthorization();
+    if (m_snapshot.authorized)
+    {
+        request(QStringLiteral("/v1/admin/status"), nullptr, true,
+                [this](const QJsonObject& payload) { applyAdminStatus(payload); });
+        return;
+    }
     request(QStringLiteral("/v1/bootstrap/status"), nullptr, false,
             [this](const QJsonObject& payload) {
         m_snapshot.statusKnown = true;
@@ -142,6 +148,31 @@ void ServerAdministrationRuntime::loadUsers()
     });
 }
 
+void ServerAdministrationRuntime::createUser(
+    const QString& username,
+    const QString& displayName,
+    const QString& password)
+{
+    if (username.trimmed().size() < 3 || username.trimmed().size() > 128
+        || password.size() < 10 || password.size() > 1024
+        || displayName.trimmed().size() > 128)
+    {
+        fail(QStringLiteral("用户名需为 3–128 个字符，密码需为 10–1024 个字符，显示名称最多 128 个字符"));
+        return;
+    }
+    QJsonObject body{{QStringLiteral("username"), username.trimmed()},
+                     {QStringLiteral("password"), password}};
+    if (!displayName.trimmed().isEmpty())
+    {
+        body.insert(QStringLiteral("displayName"), displayName.trimmed());
+    }
+    request(QStringLiteral("/v1/admin/users"), &body, true,
+            [this](const QJsonObject&) {
+        m_snapshot.statusMessage = QStringLiteral("普通用户已创建");
+        loadUsers();
+    });
+}
+
 void ServerAdministrationRuntime::loadDevices()
 {
     request(QStringLiteral("/v1/admin/devices"), nullptr, true,
@@ -186,7 +217,7 @@ void ServerAdministrationRuntime::createInvitation()
 
 void ServerAdministrationRuntime::sendInboxMessage(const AdminInboxDraft& draft)
 {
-    QJsonObject body{{QStringLiteral("recipientUserId"), draft.recipientUserId},
+    QJsonObject body{{QStringLiteral("userId"), draft.recipientUserId},
                      {QStringLiteral("subject"), draft.subject},
                      {QStringLiteral("body"), draft.body}};
     request(QStringLiteral("/v1/admin/inbox"), &body, true,
@@ -305,15 +336,35 @@ void ServerAdministrationRuntime::refreshAuthorization()
 {
     const AccountSessionSnapshot account = m_accountSession
         ? m_accountSession->snapshot() : AccountSessionSnapshot{};
-    if (m_snapshot.serverId.isEmpty() && !account.serverId.isEmpty())
-        m_snapshot.serverId = account.serverId;
-    const bool sameServer = !m_snapshot.serverId.isEmpty()
-        && account.serverId == m_snapshot.serverId;
-    m_snapshot.authorized = sameServer
+    const QString identity = account.serverId + QLatin1Char('\n') + account.userId;
+    const bool identityChanged = identity != m_accountIdentity;
+    const QString serverId = identityChanged ? account.serverId : m_snapshot.serverId;
+    const bool authorized = !serverId.isEmpty() && account.serverId == serverId
+        && !account.userId.isEmpty()
         && account.state == AccountSessionState::SignedIn
         && (account.roles.contains(QStringLiteral("owner"))
             || account.roles.contains(QStringLiteral("admin")));
+    if (identityChanged || (m_snapshot.authorized && !authorized))
+    {
+        m_accountIdentity = identity;
+        invalidateRequests();
+        m_snapshot = {};
+        m_snapshot.serverId = serverId;
+    }
+    m_snapshot.authorized = authorized;
     notifyObservers();
+}
+
+void ServerAdministrationRuntime::invalidateRequests()
+{
+    ++m_generation;
+    const QPointer<QNetworkReply> reply = m_reply;
+    m_reply = nullptr;
+    if (reply)
+    {
+        reply->abort();
+        if (reply) reply->deleteLater();
+    }
 }
 
 void ServerAdministrationRuntime::request(
@@ -322,9 +373,15 @@ void ServerAdministrationRuntime::request(
     bool accountRequired,
     std::function<void(const QJsonObject&)> accept)
 {
+    if (accountRequired && !m_snapshot.authorized)
+    {
+        fail(QStringLiteral("当前账户无服务器管理权限"));
+        return;
+    }
     if (m_snapshot.busy)
     {
-        fail(QStringLiteral("已有管理请求正在执行"));
+        m_snapshot.errorMessage = QStringLiteral("已有管理请求正在执行，请稍候重试");
+        notifyObservers();
         return;
     }
     LanRequestContext context = accountRequired && m_accountSession
@@ -342,10 +399,13 @@ void ServerAdministrationRuntime::request(
         return;
     }
 
+    const quint64 generation = m_generation;
     m_snapshot.busy = true;
     m_snapshot.errorMessage.clear();
     notifyObservers();
+    if (generation != m_generation) return;
     QNetworkRequest networkRequest(base.resolved(QUrl(path)));
+    networkRequest.setTransferTimeout(30000);
     PinnedRequestPolicy::applyHeaders(networkRequest, context);
     QNetworkReply* reply = nullptr;
     if (body)
@@ -359,18 +419,31 @@ void ServerAdministrationRuntime::request(
     {
         reply = m_network->get(networkRequest);
     }
+    m_reply = reply;
     auto rejection = std::make_shared<QString>();
     PinnedRequestPolicy::attachTlsGuard(
         reply, context, this,
         [rejection](const QString& message) { *rejection = message; });
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, rejection, accept = std::move(accept)]() {
+            [this, reply, generation, rejection, accept = std::move(accept)]() {
+        if (generation != m_generation)
+        {
+            reply->deleteLater();
+            return;
+        }
+        m_reply = nullptr;
         const QJsonObject envelope = QJsonDocument::fromJson(reply->readAll()).object();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         m_snapshot.busy = false;
         if (!rejection->isEmpty() || reply->error() != QNetworkReply::NoError
             || status < 200 || status >= 300)
         {
+            if (status == 401 || status == 403)
+            {
+                const QString serverId = m_snapshot.serverId;
+                m_snapshot = {};
+                m_snapshot.serverId = serverId;
+            }
             const QString message = !rejection->isEmpty() ? *rejection
                 : envelope.value(QStringLiteral("message")).toString(
                     reply->errorString());
@@ -381,6 +454,7 @@ void ServerAdministrationRuntime::request(
         const QJsonObject payload = envelope.value(QStringLiteral("payload")).toObject();
         reply->deleteLater();
         accept(payload);
+        if (generation != m_generation) return;
         m_snapshot.errorMessage.clear();
         notifyObservers();
     });
@@ -388,6 +462,8 @@ void ServerAdministrationRuntime::request(
 
 void ServerAdministrationRuntime::applyAdminStatus(const QJsonObject& payload)
 {
+    m_snapshot.statusKnown = true;
+    m_snapshot.initialized = payload.value(QStringLiteral("initialized")).toBool(true);
     m_snapshot.capabilities.clear();
     for (const QJsonValue& value : payload.value(QStringLiteral("capabilities")).toArray())
         m_snapshot.capabilities.append(value.toString());

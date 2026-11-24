@@ -91,6 +91,7 @@ config.ini
 !/QtMusicServerFastify/.env.example
 /QtMusicServerFastify/deployment/.env
 /QtMusicServerFastify/deployment/music/
+/.workbuddy/
 
 # Binaries
 # --------
@@ -112,6 +113,11 @@ config.ini
 **/.qtc/
 **/node_modules/
 **/dist/
+/output/
+/QtMusicServerFastify.zip
+/QtMusicServerFastify-update.zip
+/plugins/desktop_pet/assets.7z
+/images/generated_duotone/_previews/
 .pnpm-store/
 .superpowers/
 .belt/

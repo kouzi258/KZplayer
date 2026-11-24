@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QEventLoop>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -193,6 +194,14 @@ private slots:
     void playsCompleteCacheAfterOriginStops();
     void recoversCorruptChunk();
     void rejectsInvalidOriginResponses();
+    void resumesInterruptedRangeWithoutRepeatingReceivedBytes();
+    void startsStreamingBeforeMergedRangeCompletes();
+    void adaptiveAudioStartsQuicklyAndReportsPlaybackThroughput();
+    void downloadResumesAfterShortDisconnect();
+    void cancelsRangeRetryWithoutRestartingNetwork();
+    void streamsAcrossMultipleReadAheadWindows();
+    void rejectsChangedVersionDuringResume();
+    void completesLargeDownloadUsingProductionChunkSizes();
 
 private:
     QString m_pythonExecutable;
@@ -213,6 +222,218 @@ void MediaCacheIntegrationTest::initTestCase()
         QSKIP(
             "Python-backed Range origin is not configured");
     }
+}
+
+void MediaCacheIntegrationTest::resumesInterruptedRangeWithoutRepeatingReceivedBytes()
+{
+    FakeRangeOriginProcess server(m_pythonExecutable, m_scriptPath);
+    QString error;
+    QVERIFY2(server.start(kPayloadSize, kPayloadSeed, &error), qPrintable(error));
+    QVERIFY2(server.setProfile({{QStringLiteral("disconnect_after_bytes"), 16384},
+        {QStringLiteral("disconnect_first_requests"), 1}}, &error), qPrintable(error));
+    RemoteRangeFetcher fetcher(4 * kChunkSize);
+    QSignalSpy succeeded(&fetcher, &RemoteRangeFetcher::fetchSucceeded);
+    QSignalSpy failed(&fetcher, &RemoteRangeFetcher::fetchFailed);
+    fetcher.fetch(remoteRequest(server, 501));
+    QTRY_COMPARE_WITH_TIMEOUT(succeeded.size(), 1, 3000);
+    QCOMPARE(failed.size(), 0);
+    QCOMPARE(succeeded.first().at(2).toByteArray(), server.expectedBytes(0, kChunkSize));
+    QJsonObject state;
+    QVERIFY(server.state(&state));
+    const auto ranges = state.value(QStringLiteral("ranges")).toArray();
+    QCOMPARE(ranges.size(), 2);
+    QCOMPARE(ranges[1].toString(), QStringLiteral("bytes=16384-65535"));
+    QCOMPARE(state.value(QStringLiteral("bytes_sent")).toInteger(), kChunkSize);
+}
+
+void MediaCacheIntegrationTest::startsStreamingBeforeMergedRangeCompletes()
+{
+    FakeRangeOriginProcess server(m_pythonExecutable, m_scriptPath);
+    QString error;
+    QVERIFY2(server.start(kPayloadSize, kPayloadSeed, &error), qPrintable(error));
+    QVERIFY(server.setProfile({{QStringLiteral("bytes_per_second"), 128 * 1024}}, &error));
+    QTemporaryDir directory;
+    MediaCacheGateway gateway;
+    QSignalSpy ready(&gateway, &MediaCacheGateway::leaseReady);
+    gateway.start(cacheConfig(directory.path()));
+    QTRY_VERIFY_WITH_TIMEOUT(gateway.healthSnapshot().available, 3000);
+    gateway.requestPlaybackLease(502, mediaFor(server));
+    PlayableMedia media;
+    QVERIFY(takeLease(ready, 502, &media));
+    QNetworkAccessManager manager;
+    QElapsedTimer firstByte;
+    firstByte.start();
+    auto* reply = manager.get(QNetworkRequest(media.playbackUrl));
+    QByteArray received;
+    connect(reply, &QNetworkReply::readyRead, this, [&]() { received += reply->readAll(); });
+    QTRY_VERIFY_WITH_TIMEOUT(!received.isEmpty(), 1000);
+    qInfo() << "First playback bytes after" << firstByte.elapsed() << "ms at 128 KiB/s";
+    QVERIFY(!reply->isFinished());
+    QTRY_VERIFY_WITH_TIMEOUT(reply->isFinished(), 4000);
+    received += reply->readAll();
+    QCOMPARE(reply->error(), QNetworkReply::NoError);
+    QCOMPARE(received, server.expectedBytes(0, kPayloadSize));
+    reply->deleteLater();
+    gateway.shutdown();
+}
+
+void MediaCacheIntegrationTest::adaptiveAudioStartsQuicklyAndReportsPlaybackThroughput()
+{
+    FakeRangeOriginProcess server(m_pythonExecutable, m_scriptPath);
+    QString error;
+    QVERIFY2(server.start(kPayloadSize, kPayloadSeed, &error), qPrintable(error));
+    QVERIFY(server.setProfile({{QStringLiteral("bytes_per_second"), 16 * 1024}}, &error));
+    QTemporaryDir directory;
+    MediaCacheGateway gateway;
+    QSignalSpy ready(&gateway, &MediaCacheGateway::leaseReady);
+    QSignalSpy throughput(&gateway, &MediaCacheGateway::playbackThroughputMeasured);
+    auto config = cacheConfig(directory.path());
+    config.chunkSizeBytes = 512 * 1024;
+    gateway.start(config);
+    QTRY_VERIFY_WITH_TIMEOUT(gateway.healthSnapshot().available, 3000);
+    auto original = mediaFor(server);
+    original.qualityProfile = QStringLiteral("speech-saver");
+    gateway.requestPlaybackLease(700, original);
+    PlayableMedia rewritten;
+    QVERIFY(takeLease(ready, 700, &rewritten));
+    QNetworkAccessManager manager;
+    QElapsedTimer clock;
+    clock.start();
+    auto* reply = manager.get(QNetworkRequest(rewritten.playbackUrl));
+    QByteArray received;
+    connect(reply, &QNetworkReply::readyRead, this, [&]() { received += reply->readAll(); });
+    QTRY_VERIFY_WITH_TIMEOUT(!received.isEmpty(), 3500);
+    QVERIFY2(clock.elapsed() < 3500, "32 KiB adaptive chunks should not wait for the complete 256 KiB file");
+    QTRY_VERIFY_WITH_TIMEOUT(!throughput.isEmpty(), 1500);
+    QCOMPARE(throughput.first().at(0).toULongLong(), quint64(700));
+    const int kbps = throughput.last().at(1).toInt();
+    QVERIFY2(kbps >= 60 && kbps <= 200, qPrintable(QString::number(kbps)));
+    reply->abort();
+    reply->deleteLater();
+    gateway.releaseSession(700);
+    gateway.shutdown();
+}
+
+void MediaCacheIntegrationTest::downloadResumesAfterShortDisconnect()
+{
+    FakeRangeOriginProcess server(m_pythonExecutable, m_scriptPath);
+    QString error;
+    QVERIFY2(server.start(kPayloadSize, kPayloadSeed, &error), qPrintable(error));
+    QVERIFY(server.setProfile({{QStringLiteral("disconnect_after_bytes"), 2 * kChunkSize},
+        {QStringLiteral("disconnect_first_requests"), 1}}, &error));
+    QTemporaryDir directory;
+    MediaCacheGateway gateway;
+    QSignalSpy ready(&gateway, &MediaCacheGateway::exportReady);
+    QSignalSpy failed(&gateway, &MediaCacheGateway::exportFailed);
+    gateway.start(cacheConfig(directory.path()));
+    QTRY_VERIFY_WITH_TIMEOUT(gateway.healthSnapshot().available, 3000);
+    const QString path = directory.filePath(QStringLiteral("download.flac"));
+    QVERIFY(gateway.requestPinnedExport(601, mediaFor(server), path));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 5000);
+    QCOMPARE(failed.size(), 0);
+    QFile output(path);
+    QVERIFY(output.open(QIODevice::ReadOnly));
+    QCOMPARE(output.readAll(), server.expectedBytes(0, kPayloadSize));
+    QJsonObject state;
+    QVERIFY(server.state(&state));
+    QCOMPARE(state.value(QStringLiteral("ranges")).toArray().last().toString(),
+        QStringLiteral("bytes=131072-262143"));
+    QCOMPARE(state.value(QStringLiteral("bytes_sent")).toInteger(), kPayloadSize);
+    gateway.shutdown();
+}
+
+void MediaCacheIntegrationTest::cancelsRangeRetryWithoutRestartingNetwork()
+{
+    FakeRangeOriginProcess server(m_pythonExecutable, m_scriptPath);
+    QString error;
+    QVERIFY2(server.start(kPayloadSize, kPayloadSeed, &error), qPrintable(error));
+    QVERIFY(server.setProfile({{QStringLiteral("status"), 503}}, &error));
+    RemoteRangeFetcher fetcher(4 * kChunkSize);
+    QSignalSpy failed(&fetcher, &RemoteRangeFetcher::fetchFailed);
+    fetcher.fetch(remoteRequest(server, 602));
+    QTRY_COMPARE_WITH_TIMEOUT(counter(server, QStringLiteral("get_requests")), 1, 1000);
+    QTest::qWait(50);
+    fetcher.cancel(602);
+    QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 1000);
+    QCOMPARE(qvariant_cast<RemoteRangeError>(failed.first().at(1)).code, RemoteRangeErrorCode::Cancelled);
+    QTest::qWait(850);
+    QCOMPARE(counter(server, QStringLiteral("get_requests")), 1);
+}
+
+void MediaCacheIntegrationTest::streamsAcrossMultipleReadAheadWindows()
+{
+    FakeRangeOriginProcess server(m_pythonExecutable, m_scriptPath);
+    QString error;
+    const qint64 size = 20 * kChunkSize;
+    QVERIFY2(server.start(size, kPayloadSeed, &error), qPrintable(error));
+    QTemporaryDir directory;
+    MediaCacheGateway gateway;
+    QSignalSpy ready(&gateway, &MediaCacheGateway::leaseReady);
+    gateway.start(cacheConfig(directory.path()));
+    QTRY_VERIFY_WITH_TIMEOUT(gateway.healthSnapshot().available, 3000);
+    gateway.requestPlaybackLease(603, mediaFor(server));
+    PlayableMedia media;
+    QVERIFY(takeLease(ready, 603, &media));
+    const auto result = getUrl(media.playbackUrl);
+    QCOMPARE(result.status, 200);
+    QCOMPARE(result.networkError, QNetworkReply::NoError);
+    QCOMPARE(result.bytes, server.expectedBytes(0, size));
+    QCOMPARE(counter(server, QStringLiteral("bytes_sent")), size);
+    gateway.shutdown();
+}
+
+void MediaCacheIntegrationTest::rejectsChangedVersionDuringResume()
+{
+    FakeRangeOriginProcess server(m_pythonExecutable, m_scriptPath);
+    QString error;
+    QVERIFY2(server.start(kPayloadSize, kPayloadSeed, &error), qPrintable(error));
+    QVERIFY(server.setProfile({{QStringLiteral("disconnect_after_bytes"), 16384},
+        {QStringLiteral("disconnect_first_requests"), 1}}, &error));
+    RemoteRangeFetcher fetcher(4 * kChunkSize);
+    QSignalSpy progress(&fetcher, &RemoteRangeFetcher::fetchProgress);
+    QSignalSpy ready(&fetcher, &RemoteRangeFetcher::fetchSucceeded);
+    QSignalSpy failed(&fetcher, &RemoteRangeFetcher::fetchFailed);
+    fetcher.fetch(remoteRequest(server, 604));
+    QTRY_VERIFY_WITH_TIMEOUT(!progress.isEmpty(), 1000);
+    QVERIFY(server.setProfile({{QStringLiteral("etag"), QStringLiteral("\"fixture-v2\"")}}, &error));
+    QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+    QCOMPARE(qvariant_cast<RemoteRangeError>(failed.first().at(1)).code, RemoteRangeErrorCode::OriginVersionChanged);
+    QCOMPARE(ready.size(), 0);
+    QCOMPARE(progress.last().at(2).toByteArray(), server.expectedBytes(0, 16384));
+}
+
+void MediaCacheIntegrationTest::completesLargeDownloadUsingProductionChunkSizes()
+{
+    const qint64 fileSize = 16 * 1024 * 1024;
+    const qint64 prefix = 3 * 512 * 1024;
+    FakeRangeOriginProcess server(m_pythonExecutable, m_scriptPath);
+    QString error;
+    QVERIFY2(server.start(fileSize, kPayloadSeed, &error), qPrintable(error));
+    QVERIFY(server.setProfile({{QStringLiteral("disconnect_after_bytes"), prefix},
+        {QStringLiteral("disconnect_first_requests"), 1}}, &error));
+    QTemporaryDir directory;
+    auto config = cacheConfig(directory.path());
+    config.chunkSizeBytes = 512 * 1024;
+    config.maxMergedFetchBytes = 4 * 1024 * 1024;
+    MediaCacheGateway gateway;
+    QSignalSpy ready(&gateway, &MediaCacheGateway::exportReady);
+    QSignalSpy failed(&gateway, &MediaCacheGateway::exportFailed);
+    gateway.start(config);
+    QTRY_VERIFY_WITH_TIMEOUT(gateway.healthSnapshot().available, 3000);
+    const QString path = directory.filePath(QStringLiteral("large-download.flac"));
+    QVERIFY(gateway.requestPinnedExport(605, mediaFor(server), path));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 15000);
+    QCOMPARE(failed.size(), 0);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.size(), fileSize);
+    QCOMPARE(file.readAll(), server.expectedBytes(0, fileSize));
+    QJsonObject state;
+    QVERIFY(server.state(&state));
+    QCOMPARE(state.value(QStringLiteral("ranges")).toArray()[1].toString(),
+        QStringLiteral("bytes=1572864-4194303"));
+    QCOMPARE(state.value(QStringLiteral("bytes_sent")).toInteger(), fileSize);
+    gateway.shutdown();
 }
 
 void MediaCacheIntegrationTest::

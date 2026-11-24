@@ -58,7 +58,7 @@ struct LanLibrarySnapshot
     bool syncing = false;
     QString activeServerId;
     QString statusMessage;
-    QString preferredQualityProfile = QStringLiteral("original");
+    QString preferredQualityProfile = QStringLiteral("auto");
     QList<LanLibraryServer> servers;
     QList<LanLibraryTrack> tracks;
 };

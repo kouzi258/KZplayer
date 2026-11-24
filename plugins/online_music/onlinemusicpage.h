@@ -26,6 +26,7 @@ public:
         const QList<HostMediaTrack>& tracks);
     void setFavoriteIds(
         const QSet<QString>& favoriteIds);
+    void setMvAssets(const QSet<QString>& assets);
     void setLoading(
         const QString& message);
     void setError(
@@ -42,6 +43,7 @@ public:
 
 signals:
     void refreshRequested();
+    void mvRequested(const QString& assetId);
     void searchRequested(const QString& keyword);
     void playRequested(
         const QList<HostMediaTrack>& tracks,
@@ -59,6 +61,10 @@ signals:
 private:
     void rebuildRows();
     void playRow(int row);
+    void updateColumns();
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+private:
 
     QLabel* m_title;
     QLabel* m_status;
@@ -76,6 +82,7 @@ private:
     QSet<QString> m_downloadedIds;
     QHash<QString, QString> m_syncStates;
     bool m_syncFailed = false;
+    QSet<QString> m_mvAssets;
 };
 
 #endif // ONLINEMUSICPAGE_H

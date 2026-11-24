@@ -35,6 +35,9 @@ public:
     void loadBootstrapStatus(const QString& serverId) override;
     void initializeOwner(const QString& serverId, const QString& code,
                          const QString& username, const QString& password) override;
+    void createUser(const QString& username,
+                    const QString& displayName,
+                    const QString& password) override;
     void loadUsers() override;
     void loadDevices() override;
     void revokeDevice(const QString& deviceId) override;
@@ -62,6 +65,7 @@ private:
     };
 
     void refreshAuthorization();
+    void invalidateRequests();
     void request(const QString& path, const QJsonObject* body,
                  bool accountRequired,
                  std::function<void(const QJsonObject&)> accept);
@@ -77,6 +81,9 @@ private:
     QNetworkAccessManager* m_network = nullptr;
     IHostMediaActions* m_mediaActions = nullptr;
     ServerAdministrationSnapshot m_snapshot;
+    QString m_accountIdentity;
+    QPointer<QNetworkReply> m_reply;
+    quint64 m_generation = 0;
     QList<Observer> m_observers;
 };
 

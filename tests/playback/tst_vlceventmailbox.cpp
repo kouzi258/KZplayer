@@ -13,6 +13,7 @@ private slots:
     void rejectsWritesWhenInactive();
     void activationClearsPreviousGeneration();
     void copiesAndCoalescesAudioDeviceId();
+    void cacheProgressPreservesTransportAcrossDrains();
 };
 
 void VlcEventMailboxTest::coalescesLatestValues()
@@ -36,6 +37,27 @@ void VlcEventMailboxTest::coalescesLatestValues()
     QCOMPARE(snapshot.positionMs, qint64(240));
     QCOMPARE(snapshot.durationMs, qint64(8000));
     QCOMPARE(snapshot.bufferingPercent, 61);
+}
+
+void VlcEventMailboxTest::cacheProgressPreservesTransportAcrossDrains()
+{
+    VlcEventMailbox mailbox;
+    mailbox.activate(17, 23);
+    for (const auto transport : {VlcEventState::Playing, VlcEventState::Paused,
+                                 VlcEventState::Stopped})
+    {
+        QVERIFY(mailbox.recordState(transport));
+        mailbox.takeSnapshot();
+        for (int progress : {0, 25, 100})
+        {
+            QVERIFY(mailbox.recordBuffering(progress));
+            const auto snapshot = mailbox.takeSnapshot();
+            QVERIFY(snapshot.has(VlcBufferingPending));
+            QVERIFY(!snapshot.has(VlcStatePending));
+            QCOMPARE(snapshot.state, transport);
+            QCOMPARE(snapshot.bufferingPercent, progress);
+        }
+    }
 }
 
 void VlcEventMailboxTest::preservesTerminalMarkers()

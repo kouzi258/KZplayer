@@ -17,6 +17,28 @@ AudioAnalysisRuntime::AudioAnalysisRuntime(QObject* parent)
     , m_workerThread(new QThread(this))
     , m_worker(new AudioAnalysisWorker(&m_queue))
     , m_consumerGraceTimer(new QTimer(this))
+    , m_stallWatchdog(new QTimer(this))
+{
+    initialize();
+}
+
+AudioAnalysisRuntime::AudioAnalysisRuntime(
+    VlcAnalysisTap* tap,
+    QObject* parent)
+    : QObject(parent)
+    , m_bus(new AudioAnalysisBus(this))
+    , m_tap(tap)
+    , m_workerThread(new QThread(this))
+    , m_worker(new AudioAnalysisWorker(&m_queue))
+    , m_consumerGraceTimer(new QTimer(this))
+    , m_stallWatchdog(new QTimer(this))
+{
+    Q_ASSERT(m_tap);
+    m_tap->setParent(this);
+    initialize();
+}
+
+void AudioAnalysisRuntime::initialize()
 {
     qRegisterMetaType<AudioAnalysis::Frame>();
     qRegisterMetaType<AudioAnalysis::Diagnostics>();
@@ -54,6 +76,12 @@ AudioAnalysisRuntime::AudioAnalysisRuntime(QObject* parent)
             deactivateAnalysis();
         }
     });
+    m_stallWatchdog->setInterval(400);
+    m_stallWatchdog->setTimerType(Qt::CoarseTimer);
+    connect(m_stallWatchdog,
+            &QTimer::timeout,
+            this,
+            &AudioAnalysisRuntime::checkForStalledAnalysis);
     m_workerThread->setObjectName(
         QStringLiteral("QtMusicAudioAnalysis"));
     m_workerThread->start();
@@ -77,6 +105,7 @@ void AudioAnalysisRuntime::shutdown()
     }
     m_shutdown = true;
     m_consumerGraceTimer->stop();
+    m_stallWatchdog->stop();
     deactivateAnalysis();
     if (m_workerThread->isRunning())
     {
@@ -106,6 +135,8 @@ void AudioAnalysisRuntime::setMedia(
         m_lastProducedFrames = m_queue.producedFrames();
         m_lastDroppedFrames = m_queue.droppedFrames();
         m_tapUnavailable = false;
+        m_stallRecoveryAttempts = 0;
+        m_lastAnalysisFrame.invalidate();
     }
     evaluateLifecycle();
 }
@@ -120,6 +151,8 @@ void AudioAnalysisRuntime::invalidateSession(quint64 sessionId)
     m_mediaSessionId = 0;
     m_mediaUrl = QUrl();
     m_tapUnavailable = false;
+    m_stallRecoveryAttempts = 0;
+    m_lastAnalysisFrame.invalidate();
     publishAvailability(Availability::Inactive);
 }
 
@@ -130,6 +163,7 @@ void AudioAnalysisRuntime::updatePlayback(
     {
         return;
     }
+    const bool committedSeek = m_snapshot.seeking && !snapshot.seeking;
     m_snapshot = snapshot;
     if (snapshot.sessionId != m_mediaSessionId
         && snapshot.sessionId != 0)
@@ -137,6 +171,15 @@ void AudioAnalysisRuntime::updatePlayback(
         return;
     }
     evaluateLifecycle();
+    if (snapshot.seeking)
+    {
+        return;
+    }
+    if (committedSeek && m_tap->isOpen())
+    {
+        resynchronizeAfterSeek(snapshot.positionMs);
+        return;
+    }
     correctDrift();
 }
 
@@ -165,6 +208,8 @@ void AudioAnalysisRuntime::onFrameAnalyzed(
     if (frame.sessionId == m_mediaSessionId
         && frame.sessionId == m_snapshot.sessionId)
     {
+        m_lastAnalysisFrame.restart();
+        m_stallRecoveryAttempts = 0;
         m_bus->publishFrame(frame);
     }
 }
@@ -272,12 +317,82 @@ bool AudioAnalysisRuntime::ensureTapStarted()
             Qt::QueuedConnection,
             Q_ARG(quint64, m_mediaSessionId));
     }
+    armStallWatchdog();
     publishAvailability(Availability::Ready);
     return true;
 }
 
+void AudioAnalysisRuntime::restartAnalysisAt(qint64 positionMs)
+{
+    const bool resume = m_bus->consumerCount() > 0
+                        && playbackNeedsAnalysis();
+    pauseAnalysis();
+    m_tap->close();
+    m_tapPlaying = false;
+    m_queue.clear();
+    m_snapshot.positionMs = qMax<qint64>(0, positionMs);
+    m_lastAnalysisFrame.restart();
+    QMetaObject::invokeMethod(
+        m_worker,
+        "reset",
+        Qt::QueuedConnection,
+        Q_ARG(quint64, m_mediaSessionId));
+    if (resume)
+    {
+        ensureTapStarted();
+    }
+    m_lastDriftCorrection.restart();
+}
+
+void AudioAnalysisRuntime::resynchronizeAfterSeek(
+    qint64 positionMs)
+{
+    m_stallRecoveryAttempts = 0;
+    restartAnalysisAt(positionMs);
+}
+
+void AudioAnalysisRuntime::armStallWatchdog()
+{
+    if (!m_lastAnalysisFrame.isValid())
+    {
+        m_lastAnalysisFrame.start();
+    }
+    if (m_stallRecoveryAttempts < 2
+        && !m_stallWatchdog->isActive())
+    {
+        m_stallWatchdog->start();
+    }
+}
+
+void AudioAnalysisRuntime::checkForStalledAnalysis()
+{
+    if (m_shutdown || !m_tapPlaying || !m_workerRunning
+        || m_bus->consumerCount() == 0
+        || !playbackNeedsAnalysis())
+    {
+        m_stallWatchdog->stop();
+        return;
+    }
+    if (!m_lastAnalysisFrame.isValid()
+        || m_lastAnalysisFrame.elapsed() < 1200)
+    {
+        return;
+    }
+    if (m_stallRecoveryAttempts >= 2)
+    {
+        m_stallWatchdog->stop();
+        publishAvailability(Availability::Unavailable);
+        return;
+    }
+
+    ++m_stallRecoveryAttempts;
+    m_lastAnalysisFrame.restart();
+    restartAnalysisAt(m_snapshot.positionMs);
+}
+
 void AudioAnalysisRuntime::pauseAnalysis()
 {
+    m_stallWatchdog->stop();
     if (m_tap->isOpen())
     {
         m_tap->pause();
@@ -299,6 +414,7 @@ void AudioAnalysisRuntime::deactivateAnalysis()
     m_tap->close();
     m_tapPlaying = false;
     m_queue.clear();
+    m_lastAnalysisFrame.invalidate();
 }
 
 void AudioAnalysisRuntime::publishAvailability(

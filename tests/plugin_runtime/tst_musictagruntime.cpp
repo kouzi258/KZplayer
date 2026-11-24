@@ -105,6 +105,35 @@ class MusicTagRuntimeTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void clearsModerationDataAndIgnoresReplyAfterAccountChange()
+    {
+        TagNetwork network;
+        AccountSessionSnapshot account;
+        account.serverId = QStringLiteral("server-a");
+        account.userId = QStringLiteral("admin-a");
+        account.roles = {QStringLiteral("admin")};
+        account.state = AccountSessionState::SignedIn;
+        auto context = contextFor({QStringLiteral("admin")});
+        context.account = [&account]() { return account; };
+        MusicTagRuntime runtime(context, &network);
+        runtime.loadPendingProposals();
+        network.replies.last()->complete({{QStringLiteral("proposals"),
+            QJsonArray{proposal(QStringLiteral("private-1"))}}});
+        QCOMPARE(runtime.snapshot().pendingProposals.size(), 1);
+        runtime.loadPendingProposals();
+        auto* late = network.replies.last();
+        account.userId = QStringLiteral("user-b");
+        account.roles = {QStringLiteral("user")};
+        runtime.loadPendingProposals();
+        QVERIFY(!runtime.snapshot().canModerate);
+        QVERIFY(runtime.snapshot().pendingProposals.isEmpty());
+        const int requestCount = network.requests.size();
+        late->complete({{QStringLiteral("proposals"),
+            QJsonArray{proposal(QStringLiteral("private-late"))}}});
+        QVERIFY(runtime.snapshot().pendingProposals.isEmpty());
+        QCOMPARE(network.requests.size(), requestCount);
+    }
+
     void mapsCanonicalAndProposalDtos()
     {
         TagNetwork network;

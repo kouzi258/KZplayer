@@ -77,6 +77,63 @@ function headers(token: string) {
   return { authorization: `Bearer ${token}` };
 }
 
+test('inbox pages every visible message with stable cursors and filters before limiting', async () => {
+  const runtime = await fixture();
+  try {
+    const token = await login(runtime, 'alice', 'device-paging');
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const message = (messageId: string) => ({
+      messageId, sender: 'system', subject: messageId, body: 'body', category: 'notice',
+      recipientScope: 'private' as const, recipientUserId: 'account-alice',
+      payload: {}, expireAt: '', createdAt
+    });
+    const ids = Array.from({ length: 205 }, (_, index) => `page-${String(index).padStart(3, '0')}`);
+    await runtime.app.qt.store.update((data) => {
+      data.inbox = ids.map(message);
+      data.inbox.push(
+        { ...message('zz-expired'), expireAt: '2020-01-01T00:00:00.000Z' },
+        { ...message('zz-foreign'), recipientUserId: 'account-other' },
+        message('zz-deleted')
+      );
+    });
+    await mutate(runtime, token, [{
+      mutationId: 'delete-paging-head', entity: 'inboxState', operation: 'set',
+      entityId: 'zz-deleted', baseRevision: 0,
+      payload: { readAtMs: null, archivedAtMs: null, deletedAtMs: Date.now() }
+    }]);
+    const first = await runtime.app.inject({ method: 'GET', url: '/v1/inbox?limit=200', headers: headers(token) });
+    assert.equal(first.statusCode, 200, first.body);
+    const page = first.json().payload;
+    assert.equal(page.items.length, 200);
+    assert.equal(page.hasMore, true);
+    assert.ok(page.nextBefore);
+    // A new arrival between pages must not shift the remaining page boundary.
+    await runtime.app.qt.store.update((data) => {
+      data.inbox.push({ ...message('zz-new-arrival'), createdAt: '2026-01-02T00:00:00.000Z' });
+    });
+    const second = await runtime.app.inject({
+      method: 'GET', url: `/v1/inbox?limit=200&before=${encodeURIComponent(page.nextBefore)}`,
+      headers: headers(token)
+    });
+    assert.equal(second.statusCode, 200, second.body);
+    assert.equal(second.json().payload.hasMore, false);
+    assert.equal(second.json().payload.nextBefore, '');
+    const received = [...page.items, ...second.json().payload.items].map((item: { messageId: string }) => item.messageId);
+    assert.deepEqual(received, ids.reverse());
+    const malformed = await runtime.app.inject({
+      method: 'GET', url: '/v1/inbox?before=not-a-cursor', headers: headers(token)
+    });
+    assert.equal(malformed.statusCode, 400);
+    const foreign = await login(runtime, 'other', 'device-paging-other');
+    const isolated = await runtime.app.inject({
+      method: 'GET', url: '/v1/inbox?limit=200', headers: headers(foreign)
+    });
+    assert.deepEqual(isolated.json().payload.items.map((item: { messageId: string }) => item.messageId), ['zz-foreign']);
+  } finally {
+    await runtime.close();
+  }
+});
+
 async function mutate(
   runtime: Awaited<ReturnType<typeof fixture>>,
   token: string,

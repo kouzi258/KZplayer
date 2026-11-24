@@ -104,6 +104,8 @@ void DownloadRuntime::setPlaybackCoordinator(PlaybackCoordinator* coordinator)
             return;
         }
         m_taskRuntime->updateExternalProgress(taskId, current, total);
+        if (m_page && total > 0 && current >= total)
+            m_page->updateTaskStatus(taskId, tr("正在校验并保存文件…"));
     });
     connect(m_playbackCoordinator,
             &PlaybackCoordinator::mediaExportReady,

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { request as httpsRequest } from 'node:https';
 import { buildApp } from '../src/app.js';
 import { hashPassword } from '../src/security/passwordHasher.js';
 import { pairTestDevice } from './testDevice.js';
@@ -137,6 +138,36 @@ test('two paired devices converge queued user data and inbox state', async () =>
   }
 });
 
+test('administrator creates an ordinary account that can log in', async () => {
+  const runtime = await fixture();
+  try {
+    const owner = await login(runtime, 'owner', 'owner-secret', 'device-owner-create');
+    const created = await runtime.app.inject({
+      method: 'POST', url: '/v1/admin/users',
+      headers: { authorization: owner },
+      payload: {
+        username: 'new-user',
+        password: 'new-user-secret',
+        displayName: 'New User'
+      }
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal(created.json().payload.user.roles[0], 'user');
+
+    const duplicate = await runtime.app.inject({
+      method: 'POST', url: '/v1/admin/users',
+      headers: { authorization: owner },
+      payload: { username: 'new-user', password: 'another-secret' }
+    });
+    assert.equal(duplicate.statusCode, 409, duplicate.body);
+
+    const token = await login(runtime, 'new-user', 'new-user-secret', 'device-new-user');
+    assert.match(token, /^Bearer /);
+  } finally {
+    await runtime.close();
+  }
+});
+
 test('health separates liveness from dependency readiness', async () => {
   const runtime = await fixture();
   try {
@@ -149,7 +180,147 @@ test('health separates liveness from dependency readiness', async () => {
       status: 'ready', alive: true, ready: true, degraded: false,
       dependencies: { storage: 'ready', catalog: 'ready' }
     });
+    const ready = await runtime.app.inject({ method: 'GET', url: '/health/ready' });
+    assert.equal(ready.statusCode, 200);
+    assert.deepEqual(ready.json().payload, health.json().payload);
   } finally {
     await runtime.close();
   }
+});
+
+test('paired device registers an ordinary account and receives a device-bound session', async () => {
+  const runtime = await fixture();
+  try {
+    const headers = { authorization: await pairTestDevice(runtime.app, runtime.pairing, 'device-register') };
+    const response = await runtime.app.inject({
+      method: 'POST', url: '/v1/session/register', headers,
+      payload: { username: ' listener ', displayName: 'Listener', password: 'listener-secret' }
+    });
+    assert.equal(response.statusCode, 201, response.body);
+    const session = response.json().payload;
+    assert.deepEqual(session.roles, ['user']);
+    assert.equal(session.username, 'listener');
+    assert.equal(session.deviceId, 'device-register');
+    assert.ok(session.accessToken.startsWith('ats_'));
+    assert.equal(session.passwordHash, undefined);
+    const me = await runtime.app.inject({
+      method: 'GET', url: '/v1/session/me',
+      headers: { authorization: `Bearer ${session.accessToken}` }
+    });
+    assert.equal(me.statusCode, 200, me.body);
+    assert.equal(me.json().payload.userId, session.userId);
+    const duplicate = await runtime.app.inject({
+      method: 'POST', url: '/v1/session/register', headers,
+      payload: { username: 'LISTENER', password: 'listener-secret' }
+    });
+    assert.equal(duplicate.statusCode, 409, duplicate.body);
+    assert.notEqual((await runtime.accounts.findByUsername('listener'))?.passwordHash, 'listener-secret');
+  } finally { await runtime.close(); }
+});
+
+test('registration requires an active paired device and cannot grant administrator roles', async () => {
+  const runtime = await fixture();
+  try {
+    const payload = { username: 'registered-user', password: 'registered-secret' };
+    const anonymous = await runtime.app.inject({ method: 'POST', url: '/v1/session/register', payload });
+    assert.equal(anonymous.statusCode, 401, anonymous.body);
+    const owner = await login(runtime, 'owner', 'owner-secret', 'owner-not-device');
+    const account = await runtime.app.inject({
+      method: 'POST', url: '/v1/session/register', headers: { authorization: owner }, payload
+    });
+    assert.equal(account.statusCode, 403, account.body);
+    const headers = { authorization: await pairTestDevice(runtime.app, runtime.pairing, 'register-permissions') };
+    const invalid = await runtime.app.inject({
+      method: 'POST', url: '/v1/session/register', headers,
+      payload: { username: '   ', password: 'registered-secret' }
+    });
+    assert.equal(invalid.statusCode, 400, invalid.body);
+    const elevated = await runtime.app.inject({
+      method: 'POST', url: '/v1/session/register', headers, payload: { ...payload, role: 'owner', roles: ['admin'] }
+    });
+    assert.equal(elevated.statusCode, 201, elevated.body);
+    assert.deepEqual(elevated.json().payload.roles, ['user']);
+    const denied = await runtime.app.inject({
+      method: 'POST', url: '/v1/admin/users',
+      headers: { authorization: `Bearer ${elevated.json().payload.accessToken}` },
+      payload: { username: 'forbidden-user', password: 'forbidden-secret' }
+    });
+    assert.equal(denied.statusCode, 403, denied.body);
+    await runtime.devices.revoke('register-permissions', Date.now());
+    const revoked = await runtime.app.inject({
+      method: 'POST', url: '/v1/session/register', headers,
+      payload: { ...payload, username: 'revoked-user' }
+    });
+    assert.equal(revoked.statusCode, 401, revoked.body);
+  } finally { await runtime.close(); }
+});
+
+test('concurrent registrations converge to one account and a conflict response', async () => {
+  const runtime = await fixture();
+  try {
+    const headers = { authorization: await pairTestDevice(runtime.app, runtime.pairing, 'register-race') };
+    const responses = await Promise.all([1, 2].map(() => runtime.app.inject({
+      method: 'POST', url: '/v1/session/register', headers,
+      payload: { username: 'one-user', password: 'registered-secret' }
+    })));
+    assert.deepEqual(responses.map((response) => response.statusCode).sort(), [201, 409]);
+    assert.equal((await runtime.accounts.list()).filter((account) => account.username === 'one-user').length, 1);
+  } finally { await runtime.close(); }
+});
+
+test('real HTTPS binding advertises registration and signs a new ordinary user in', async () => {
+  const runtime = await fixture();
+  try {
+    const address = await runtime.app.listen({ host: '127.0.0.1', port: 0 });
+    async function call(method: string, path: string, payload?: unknown, authorization?: string) {
+      const data = payload === undefined ? undefined : JSON.stringify(payload);
+      return new Promise<{ status: number; body: Record<string, any> }>((resolve, reject) => {
+        const request = httpsRequest(new URL(path, address), {
+          method,
+          ca: runtime.identity.certificatePem,
+          // Trust the freshly created server certificate and verify its generated DNS name.
+          servername: 'qtmusic.local',
+          headers: {
+            ...(authorization ? { authorization } : {}),
+            ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {})
+          }
+        }, (response) => {
+          const chunks: Buffer[] = [];
+          response.on('data', (chunk: Buffer) => chunks.push(chunk));
+          response.on('end', () => {
+            try { resolve({ status: response.statusCode!, body: JSON.parse(Buffer.concat(chunks).toString()) }); }
+            catch (error) { reject(error); }
+          });
+          response.on('error', reject);
+        });
+        request.setTimeout(5000, () => request.destroy(new Error('HTTPS registration timed out')));
+        request.on('error', reject);
+        request.end(data);
+      });
+    }
+    const info = await call('GET', '/connection/info');
+    assert.equal(info.status, 200);
+    assert.equal(info.body.payload.accountRegistration.endpoint, '/v1/session/register');
+    assert.equal(info.body.payload.accountRegistration.requiresPairedDevice, true);
+    const { code } = runtime.pairing.issueCode();
+    const paired = await call('POST', '/connection/pair', {
+      code, deviceId: 'https-registration-device', displayName: 'HTTPS client', protocolVersion: 1
+    });
+    assert.equal(paired.status, 200);
+    const deviceAuth = `Bearer ${paired.body.payload.token}`;
+    const registered = await call('POST', '/v1/session/register', {
+      username: 'https-listener', displayName: 'HTTPS Listener', password: 'https-listener-secret'
+    }, deviceAuth);
+    assert.equal(registered.status, 201);
+    assert.deepEqual(registered.body.payload.roles, ['user']);
+    const userAuth = `Bearer ${registered.body.payload.accessToken}`;
+    const me = await call('GET', '/v1/session/me', undefined, userAuth);
+    assert.equal(me.status, 200);
+    assert.equal(me.body.payload.userId, registered.body.payload.userId);
+    const loggedIn = await call('POST', '/v1/session/login', {
+      username: 'https-listener', password: 'https-listener-secret'
+    }, deviceAuth);
+    assert.equal(loggedIn.status, 200);
+    assert.equal(loggedIn.body.payload.userId, registered.body.payload.userId);
+  } finally { await runtime.close(); }
 });

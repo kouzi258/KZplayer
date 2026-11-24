@@ -6,6 +6,7 @@
 #include "musicslider.h"
 #include "recbox.h"
 #include "themediconbutton.h"
+#include "interface/AccountSyncTypes.h"
 
 #include <QLabel>
 #include <QLineEdit>
@@ -37,6 +38,7 @@ public:
     CommonPage* likePage = nullptr;
     QLineEdit* lineEdit = nullptr;
     ThemedIconButton* mailbox = nullptr;
+    QPushButton* accountButton = nullptr;
     QLabel* mailboxUnreadBadge = nullptr;
     BtForm* local = nullptr;
     CommonPage* localPage = nullptr;
@@ -73,6 +75,7 @@ public:
 
     void setUnreadInboxCount(int count);
     int unreadInboxCount() const;
+    void setAccountSnapshot(const AccountSessionSnapshot& account);
 
 private:
     QWidget* m_host = nullptr;

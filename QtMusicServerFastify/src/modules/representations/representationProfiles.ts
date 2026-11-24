@@ -5,17 +5,21 @@ export interface RepresentationProfileDefinition {
   id: RepresentationProfile;
   revision: number;
   bitrate: string;
+  channels?: number;
+  sampleRate?: number;
   contentType: 'audio/mp4';
   extension: 'm4a';
 }
 
 const profiles: Record<RepresentationProfile, RepresentationProfileDefinition> = {
   high: { id: 'high', revision: 1, bitrate: '256k', contentType: 'audio/mp4', extension: 'm4a' },
-  'data-saver': { id: 'data-saver', revision: 1, bitrate: '96k', contentType: 'audio/mp4', extension: 'm4a' }
+  'data-saver': { id: 'data-saver', revision: 1, bitrate: '96k', contentType: 'audio/mp4', extension: 'm4a' },
+  balanced: { id: 'balanced', revision: 1, bitrate: '128k', channels: 2, sampleRate: 48000, contentType: 'audio/mp4', extension: 'm4a' },
+  'speech-saver': { id: 'speech-saver', revision: 1, bitrate: '48k', channels: 1, sampleRate: 24000, contentType: 'audio/mp4', extension: 'm4a' }
 };
 
 export function parseRepresentationProfile(value: string): RepresentationProfile | null {
-  return value === 'high' || value === 'data-saver' ? value : null;
+  return Object.hasOwn(profiles, value) ? value as RepresentationProfile : null;
 }
 
 export function representationProfile(value: RepresentationProfile): RepresentationProfileDefinition {

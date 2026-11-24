@@ -34,6 +34,22 @@ public:
         const QString& messageId,
         QString* errorMessage = nullptr) = 0;
     virtual void observe(QObject* context, std::function<void()> observer) = 0;
+    virtual QList<SyncedInboxMessage> archivedInbox() const { return {}; }
+    virtual bool restoreInboxMessage(const QString&, QString* errorMessage = nullptr)
+    {
+        if (errorMessage) *errorMessage = QStringLiteral("当前服务不支持恢复站内信");
+        return false;
+    }
+    virtual bool deleteInboxMessage(const QString&, QString* errorMessage = nullptr)
+    {
+        if (errorMessage) *errorMessage = QStringLiteral("当前服务不支持删除站内信");
+        return false;
+    }
+    virtual bool markAllInboxRead(QString* errorMessage = nullptr)
+    {
+        if (errorMessage) *errorMessage = QStringLiteral("当前服务不支持全部已读");
+        return false;
+    }
 };
 
 #define IUSERDATASYNCSERVICE_IID "com.qtmusic.IUserDataSyncService/1.0"

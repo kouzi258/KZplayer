@@ -3,6 +3,7 @@
 #include "duotoneiconrenderer.h"
 #include "themediconbutton.h"
 #include "interface/FavoritePresentation.h"
+#include "widgets/elidedlabel.h"
 
 #include <QEnterEvent>
 #include <QContextMenuEvent>
@@ -11,6 +12,8 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QVBoxLayout>
 
 namespace
 {
@@ -30,10 +33,10 @@ ThemedIconButton* makeIconButton(const QString& iconPath,
 
 ListItemBox::ListItemBox(QWidget* parent)
     : QWidget(parent)
-    , m_nameLabel(new QLabel(this))
-    , m_singerLabel(new QLabel(this))
-    , m_albumLabel(new QLabel(this))
-    , m_sourceLabel(new QLabel(this))
+    , m_nameLabel(new ElidedLabel(this))
+    , m_singerLabel(new ElidedLabel(this))
+    , m_albumLabel(new ElidedLabel(this))
+    , m_sourceLabel(new ElidedLabel(this))
     , m_likeButton(makeIconButton(QStringLiteral(":/images/like_3.png"),
                                   QStringLiteral("收藏"),
                                   this))
@@ -44,35 +47,56 @@ ListItemBox::ListItemBox(QWidget* parent)
                                          QStringLiteral("添加到歌单"),
                                          this))
 {
-    setMinimumHeight(48);
+    setMinimumHeight(56);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAttribute(Qt::WA_Hover, true);
 
-    m_nameLabel->setMinimumWidth(180);
-    m_nameLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    m_singerLabel->setFixedWidth(180);
-    m_albumLabel->setMinimumWidth(120);
-    m_albumLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    m_sourceLabel->setFixedWidth(150);
-    m_sourceLabel->setAlignment(Qt::AlignCenter);
+    m_nameLabel->setObjectName(QStringLiteral("trackRowTitle"));
+    m_singerLabel->setObjectName(QStringLiteral("trackRowArtist"));
+    m_albumLabel->setObjectName(QStringLiteral("trackRowAlbum"));
+    m_singerLabel->setProperty("textRole", QStringLiteral("secondary"));
+    m_albumLabel->setProperty("textRole", QStringLiteral("secondary"));
+    m_sourceLabel->setProperty("textRole", QStringLiteral("secondary"));
+    QFont sourceFont = m_sourceLabel->font();
+    sourceFont.setPointSize(8);
+    m_sourceLabel->setFont(sourceFont);
     m_sourceLabel->hide();
     m_downloadButton->hide();
+    m_mvButton = makeIconButton(QStringLiteral(":/images/mv.png"),
+                               QStringLiteral("播放这首歌的 MV（本地优先）"), this);
+    m_mvButton->setObjectName(QStringLiteral("musicMvButton"));
+    m_mvButton->setCursor(Qt::PointingHandCursor);
+    m_mvButton->setAccessibleName(QStringLiteral("播放 MV"));
+    m_mvButton->hide();
 
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(14, 6, 10, 6);
+    layout->setContentsMargins(16, 6, 12, 6);
     layout->setSpacing(8);
-    layout->addWidget(m_nameLabel, 2);
-    layout->addWidget(m_singerLabel);
-    layout->addWidget(m_albumLabel, 1);
-    layout->addWidget(m_sourceLabel);
-    layout->addWidget(m_likeButton);
-    layout->addWidget(m_downloadButton);
-    layout->addWidget(m_addPlaylistButton);
+    auto* titleColumn = new QVBoxLayout;
+    titleColumn->setSpacing(2);
+    titleColumn->addWidget(m_nameLabel);
+    titleColumn->addWidget(m_sourceLabel);
+    layout->addLayout(titleColumn, 3);
+    layout->addWidget(m_singerLabel, 2);
+    layout->addWidget(m_albumLabel, 2);
+    auto* actions = new QWidget(this);
+    actions->setObjectName(QStringLiteral("trackRowActions"));
+    actions->setFixedWidth(148);
+    auto* actionLayout = new QHBoxLayout(actions);
+    actionLayout->setContentsMargins(0, 0, 0, 0);
+    actionLayout->setSpacing(4);
+    actionLayout->addStretch();
+    actionLayout->addWidget(m_likeButton);
+    actionLayout->addWidget(m_mvButton);
+    actionLayout->addWidget(m_downloadButton);
+    actionLayout->addWidget(m_addPlaylistButton);
+    layout->addWidget(actions);
 
     connect(m_likeButton,
             &QPushButton::clicked,
             this,
             &ListItemBox::onLikeButtonClicked);
+    connect(m_mvButton, &QPushButton::clicked, this, &ListItemBox::mvRequested);
     connect(m_downloadButton, &QPushButton::clicked, this, [this]() {
         if (!m_downloadUrl.isEmpty())
         {
@@ -86,6 +110,7 @@ ListItemBox::ListItemBox(QWidget* parent)
 }
 
 ListItemBox::~ListItemBox() = default;
+void ListItemBox::setShowMvButton(bool show) { m_mvButton->setVisible(show); }
 
 void ListItemBox::setMusicName(const QString& musicName)
 {
@@ -193,7 +218,13 @@ void ListItemBox::setDownloadUrl(const QUrl& url)
 
 QSize ListItemBox::sizeHint() const
 {
-    return QSize(760, 48);
+    return QSize(480, 56);
+}
+
+void ListItemBox::resizeEvent(QResizeEvent* event)
+{
+    m_albumLabel->setVisible(width() >= 620);
+    QWidget::resizeEvent(event);
 }
 
 void ListItemBox::paintEvent(QPaintEvent* event)
@@ -211,8 +242,6 @@ void ListItemBox::paintEvent(QPaintEvent* event)
         painter.drawRoundedRect(rect().adjusted(2, 1, -2, -1), 5, 5);
     }
 
-    painter.setPen(QPen(palette().color(QPalette::Mid), 1));
-    painter.drawLine(12, height() - 1, width() - 12, height() - 1);
 }
 
 void ListItemBox::enterEvent(QEnterEvent* event)

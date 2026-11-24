@@ -2,6 +2,7 @@
 #define QTMUSIC_H
 
 #include <QWidget>
+#include "widgets/pagenavigationhistory.h"
 #include <QMenu>
 #include <QSystemTrayIcon>
 #include <QJsonObject>
@@ -19,10 +20,16 @@
 #include "interface/HostMediaTrack.h"
 #include <QSqlDatabase>
 #include <QHash>
+#include <functional>
 
 
+class AppSettingsPage;
+struct MusicToolContext;
 class DownloadPage;
 class CorePluginAdapter;
+class MusicCommandRuntime;
+class AssistantChatRuntime;
+class AssistantVoiceRuntime;
 class PluginControlPage;
 class PluginManager;
 class PluginWidgetHost;
@@ -35,6 +42,7 @@ class VlcAudioOutputAdapter;
 class PlaybackAudioOutputSessionSwitcher;
 class AudioOutputHotplugMonitor;
 class LibraryCore;
+class MvLibraryBridge;
 class LibraryScanController;
 class LibraryPlaylistBridge;
 class LibraryUserDataCoordinator;
@@ -46,6 +54,7 @@ class UserDataSyncRuntime;
 class ServerAdministrationRuntime;
 class MusicUploadRuntime;
 class MusicTagRuntime;
+class PlaybackSessionRuntime;
 namespace AudioAnalysis
 {
 class AudioAnalysisRuntime;
@@ -76,7 +85,8 @@ public:
         LibraryCore* libraryCore = nullptr,
         ILanConnectionService* lanConnectionService = nullptr,
         ILanLibraryService* lanLibraryService = nullptr,
-        QWidget* parent = nullptr);
+        QWidget* parent = nullptr,
+        std::function<void(int, const QString&)> startupProgress = {});
     ~QtMusic();
 
     void initUi();
@@ -158,10 +168,16 @@ private slots:
     void onPlaylistPluginPlayRequested(const QString& eventType, const QVariantMap& data);
     void onPluginWidgetCloseRequested(const QString& eventType, const QVariantMap& data);
     void onPluginWidgetOpenRequested(const QString& eventType, const QVariantMap& data);
+    void onMvPlaybackRequested(const QString& eventType, const QVariantMap& data);
+    void onMvPlaybackActivated(const QString& eventType, const QVariantMap& data);
+    void onMvAudioRequested(const QString& eventType, const QVariantMap& data);
     void onOnlineSearchAccepted(const QString& eventType, const QVariantMap& data);
     void onHostFavoriteProjectionChanged(const HostMediaTrack& track, bool liked);
 
 private:
+    void initApplicationSettings();
+    bool openApplicationPage(const QString& page);
+    void configureApplicationCommands(MusicToolContext& context);
     void showDownloadPage();
     void returnFromDownloadPage();
     void showModulePage(QWidget* page);
@@ -171,8 +187,10 @@ private:
     void reloadLocalMusicLibrary(bool switchToLocalPage);
     void appendImportedLocalMusic(const QStringList& importedPaths, bool switchToLocalPage = true);
     void reloadLibraryProjections();
+    void playBoundMv(const QString& audioAssetId);
     void requestLibraryScan(bool switchToLocalPage);
     void refreshUnreadInboxIndicator();
+    void refreshAdministratorAccess();
     void initPluginSystem();
     void initImmersivePlaybackPage();
     void showImmersivePlaybackPage();
@@ -180,11 +198,15 @@ private:
     void updateImmersiveLyrics(qint64 positionMs);
     void mountPluginWidget(const QString& pluginId);
     void unmountPluginWidget(const QString& pluginId);
-    void showPluginWidgetPage(const QString& pluginId);
+    bool showPluginWidgetPage(const QString& pluginId);
     QVector<PlaybackQueueItem> buildPlaybackQueueItems(CommonPage* page, MusicList& sourceList) const;
 
 private:
     LibraryCore* libraryCore;
+    MvLibraryBridge* mvLibrary = nullptr;
+    quint64 m_mvRequestGeneration = 0;
+    QString m_boundMvAudioAsset;
+    QString m_boundMvSession;
     LibraryUserDataCoordinator* libraryUserDataCoordinator;
     AccountSessionRuntime* accountSessionRuntime;
     UserDataSyncRuntime* userDataSyncRuntime;
@@ -199,6 +221,9 @@ private:
     bool switchToLocalAfterScan;
     QtMusicShell* ui;
     PlaybackCoordinator* playbackCoordinator;
+    PlaybackSessionRuntime* playbackSessionRuntime = nullptr;
+    bool m_restoringPlayback = false;
+    bool m_resumeNeedsHistory = false;
     ImmersivePlaybackPage* immersivePlaybackPage;
     AudioAnalysis::AudioAnalysisRuntime* audioAnalysisRuntime;
     DownloadRuntime* downloadRuntime;
@@ -225,13 +250,16 @@ private:
     MusicList externalFavoriteMusicList;
     MusicList recentMusicList;     // 最近播放列表
     DownloadPage* downloadPage;
-    CommonPage* pageBeforeDownload;
     QPushButton* downloadEntryButton;
 
     PluginControlPage* pluginControlPage;
-    QWidget* pageBeforeModule;
+    PageNavigationHistory moduleHistory;
+    AppSettingsPage* settingsPage = nullptr;
 
     CorePluginAdapter* corePluginAdapter;
+    MusicCommandRuntime* musicCommandRuntime = nullptr;
+    AssistantChatRuntime* assistantChatRuntime = nullptr;
+    AssistantVoiceRuntime* assistantVoiceRuntime = nullptr;
     PluginManager* pluginSystem;
     PluginWidgetHost* pluginWidgetHost;
 };

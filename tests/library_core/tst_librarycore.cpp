@@ -121,7 +121,11 @@ private slots:
     void ignoresUntilObservedContentChanges();
     void cancelledScanKeepsLastProjection();
     void migratesLegacyDatabaseOnceWithoutModifyingSource();
+    void reconcilesLegacyAssetWithoutFingerprintConflict();
+    void keepsSampleFingerprintCollisionsSeparate();
+    void readsMetadataAndSortsLocalTracksNaturally();
     void storesPlaylistAgainstStableLibraryIdentity();
+    void projectsRemotePlaybackContextIntoPlaylistItems();
     void linksRemoteAndLocalTracksOnlyByFullHash();
 };
 
@@ -146,6 +150,96 @@ void LibraryCoreTest::createsSchemaAndDeduplicatesAssets()
     QCOMPARE(scalarCount(databasePath, QStringLiteral("media_assets")), 1);
     QCOMPARE(scalarCount(databasePath, QStringLiteral("library_entries")), 2);
     QCOMPARE(scalarCount(databasePath, QStringLiteral("library_schema")), 1);
+}
+
+void LibraryCoreTest::reconcilesLegacyAssetWithoutFingerprintConflict()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = QDir(temporary.path()).filePath(QStringLiteral("music"));
+    QVERIFY(QDir().mkpath(root));
+    const QString mediaPath = QDir(root).filePath(QStringLiteral("legacy.mp3"));
+    QVERIFY(writeFile(mediaPath, "legacy-import-audio"));
+    const QString legacyPath = QDir(temporary.path()).filePath(QStringLiteral("legacy.db"));
+    QVERIFY(createLegacyDatabase(legacyPath, mediaPath));
+
+    const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("library.db"));
+    LibraryCore library;
+    QVERIFY2(library.open(optionsFor(databasePath, root, {legacyPath})).isReady(),
+             "LibraryCore open failed");
+
+    const LibraryReconcileResult result = library.reconcileRoot(QStringLiteral("test-root"));
+    QVERIFY2(result.succeeded(), qPrintable(result.errors.join(QLatin1Char('\n'))));
+    QCOMPARE(scalarCount(databasePath, QStringLiteral("media_assets")), 1);
+    QCOMPARE(library.tracks(LibraryView::Local).size(), 1);
+}
+
+void LibraryCoreTest::keepsSampleFingerprintCollisionsSeparate()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = QDir(temporary.path()).filePath(QStringLiteral("music"));
+    QVERIFY(QDir().mkpath(root));
+    QByteArray first(512 * 1024, 'a');
+    QByteArray second = first;
+    second[128 * 1024] = 'b';
+    QVERIFY(writeFile(QDir(root).filePath(QStringLiteral("first.mp3")), first));
+    QVERIFY(writeFile(QDir(root).filePath(QStringLiteral("second.mp3")), second));
+
+    const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("library.db"));
+    LibraryCore library;
+    QVERIFY(library.open(optionsFor(databasePath, root)).isReady());
+    const LibraryReconcileResult result = library.reconcileRoot(QStringLiteral("test-root"));
+
+    QVERIFY2(result.succeeded(), qPrintable(result.errors.join(QLatin1Char('\n'))));
+    const QList<LibraryTrack> tracks = library.tracks(LibraryView::Local);
+    QCOMPARE(tracks.size(), 2);
+    QVERIFY(tracks.at(0).assetId != tracks.at(1).assetId);
+    QCOMPARE(scalarCount(databasePath, QStringLiteral("media_assets")), 2);
+}
+
+void LibraryCoreTest::readsMetadataAndSortsLocalTracksNaturally()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = QDir(temporary.path()).filePath(QStringLiteral("music"));
+    QVERIFY(QDir().mkpath(root));
+    QVERIFY(writeFile(QDir(root).filePath(QStringLiteral("1. Intro.flac")), "audio-1"));
+    QVERIFY(writeFile(QDir(root).filePath(QStringLiteral("10. Mountain.flac")), "audio-10"));
+    QVERIFY(writeFile(QDir(root).filePath(QStringLiteral("2. Ugly.flac")), "audio-2"));
+
+    const QString databasePath = QDir(temporary.path()).filePath(QStringLiteral("library.db"));
+    LibraryOpenOptions options = optionsFor(databasePath, root);
+    options.metadataReader = [](const QUrl& url) {
+        LibraryMediaMetadata metadata;
+        const QString name = QFileInfo(url.toLocalFile()).completeBaseName();
+        if (name.startsWith(QStringLiteral("1.")))
+            metadata.title = QStringLiteral("Intro");
+        else if (name.startsWith(QStringLiteral("2.")))
+            metadata.title = QStringLiteral("Ugly");
+        else
+            metadata.title = QStringLiteral("Mountain");
+        metadata.artist = QStringLiteral("No Party For Cao Dong");
+        metadata.album = QStringLiteral("The Servile");
+        metadata.durationMs = 180000;
+        return metadata;
+    };
+
+    LibraryCore library;
+    QVERIFY(library.open(options).isReady());
+    QVERIFY(library.reconcileRoot(QStringLiteral("test-root")).succeeded());
+    const QList<LibraryTrack> tracks = library.tracks(LibraryView::Local);
+
+    QCOMPARE(tracks.size(), 3);
+    QCOMPARE(tracks.at(0).title, QStringLiteral("Intro"));
+    QCOMPARE(tracks.at(1).title, QStringLiteral("Ugly"));
+    QCOMPARE(tracks.at(2).title, QStringLiteral("Mountain"));
+    for (const LibraryTrack& track : tracks)
+    {
+        QCOMPARE(track.artist, QStringLiteral("No Party For Cao Dong"));
+        QCOMPARE(track.album, QStringLiteral("The Servile"));
+        QCOMPARE(track.durationMs, qint64(180000));
+    }
 }
 
 void LibraryCoreTest::preservesIdentityAcrossRename()
@@ -377,6 +471,58 @@ void LibraryCoreTest::storesPlaylistAgainstStableLibraryIdentity()
     const QList<LibraryPlaylistItem> items = library.playlistItems(playlistId);
     QCOMPARE(items.size(), 1);
     QCOMPARE(items.constFirst().assetId, track.assetId);
+}
+
+void LibraryCoreTest::projectsRemotePlaybackContextIntoPlaylistItems()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = QDir(temporary.path()).filePath(QStringLiteral("music"));
+    QVERIFY(QDir().mkpath(root));
+
+    LibraryCore library;
+    QVERIFY(library.open(optionsFor(
+        QDir(temporary.path()).filePath(QStringLiteral("library.db")), root)).isReady());
+
+    RemoteCatalogEntry remote;
+    remote.mediaId = QStringLiteral("remote-track");
+    remote.versionTag = QStringLiteral("v1");
+    remote.title = QStringLiteral("Remote Song");
+    remote.artist = QStringLiteral("Remote Artist");
+    remote.album = QStringLiteral("Remote Album");
+    remote.streamUrl = QUrl(QStringLiteral("https://example.test/media/remote-track"));
+    remote.downloadUrl = QUrl(QStringLiteral("https://example.test/download/remote-track"));
+    remote.coverUrl = QStringLiteral("https://example.test/cover.jpg");
+    remote.lyricUrl = QStringLiteral("https://example.test/song.lrc");
+    remote.quality = QStringLiteral("flac");
+    remote.durationMs = 123000;
+
+    RemoteCatalogSnapshot snapshot;
+    snapshot.serverId = QStringLiteral("server-a");
+    snapshot.protocolVersion = 1;
+    snapshot.revision = 1;
+    snapshot.entries = {remote};
+    QVERIFY(library.applyRemoteSnapshot(snapshot));
+
+    const LibraryTrack track = library.tracks(LibraryView::Remote).constFirst();
+    QString playlistId;
+    QString error;
+    QVERIFY2(library.createPlaylist(QStringLiteral("Remote"), {}, {}, &playlistId, &error),
+             qPrintable(error));
+    LibraryPlaylistItem item;
+    item.assetId = track.assetId;
+    item.entryId = track.entryId;
+    item.title = track.title;
+    item.artist = track.artist;
+    item.album = track.album;
+    item.sourceUrl = track.sourceUrl.toString(QUrl::FullyEncoded);
+    QVERIFY2(library.addPlaylistItem(playlistId, item, &error), qPrintable(error));
+
+    const LibraryPlaylistItem projected = library.playlistItems(playlistId).constFirst();
+    QCOMPARE(projected.requestContextId, QStringLiteral("server-a"));
+    QCOMPARE(projected.quality, QStringLiteral("flac"));
+    QCOMPARE(projected.durationMs, qint64(123000));
+    QCOMPARE(projected.downloadUrl, remote.downloadUrl.toString(QUrl::FullyEncoded));
 }
 
 QTEST_MAIN(LibraryCoreTest)

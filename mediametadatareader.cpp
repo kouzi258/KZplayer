@@ -4,6 +4,21 @@
 
 #include <QThread>
 
+namespace
+{
+QString readMetadataText(libvlc_media_t* media,
+                         libvlc_meta_t key)
+{
+    char* raw = libvlc_media_get_meta(media, key);
+    const QString value = qtMusicDecodeVlcText(raw);
+    if (raw)
+    {
+        libvlc_free(raw);
+    }
+    return value;
+}
+}
+
 MediaMetadata MediaMetadataReader::read(
     const QUrl& url,
     int timeoutMs)
@@ -32,12 +47,9 @@ MediaMetadata MediaMetadataReader::read(
         waitedMs += 50;
     }
 
-    metadata.title = qtMusicDecodeVlcText(
-        libvlc_media_get_meta(media, libvlc_meta_Title));
-    metadata.artist = qtMusicDecodeVlcText(
-        libvlc_media_get_meta(media, libvlc_meta_Artist));
-    metadata.album = qtMusicDecodeVlcText(
-        libvlc_media_get_meta(media, libvlc_meta_Album));
+    metadata.title = readMetadataText(media, libvlc_meta_Title);
+    metadata.artist = readMetadataText(media, libvlc_meta_Artist);
+    metadata.album = readMetadataText(media, libvlc_meta_Album);
     metadata.durationMs = libvlc_media_get_duration(media);
 
     libvlc_media_release(media);

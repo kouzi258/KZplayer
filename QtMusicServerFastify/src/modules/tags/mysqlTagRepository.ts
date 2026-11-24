@@ -1,5 +1,6 @@
 import { stableId } from '../../core/ids.js';
 import { activeTagUniqueIndexStatement } from '../../storage/mysql/schema.js';
+import { mysqlLimit } from '../../storage/mysql/mysqlPagination.js';
 import type {
   TagRepository,
   TagSqlConnection,
@@ -266,7 +267,7 @@ export class MySqlTagRepository implements TagRepository {
     return resultRows(await this.pool.execute(
       `${selectAssignments} WHERE tag_key = ?
        ORDER BY weight DESC, music_id LIMIT ? OFFSET ?`,
-      [tagKey.trim(), limit, offset])).map(mapAssignment);
+      [tagKey.trim(), mysqlLimit(limit), mysqlLimit(offset)])).map(mapAssignment);
   }
 
   async setAssignment(input: SongTagAssignment): Promise<SongTagAssignment> {

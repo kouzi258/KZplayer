@@ -89,6 +89,8 @@ public:
     QStringList loadedPluginIds() const;
     QStringList disabledPluginIds() const;
     QString pluginIdForCapability(const QString& capability) const;
+    // Borrowed GUI-thread object, valid only for the current started generation.
+    QObject* pluginCapability(const QString& capability, const QString& versionRange) const;
     PluginInfo pluginInfo(const QString& pluginId) const;
     IPluginWidget* pluginWidget(const QString& pluginId) const;
 

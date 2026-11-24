@@ -599,7 +599,7 @@ void LoopbackStreamServer::flushConnection(
     }
     if (connection->requestComplete
         && connection->chunkRequestId == 0
-        && connection->nextSlice
+        && connection->nextSlice + kChunkWindowSize / 2
                >= connection->windowEndSlice)
     {
         requestNextWindow(socket);
@@ -618,14 +618,16 @@ void LoopbackStreamServer::requestNextWindow(
         return;
     }
 
+    const qsizetype firstSlice = qMax(connection->nextSlice, connection->windowEndSlice);
+    if (firstSlice >= connection->slices.size()) return;
     connection->windowEndSlice =
-        qMin(connection->nextSlice + kChunkWindowSize,
+        qMin(firstSlice + kChunkWindowSize,
              connection->slices.size());
     QVector<qint64> chunkIndices;
     chunkIndices.reserve(
         connection->windowEndSlice
-        - connection->nextSlice);
-    for (qsizetype index = connection->nextSlice;
+        - firstSlice);
+    for (qsizetype index = firstSlice;
          index < connection->windowEndSlice;
          ++index)
     {

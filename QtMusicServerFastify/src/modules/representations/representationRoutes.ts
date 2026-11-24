@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { ok } from '../../core/envelope.js';
 import { parseByteRange } from '../media/byteRangeParser.js';
 import { parseRepresentationProfile } from './representationProfiles.js';
+import { selectAdaptiveProfile } from './adaptiveStreamingPolicy.js';
 import type { RepresentationArtifact, RepresentationResult } from './representationTypes.js';
 
 function payload(result: RepresentationResult) {
@@ -53,8 +54,36 @@ export const representationRoutes: FastifyPluginAsync = async (app) => {
   async function resolveRequest(
     method: 'resolve' | 'request',
     params: { mediaId: string; profile: string },
-    reply: FastifyReply
+    reply: FastifyReply,
+    body?: unknown
   ) {
+    if (params.profile === 'auto' && method === 'request') {
+      const network = body && typeof body === 'object' ? (body as { network?: unknown }).network : undefined;
+      const profile = selectAdaptiveProfile(network);
+      const previous = network && typeof network === 'object'
+        ? (network as { current_profile?: unknown }).current_profile : undefined;
+      const upgrading = (previous === 'speech-saver' && profile !== 'speech-saver')
+        || (previous === 'data-saver' && profile === 'balanced');
+      let result = await app.qt.representations.request(params.mediaId, profile);
+      if (!result) return reply.code(404).send({ code: 404, message: 'music not found', payload: {} });
+      // A prepared emergency rendition can start immediately while a higher one is queued.
+      if (!upgrading && profile !== 'speech-saver' && result.state === 'preparing') {
+        const emergency = await app.qt.representations.resolve(params.mediaId, 'speech-saver');
+        if (emergency?.state === 'ready') result = emergency;
+      }
+      if (result.state === 'ready' && profile !== 'speech-saver') {
+        // Reuse the bounded, deduplicated queue; never transcode on the HTTP thread.
+        await app.qt.representations.request(params.mediaId, 'speech-saver');
+      }
+      const response = payload(result);
+      if (result.state === 'preparing') reply.header('Retry-After', String(result.retryAfterSeconds ?? 2));
+      return reply.code(resultStatus(result)).send(ok({
+        ...response, requested_profile: 'auto', selected_profile: result.artifact?.profile ?? profile,
+        actual_profile: result.artifact?.profile ?? null,
+        // Automatic playback must wait for AAC rather than silently switching to the original.
+        fallback: null
+      }));
+    }
     const profile = parseRepresentationProfile(params.profile);
     if (!profile) return reply.code(400).send({ code: 400, message: 'unsupported profile', payload: {} });
     const result = method === 'request'
@@ -67,7 +96,7 @@ export const representationRoutes: FastifyPluginAsync = async (app) => {
   app.get('/media/representations/:mediaId/:profile', (request, reply) =>
     resolveRequest('resolve', request.params as { mediaId: string; profile: string }, reply));
   app.post('/media/representations/:mediaId/:profile/prepare', (request, reply) =>
-    resolveRequest('request', request.params as { mediaId: string; profile: string }, reply));
+    resolveRequest('request', request.params as { mediaId: string; profile: string }, reply, request.body));
 
   async function sendContent(request: { params: unknown; headers: { range?: string } }, reply: FastifyReply, head: boolean) {
     const params = request.params as { mediaId: string; profile: string };

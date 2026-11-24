@@ -4,18 +4,147 @@
 #include "plugins/lan_library/lanlibrarypage.h"
 #include "interface/IHostCapabilityProvider.h"
 #include "interface/PluginCapabilities.h"
+#include "interface/IAccountSessionService.h"
 #include <QPointer>
 #include <QFrame>
 #include <QLabel>
+#include <QComboBox>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QSignalSpy>
 #include <QTcpServer>
+#include <QTableWidget>
 #include <QTest>
 #include "lan_test_host.h"
+#include "plugineventbus.h"
+#include "interface/PluginEvents.h"
+
+class RegistrationEvents final : public QObject
+{
+    Q_OBJECT
+public:
+    QList<QPair<QString, QVariantMap>> received;
+public slots:
+    void record(const QString& type, const QVariantMap& data) { received.append({type, data}); }
+};
+
+class RegistrationLibrary final : public QObject, public ILanLibraryService
+{
+    Q_OBJECT
+    Q_INTERFACES(ILanLibraryService)
+public:
+    LanLibrarySnapshot value;
+    LanLibrarySnapshot lanLibrarySnapshot() const override { return value; }
+    bool acceptingRequests() const override { return true; }
+    void startDiscovery() override {}
+    void addManualAddress(const QString&) override {}
+    void setActiveServer(const QString&) override {}
+    void connectToServer(const QString&) override {}
+    void pair(const QString&, const QString&, bool) override {}
+    void forget(const QString&) override {}
+    void synchronize(const QString&) override {}
+    void setPreferredQualityProfile(const QString&) override {}
+    QMetaObject::Connection observeLanLibrary(QObject* context,
+        std::function<void(const LanLibrarySnapshot&)> observer) override
+    { return connect(this, &RegistrationLibrary::changed, context, std::move(observer)); }
+signals:
+    void changed(const LanLibrarySnapshot& value);
+};
+
+class RegistrationAccount final : public QObject, public IAccountSessionService
+{
+    Q_OBJECT
+    Q_INTERFACES(IAccountSessionService)
+public:
+    AccountSessionSnapshot value;
+    AccountSessionSnapshot snapshot() const override { return value; }
+    void login(const QString&, const QString&, const QString&, bool) override {}
+    void logout() override {}
+    bool canRegister(const QString& serverId) const override
+    { return serverId == QStringLiteral("paired-server") && value.userId.isEmpty(); }
+    void observe(QObject* context, std::function<void()> observer) override
+    { connect(this, &RegistrationAccount::changed, context, std::move(observer)); }
+signals:
+    void changed();
+};
 
 class LanLibraryLifecycleTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void mvActionsOnlyAppearForAvailableSongs()
+    {
+        RegistrationLibrary library;
+        library.value.enabled = true; library.value.activeServerId = QStringLiteral("server");
+        LanLibraryServer server; server.serverId = QStringLiteral("server"); server.state = LanLibraryServerState::Online;
+        library.value.servers.append(server);
+        LanLibraryTrack track; track.media.requestContextId = server.serverId; track.media.mediaId = QStringLiteral("with-mv");
+        track.media.title = QStringLiteral("Song"); track.available = true;
+        library.value.tracks.append(track);
+        LanLibraryPage page(&library);
+        QCOMPARE(page.findChildren<QPushButton*>(QStringLiteral("lanMvButton")).size(), 0);
+        page.setMvAssets({track.media.mediaId});
+        const auto buttons = page.findChildren<QPushButton*>(QStringLiteral("lanMvButton"));
+        QCOMPARE(buttons.size(), 1);
+        QSignalSpy requested(&page, &LanLibraryPage::mvRequested);
+        buttons.first()->click(); QCOMPARE(requested.size(), 1);
+        QCOMPARE(requested.first().first().toString(), track.media.mediaId);
+        page.setMvAssets({}); QVERIFY(page.findChild<QTableWidget*>()->isColumnHidden(7));
+    }
+
+    void pairedServerOffersRegistrationEntry()
+    {
+        BasicEventBus events;
+        RegistrationEvents received;
+        events.subscribe(PluginEvents::PluginWidgetOpenRequested,
+            IBaseEventBus::Subscription(&received, SLOT(record(QString,QVariantMap))));
+        events.subscribe(PluginEvents::AccountRegistrationRequested,
+            IBaseEventBus::Subscription(&received, SLOT(record(QString,QVariantMap))));
+        RegistrationLibrary service;
+        service.value.enabled = true;
+        service.value.activeServerId = QStringLiteral("paired-server");
+        LanLibraryServer server;
+        server.serverId = service.value.activeServerId;
+        server.displayName = QStringLiteral("Home server");
+        server.state = LanLibraryServerState::PairingRequired;
+        service.value.servers.append(server);
+        RegistrationAccount account;
+        LanTestHost host;
+        host.events = &events;
+        host.service = &service;
+        host.accountService = &account;
+        LanLibraryPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        auto* page = plugin.widget();
+        page->show();
+        auto* registration = page->findChild<QPushButton*>(QStringLiteral("lanRegisterButton"));
+        QVERIFY2(registration, "The server binding page must provide a registration entry");
+        QVERIFY(!registration->isVisible());
+        service.value.servers[0].state = LanLibraryServerState::Online;
+        emit service.changed(service.value);
+        QVERIFY(registration->isVisible());
+        QSignalSpy requests(page, SIGNAL(accountRegistrationRequested(QString)));
+        registration->click();
+        QCOMPARE(requests.size(), 1);
+        QCOMPARE(requests.first().first().toString(), service.value.activeServerId);
+        QCOMPARE(received.received.size(), 2);
+        QCOMPARE(received.received[0].first, PluginEvents::PluginWidgetOpenRequested);
+        QCOMPARE(received.received[0].second.value(QStringLiteral("pluginId")).toString(),
+            QStringLiteral("qt_music.online_music"));
+        QCOMPARE(received.received[1].first, PluginEvents::AccountRegistrationRequested);
+        QCOMPARE(received.received[1].second.value(QStringLiteral("serverId")).toString(),
+            service.value.activeServerId);
+        account.value.userId = QStringLiteral("signed-in-user");
+        account.value.state = AccountSessionState::SignedIn;
+        emit account.changed();
+        QVERIFY(!registration->isVisible());
+        account.value = {};
+        emit account.changed();
+        QVERIFY(registration->isVisible());
+        plugin.cleanup();
+    }
+
     void layoutContract()
     {
         DisabledLanConnectionService connections;
@@ -34,18 +163,32 @@ private slots:
         QVERIFY(page->findChild<QWidget*>(QStringLiteral("lanStatusPanel")));
         QVERIFY(page->findChild<QWidget*>(QStringLiteral("lanToolBar")));
         QVERIFY(page->findChild<QLabel*>(QStringLiteral("lanEmptyState")));
+        auto* quality = page->findChild<QComboBox*>(QStringLiteral("qualityCombo"));
+        QVERIFY(quality);
+        QCOMPARE(quality->currentData().toString(), QStringLiteral("auto"));
+        QVERIFY(quality->findData(QStringLiteral("original")) >= 0);
+        runtime.setPreferredQualityProfile(QStringLiteral("original"));
+        QCOMPARE(quality->currentData().toString(), QStringLiteral("original"));
+        runtime.setPreferredQualityProfile(QStringLiteral("auto"));
+        QCOMPARE(quality->currentData().toString(), QStringLiteral("auto"));
 
         auto* serverPanel = page->findChild<QFrame*>(
             QStringLiteral("serverPanel"));
         QVERIFY(serverPanel);
-        QVERIFY(serverPanel->minimumWidth() >= 260);
-        QVERIFY(serverPanel->maximumWidth() <= 300);
+        page->resize(720,480); page->show(); QCoreApplication::processEvents();
+        QVERIFY(serverPanel->width() >= 180);
+        QVERIFY(serverPanel->width() <= 190);
+        QCOMPARE(page->width(),720);
+        page->resize(1200,760); QCoreApplication::processEvents();
+        QVERIFY(serverPanel->width() >= 180);
+        QVERIFY(serverPanel->width() <= 240);
 
         auto* search = page->findChild<QLineEdit*>(
             QStringLiteral("searchEdit"));
         QVERIFY(search);
         QCOMPARE(search->sizePolicy().horizontalPolicy(),
                  QSizePolicy::Expanding);
+        QVERIFY(search->width() >= 180);
         plugin.cleanup();
     }
 

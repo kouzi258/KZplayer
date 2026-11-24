@@ -360,9 +360,31 @@ void MusicUploadRuntime::finishTask(const QString& taskId,
         task.snapshot.state = QStringLiteral("failed");
         task.snapshot.errorCode = payload.value(QStringLiteral("error_code"))
             .toString(QStringLiteral("upload_failed"));
-        task.snapshot.errorMessage = !tlsRejection.isEmpty()
-            ? tlsRejection
-            : envelope.value(QStringLiteral("message")).toString(reply->errorString());
+        // The server rejects the request before the body is drained, so the
+        // response is usually unreadable and all that is left is Qt's
+        // "Unable to write". Keep the HTTP status visible so a rejection can
+        // be told apart from a genuine transport failure.
+        const QString serverMessage =
+            envelope.value(QStringLiteral("message")).toString();
+        if (!tlsRejection.isEmpty())
+        {
+            task.snapshot.errorMessage = tlsRejection;
+        }
+        else if (!serverMessage.isEmpty())
+        {
+            task.snapshot.errorMessage = status > 0
+                ? QStringLiteral("%1（HTTP %2）").arg(serverMessage).arg(status)
+                : serverMessage;
+        }
+        else if (status > 0)
+        {
+            task.snapshot.errorMessage = QStringLiteral("HTTP %1：%2")
+                .arg(status).arg(reply->errorString());
+        }
+        else
+        {
+            task.snapshot.errorMessage = reply->errorString();
+        }
     }
     else
     {

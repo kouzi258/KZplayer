@@ -4,6 +4,11 @@
 #include <QString>
 
 namespace PluginCapabilities {
+inline const QString AssistantChat = QStringLiteral("host.assistant-chat");
+inline const QString AssistantVoice = QStringLiteral("host.assistant-voice");
+inline const QString MusicCommands = QStringLiteral("host.music-commands");
+inline const QString MvPlayer = QStringLiteral("media.mv-player");
+inline const QString MvLibrary = QStringLiteral("library.mv-videos");
 inline const QString HostMediaActions = QStringLiteral("host.media-actions");
 
 inline const QString PlaylistManagement =

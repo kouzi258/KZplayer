@@ -1,0 +1,12 @@
+{
+  "id": "qt_music.mv_player",
+  "name": "MV 播放器",
+  "version": "1.1.0",
+  "description": "使用 VLC 播放本地视频与服务器视频流。",
+  "author": "QtMusic",
+  "provides": [{ "capability": "media.mv-player", "version": "1.1.0" }],
+  "requires": [{ "capability": "library.mv-videos", "version": ">=1.1.0 <2.0.0", "required": false }],
+  "defaultEnabled": true,
+  "navigationPlacement": "hidden",
+  "requiresSession": false
+}

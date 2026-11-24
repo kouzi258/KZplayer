@@ -56,7 +56,7 @@ assert_file_no_match("authsession.cpp" "auth/token")
 assert_file_no_match("interface/IHttpClientManager.h" "setToken")
 assert_file_no_match("plugincore.cpp" "Authorization")
 
-function(assert_plugin_disabled relative_path expected_id)
+function(assert_plugin_default relative_path expected_id expected_enabled)
     set(path "${project_root}/${relative_path}")
     if(NOT EXISTS "${path}")
         message(FATAL_ERROR "Missing plugin metadata: ${relative_path}")
@@ -74,21 +74,24 @@ function(assert_plugin_disabled relative_path expected_id)
         message(FATAL_ERROR
                 "Unexpected plugin id in ${relative_path}: ${plugin_id}")
     endif()
-    if(default_enabled)
+    if(NOT "${default_enabled}" STREQUAL "${expected_enabled}")
         message(FATAL_ERROR
-                "Postponed plugin must be disabled by default: ${plugin_id}")
+                "Unexpected default activation for ${plugin_id}: ${default_enabled}")
     endif()
 endfunction()
 
-assert_plugin_disabled(
+assert_plugin_default(
     "plugins/online_music/onlinemusicplugin.json"
-    "qt_music.online_music")
-assert_plugin_disabled(
+    "qt_music.online_music" ON)
+assert_plugin_default(
     "plugins/upload/uploadplugin.json"
-    "qt_music.upload")
-assert_plugin_disabled(
+    "qt_music.upload" ON)
+assert_plugin_default(
     "plugins/mailbox/mailboxplugin.json"
-    "qt_music.mailbox")
+    "qt_music.mailbox" ON)
+assert_plugin_default(
+    "plugins/admin/adminplugin.json"
+    "qt_music.admin" ON)
 
 file(GLOB_RECURSE production_cpp LIST_DIRECTORIES false
      "${project_root}/*.cpp")
@@ -138,15 +141,22 @@ if(NOT playback_coordinator_constructions EQUAL 1)
             "Expected one production PlaybackCoordinator construction, found ${playback_coordinator_constructions}")
 endif()
 
-if(NOT media_cache_gateway_constructions EQUAL 1
-   OR NOT media_cache_gateway_files STREQUAL "playbackcoordinatorruntime.cpp")
+set(allowed_media_cache_gateway_files
+    "lan_connection/lanmvclient.cpp"
+    "playbackcoordinatorruntime.cpp")
+list(SORT media_cache_gateway_files)
+if(NOT media_cache_gateway_constructions EQUAL 2
+   OR NOT media_cache_gateway_files STREQUAL allowed_media_cache_gateway_files)
     message(FATAL_ERROR
-            "MediaCacheGateway ownership escaped PlaybackCoordinator runtime: ${media_cache_gateway_files}")
+            "MediaCacheGateway ownership escaped the audio/MV runtimes: ${media_cache_gateway_files}")
 endif()
 
 set(allowed_legacy_ddl_files
     "library_core/librarycore.cpp"
+    "library_core/musicplaylistcommands.cpp"
     "media_cache/cacheindex.cpp"
+    "music_assistant/chathistorystore.cpp"
+    "playback_state/playbackstatestore.cpp"
     "playlist_module/playliststore.cpp"
     "qtmusic_library.cpp"
     "task_core/usertaskstore.cpp")
@@ -216,6 +226,8 @@ foreach(relative_path IN LISTS legacy_write_gate_files)
 endforeach()
 
 file(READ "${project_root}/CMakeLists.txt" cmake_contents)
+file(READ "${project_root}/cmake/QtMusicCore.cmake" shared_core_contents)
+string(APPEND cmake_contents "\n${shared_core_contents}")
 string(REGEX MATCHALL "QtMusicUserDataCore" user_data_core_references
        "${cmake_contents}")
 list(LENGTH user_data_core_references user_data_core_reference_count)

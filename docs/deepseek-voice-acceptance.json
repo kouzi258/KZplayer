@@ -1,0 +1,41 @@
+{
+  "date": "2026-10-12",
+  "mcpName": "DeepSeek Voice",
+  "pluginId": "qt_music.deepseek_voice",
+  "pythonTests": 4,
+  "pipCheck": "passed",
+  "qtSuitesPassed": [
+    "QtMusicAssistantVoiceTest",
+    "QtMusicDeepSeekVoiceTest",
+    "QtMusicDeepSeekVoiceOwnershipCheck",
+    "QtMusicAssistantChatTest",
+    "QtMusicDesktopPetTest",
+    "QtMusicMusicAssistantTest",
+    "QtMusicMusicCommandCapabilityTest"
+  ],
+  "livePlayback": {
+    "state": "completed",
+    "audio": "D:\\DeepSeek Voice\\outputs\\mcp\\voice_c126f9a0356247fbab29cb970f77d0bc_000.wav",
+    "sampleRate": 24000,
+    "channels": 1,
+    "subtype": "PCM_16",
+    "durationSeconds": 3.76,
+    "log": "build/deepseek-voice-release-en/voice-live-final.txt"
+  },
+  "mcpAcceptance": "D:\\DeepSeek Voice\\outputs\\mcp_acceptance.json",
+  "package": {
+    "path": "dist/DeepSeekVoice-QtMusic-Windows-x64-20261012.zip",
+    "sha256": "c2cacc8d00dfc07ae3ff68eec8b820438530bad598ff185a9a0ce904c48cd081",
+    "files": 433,
+    "businessPlugins": 11,
+    "extractedVerification": "passed"
+  },
+  "existingGuardIssue": {
+    "test": "QtMusicExecutionBaselineCheck",
+    "reason": "Pre-existing SQL DDL locations exceed the guard allowlist",
+    "files": [
+      "library_core/musicplaylistcommands.cpp",
+      "music_assistant/chathistorystore.cpp"
+    ]
+  }
+}

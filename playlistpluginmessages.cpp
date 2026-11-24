@@ -23,6 +23,9 @@ inline const QString Songs = QStringLiteral("songs");
 inline const QString Index = QStringLiteral("index");
 inline const QString Position = QStringLiteral("position");
 inline const QString AddedAt = QStringLiteral("addedAt");
+inline const QString LibraryEntryId = QStringLiteral("libraryEntryId");
+inline const QString RequestContextId = QStringLiteral("requestContextId");
+inline const QString DurationMs = QStringLiteral("durationMs");
 }
 }
 
@@ -113,10 +116,17 @@ QVariantMap PlaylistPluginMessages::songPayload(const PlaylistSong& song)
 {
     QVariantMap payload;
     payload.insert(Keys::MusicId, song.musicId);
+    payload.insert(Keys::LibraryEntryId, song.libraryEntryId);
     payload.insert(Keys::Title, song.title);
     payload.insert(Keys::Artist, song.artist);
     payload.insert(Keys::Album, song.album);
     payload.insert(Keys::SourceUrl, song.sourceUrl);
+    payload.insert(Keys::CoverUrl, song.coverUrl);
+    payload.insert(Keys::LyricUrl, song.lyricUrl);
+    payload.insert(Keys::DownloadUrl, song.downloadUrl);
+    payload.insert(Keys::Quality, song.quality);
+    payload.insert(Keys::RequestContextId, song.requestContextId);
+    payload.insert(Keys::DurationMs, song.durationMs);
     payload.insert(Keys::Position, song.position);
     payload.insert(Keys::AddedAt, song.addedAt);
     return payload;
@@ -126,10 +136,17 @@ PlaylistSong PlaylistPluginMessages::songFromPayload(const QVariantMap& payload)
 {
     PlaylistSong song;
     song.musicId = payload.value(Keys::MusicId).toString();
+    song.libraryEntryId = payload.value(Keys::LibraryEntryId).toString();
     song.title = payload.value(Keys::Title).toString();
     song.artist = payload.value(Keys::Artist).toString();
     song.album = payload.value(Keys::Album).toString();
     song.sourceUrl = payload.value(Keys::SourceUrl).toString();
+    song.coverUrl = payload.value(Keys::CoverUrl).toString();
+    song.lyricUrl = payload.value(Keys::LyricUrl).toString();
+    song.downloadUrl = payload.value(Keys::DownloadUrl).toString();
+    song.quality = payload.value(Keys::Quality).toString();
+    song.requestContextId = payload.value(Keys::RequestContextId).toString();
+    song.durationMs = payload.value(Keys::DurationMs).toLongLong();
     song.position = payload.value(Keys::Position).toInt();
     song.addedAt = payload.value(Keys::AddedAt).toString();
     return song;

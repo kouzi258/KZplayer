@@ -111,4 +111,8 @@ void MusicSlider::updateFromPosition(int x, bool emitPosition)
     {
         emit setMusicSliderPositon(m_ratio);
     }
+    else
+    {
+        emit seekPreviewed(m_ratio);
+    }
 }

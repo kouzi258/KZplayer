@@ -9,6 +9,7 @@ class LanTestHost final : public IBasePlugin, public IHostCapabilityProvider,
                           public IHostMediaActions
 {
 public:
+    IBaseEventBus* events = nullptr;
     QObject* service = nullptr;
     QObject* accountService = nullptr;
     QObject* syncService = nullptr;
@@ -30,7 +31,7 @@ public:
     QStringList dependencies() const override { return {}; }
     void setCore(IBasePlugin*) override {}
     IBasePlugin* core() const override { return nullptr; }
-    IBaseEventBus* eventManager() const override { return nullptr; }
+    IBaseEventBus* eventManager() const override { return events; }
     IDatabaseManager* databaseManager() const override { return nullptr; }
     ILogManager* logManager() const override { return nullptr; }
     IHttpClientManager* httpClientManager() const override { return nullptr; }

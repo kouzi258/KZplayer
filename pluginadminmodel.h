@@ -53,6 +53,7 @@ public:
 
     void setPluginManager(PluginManager* manager);
     PluginManager* pluginManager() const;
+    void setAdministrator(bool administrator);
 
     Snapshot snapshot() const;
     ActionResult run(Action action, const QString& pluginIdOrFilePath) const;
@@ -62,6 +63,7 @@ public:
 
 private:
     PluginManager* m_manager;
+    bool m_administrator = false;
 };
 
 #endif // PLUGINADMINMODEL_H

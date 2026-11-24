@@ -2,6 +2,11 @@
     <qresource prefix="/">
         <file>styles/themes/stage_dark.json</file>
         <file>styles/themes/studio_light.json</file>
+        <file>styles/themes/midnight_forest.json</file>
+        <file>styles/themes/warm_paper.json</file>
+        <file>styles/themes/cyberpunk.json</file>
+        <file>styles/scenes/cyberpunk-city.png</file>
+        <file>styles/themes/tavern_adventure.json</file>
         <file>images/generated_duotone/add_primary.png</file>
         <file>images/generated_duotone/add_accent.png</file>
         <file>images/generated_duotone/down_primary.png</file>
@@ -84,8 +89,6 @@
         <file>images/rec.png</file>
         <file>images/recent.png</file>
         <file>images/recentbg.png</file>
-        <file>images/recImage.qrc</file>
-        <file>images/resource.qrc</file>
         <file>images/shuffle.png</file>
         <file>images/shuffle_2.png</file>
         <file>images/silent.png</file>

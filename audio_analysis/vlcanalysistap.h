@@ -10,7 +10,7 @@ namespace AudioAnalysis
 {
 class PcmFrameQueue;
 
-class VlcAnalysisTap final : public QObject
+class VlcAnalysisTap : public QObject
 {
     Q_OBJECT
 
@@ -19,17 +19,17 @@ public:
                             QObject* parent = nullptr);
     ~VlcAnalysisTap() override;
 
-    bool open(quint64 sessionId,
-              const QUrl& mediaUrl,
-              qint64 positionMs);
-    bool play();
-    void pause();
-    void seek(qint64 positionMs);
-    void close();
+    virtual bool open(quint64 sessionId,
+                      const QUrl& mediaUrl,
+                      qint64 positionMs);
+    virtual bool play();
+    virtual void pause();
+    virtual void seek(qint64 positionMs);
+    virtual void close();
 
-    bool isOpen() const;
-    quint64 sessionId() const;
-    qint64 positionMs() const;
+    virtual bool isOpen() const;
+    virtual quint64 sessionId() const;
+    virtual qint64 positionMs() const;
 
 signals:
     void unavailable(quint64 sessionId,

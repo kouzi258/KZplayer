@@ -2,6 +2,7 @@
 #define UPLOADPLUGIN_H
 
 #include "interface/IBasePlugin.h"
+#include "interface/IAccountSessionService.h"
 #include "interface/IMusicUploadService.h"
 #include "interface/IMusicTagService.h"
 #include "interface/IPluginWidget.h"
@@ -56,8 +57,12 @@ private:
     QPointer<UploadModulePage> m_page;
     QPointer<QObject> m_serviceObject;
     QPointer<QObject> m_tagServiceObject;
+    QPointer<QObject> m_accountObject;
+    QPointer<QObject> m_observationContext;
     IMusicUploadService* m_service = nullptr;
     IMusicTagService* m_tagService = nullptr;
+    IAccountSessionService* m_account = nullptr;
+    bool m_hasAccountCapability = false;
     QSet<QString> m_notifiedUploadIds;
     bool m_started = false;
 };

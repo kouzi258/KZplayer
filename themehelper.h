@@ -51,6 +51,7 @@ struct ThemeConfig
     QString displayFont;
     QString bodyFont;
     QString utilityFont;
+    QString sceneImage;
 };
 
 ThemeConfig defaultTheme();
@@ -60,6 +61,8 @@ void applyTheme(QApplication& application, const ThemeConfig& theme);
 ThemeConfig makeTheme(const QColor& backgroundColor, const QColor& accentColor);
 ThemeConfig themeById(const QString& themeId);
 QStringList availableThemeIds();
+QString themeOverrideDirectory();
+bool setThemeBackgroundImage(const QString& themeId, const QString& filePath, QString* error = nullptr);
 QVariantMap tokenMap(const ThemeConfig& theme);
 }
 

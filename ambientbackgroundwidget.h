@@ -41,8 +41,6 @@ private:
     QColor m_targetSecondary;
     QColor m_targetTertiary;
     bool m_animationEnabled = true;
-    qreal m_audioRms = 0.0;
-    qreal m_beatStrength = 0.0;
 };
 
 #endif // AMBIENTBACKGROUNDWIDGET_H
