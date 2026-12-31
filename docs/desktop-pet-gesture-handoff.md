@@ -258,10 +258,11 @@ tail -5 pet_test.log
 2. **侧边探头贴边**：断言窗口几何使得"画布贴边侧 == 屏幕边"，容差 ±1px。
 3. **轮播不会打断播放**：音乐在播（`action() == Dance`）时，轮播一条都不许抽出来。
 
-### 重度视觉验收（目前唯一的手段）
+### 桌宠视觉验收
 
-设置环境变量 `QTMUSIC_PET_REVIEW_DIR` 后跑测试，会执行 `renderReviewArtifacts()`
-（现在默认 SKIP），逐条动作导出序列帧到该目录。这是肉眼确认"动作真的对"的唯一途径。
+日常测试只做断言。将 `QTMUSIC_PET_REVIEW_DIR` 指向单独的测试目录后，运行
+`renderReviewArtifacts()` 可以查看动作与表情预览。需要逐帧核对时，额外设置
+`QTMUSIC_PET_EXPORT_FRAMES=1`。复查结束后清除这两个环境变量，防止下次测试继续写入序列帧。
 
 ---
 

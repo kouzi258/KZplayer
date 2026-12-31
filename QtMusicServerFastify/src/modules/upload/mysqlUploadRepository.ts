@@ -46,8 +46,36 @@ export class MySqlUploadRepository implements UploadRepository {
   constructor(private readonly pool: UploadSqlPool) {}
 
   async create(record: UploadRecord): Promise<UploadRecord> {
+    return this.insert(this.pool, record);
+  }
+
+  async reserveIntake(record: UploadRecord, sinceIso: string, limit: number): Promise<boolean> {
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      // Serialize the reservation only. The file streams outside the transaction.
+      const [owners] = await connection.execute(
+        'SELECT user_id FROM users WHERE user_id = ? FOR UPDATE', [record.userId]);
+      if (!(owners as SqlRow[]).length) throw new Error('upload account no longer exists');
+      const [rows] = await connection.execute(
+        `SELECT COUNT(*) AS count FROM uploads WHERE user_id = ?
+         AND created_at >= ? AND status <> 'upload_failed'`,
+        [record.userId, mysqlDateTime(sinceIso)]);
+      const allowed = Number((rows as SqlRow[])[0].count) < limit;
+      if (allowed) await this.insert(connection, record);
+      await connection.commit();
+      return allowed;
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  private async insert(db: Pick<UploadSqlConnection, 'execute'>, record: UploadRecord): Promise<UploadRecord> {
     const row = normalizeUploadRecord(record);
-    await this.pool.execute(
+    await db.execute(
       `INSERT INTO uploads
        (upload_id, user_id, username, original_name, stored_name, size, status,
         created_at, updated_at, reviewer_user_id, review_detail,
@@ -66,6 +94,12 @@ export class MySqlUploadRepository implements UploadRepository {
       `${selectUpload} WHERE upload_id = ? LIMIT 1`, [uploadId.trim()]);
     const row = (rows as SqlRow[])[0];
     return row ? mapUpload(row) : null;
+  }
+
+  async pendingCount(): Promise<number> {
+    const [rows]=await this.pool.execute(
+      "SELECT COUNT(*) count FROM uploads WHERE status IN ('pending_review','publishing_failed','rejecting_failed')");
+    return Number((rows as SqlRow[])[0].count);
   }
 
   async listPending(limit: number, offset: number): Promise<UploadRecord[]> {

@@ -20,6 +20,9 @@ test('scanner discovers nested audio and ignores unrelated files', async () => {
     assert.equal(observations[0].artist, 'Artist');
     assert.equal(observations[0].title, 'Song');
     assert.equal(observations[0].album, 'Disc 1');
+    await writeFile(join(root, 'From Phone.OpUs'), 'audio');
+    const phone = (await new MediaCatalogScanner(root).scan()).find((row) => row.quality === 'opus');
+    assert.equal(phone?.contentType, 'audio/opus');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -67,7 +70,49 @@ test('scanner hashes exact bytes even when metadata, size, and modified time mat
     assert.equal(first.contentHash, createHash('sha256').update('aaaa').digest('hex'));
     assert.equal(second.contentHash, createHash('sha256').update('bbbb').digest('hex'));
     assert.notEqual(first.contentHash, second.contentHash);
+    assert.notEqual(first.versionTag, second.versionTag);
+    assert.equal((await scanner.scan())[0].versionTag, second.versionTag);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('warm and restarted scans reuse durable stamps and detect changes, removal and restoration', async () => {
+  const root = await mkdtemp(join(tmpdir(),'qt-warm-'));
+  const open=()=>new DefaultMediaCatalog(
+    new SqliteMediaCatalogRepository(join(root,'catalog.db')),new MediaCatalogScanner(root),60000);
+  let catalog=open();
+  try{
+    const file=join(root,'A.mp3');
+    const other=join(root,'B.flac');
+    const fixed=new Date(1700000000000);
+    await writeFile(file,'aaa');
+    await utimes(file,fixed,fixed);
+    await writeFile(other,'music');
+    assert.equal((await catalog.initialize())?.inserted,2);
+    const old=(await catalog.search('A',10,0)).tracks[0].contentHash;
+    await catalog.close();
+    catalog=open();
+    assert.equal((await catalog.initialize())?.changed,false);
+    assert.equal(catalog.status().reused,2);
+    assert.equal(catalog.status().hashed,0);
+    await writeFile(file,'bbb');
+    await utimes(file,fixed,fixed);
+    const edited=await catalog.reconcile();
+    assert.equal(edited.updated,1);
+    assert.equal(catalog.status().hashed,1);
+    assert.notEqual((await catalog.search('A',10,0)).tracks[0].contentHash,old);
+    await rm(other);
+    assert.equal((await catalog.reconcile()).removed,1);
+    assert.equal(catalog.stats().total,1);
+    await writeFile(other,'music');
+    assert.equal((await catalog.reconcile()).available,2);
+    const full=await catalog.reconcile(true);
+    assert.equal(full.changed,false);
+    assert.equal(catalog.status().hashed,2);
+    assert.equal(catalog.status().reused,0);
+  }finally{
+    await catalog.close();
+    await rm(root,{recursive:true,force:true});
   }
 });

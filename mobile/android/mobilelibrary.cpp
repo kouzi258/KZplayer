@@ -12,6 +12,7 @@
 #include <QRandomGenerator>
 #include <QTimer>
 #include <limits>
+#include <utility>
 
 namespace {
 QVariantMap inboxRow(const SyncedInboxMessage& item, bool includeBody = false)
@@ -230,8 +231,9 @@ void MobileLibrary::reload()
     m_catalogTracks = m_core->tracks(LibraryView::Remote, &error);
     m_favoriteTracks = m_userId.isEmpty() ? QList<LibraryTrack>{} : m_core->tracks(LibraryView::Favorites, &error);
     m_trackIndex.clear();
-    for (const auto& item : m_favoriteTracks) m_trackIndex.insert(item.assetId, item);
-    for (const auto& item : m_catalogTracks) m_trackIndex.insert(item.assetId, item);
+    m_trackIndex.reserve(m_favoriteTracks.size() + m_catalogTracks.size());
+    for (const auto& item : std::as_const(m_favoriteTracks)) m_trackIndex.insert(item.assetId, item);
+    for (const auto& item : std::as_const(m_catalogTracks)) m_trackIndex.insert(item.assetId, item);
     m_playlistValues = m_userId.isEmpty() ? QList<LibraryPlaylist>{} : m_core->playlists(&error);
     QList<QVariantMap> rows;
     for (const auto& item : m_playlistValues)
@@ -287,14 +289,21 @@ void MobileLibrary::projectTracks()
     const QString query = m_query.trimmed();
     const bool online = m_connections->requestContext(m_serverId).isValid();
     QList<QVariantMap> rows;
-    m_visibleTracks.clear();
-    for (const auto& item : source) {
+    // The unfiltered playback queue can share the catalog's storage. A
+    // non-const range iteration would detach and copy every LibraryTrack.
+    if (query.isEmpty()) {
+        m_visibleTracks = source;
+        rows.reserve(source.size());
+    } else {
+        m_visibleTracks.clear();
+    }
+    for (const auto& item : std::as_const(source)) {
         if (!query.isEmpty() && !item.title.contains(query, Qt::CaseInsensitive)
             && !item.artist.contains(query, Qt::CaseInsensitive) && !item.album.contains(query, Qt::CaseInsensitive)) continue;
-        m_visibleTracks.append(item);
+        if (!query.isEmpty()) m_visibleTracks.append(item);
         rows.append({{"id", item.assetId}, {"title", item.title}, {"artist", item.artist}, {"album", item.album},
             {"duration", durationText(item.durationMs)}, {"favorite", item.favorite},
-            {"available", online && item.available}, {"known", !findTrack(item.assetId).assetId.isEmpty()}});
+            {"available", online && item.available}, {"known", !item.assetId.isEmpty() && m_trackIndex.contains(item.assetId)}});
     }
     m_tracks.replace(std::move(rows));
     if (!error.isEmpty()) m_error = error;

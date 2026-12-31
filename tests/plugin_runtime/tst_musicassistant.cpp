@@ -3,6 +3,8 @@
 #include "interface/IHostCapabilityProvider.h"
 #include "interface/PluginCapabilities.h"
 #include "music_commands/musiccommandruntime.h"
+#include "music_assistant/assistantchatruntime.h"
+#include <QLabel>
 #include "widgets/musiclineedit.h"
 #include <QComboBox>
 #include <QDir>
@@ -21,6 +23,7 @@ class MusicAssistantHost final : public QObject, public IBasePlugin, public IHos
     Q_INTERFACES(IBasePlugin IHostCapabilityProvider)
 public:
     int statusReads = 0;
+    QObject* assistant = nullptr;
     MusicCommandRuntime runtime{[this] {
         ++statusReads;
         return QJsonObject{{QStringLiteral("state"), QStringLiteral("paused")},
@@ -28,6 +31,7 @@ public:
     }};
     QObject* hostCapability(const QString& capability) const override
     {
+        if (capability == PluginCapabilities::AssistantChat) return assistant;
         return capability == PluginCapabilities::MusicCommands ? const_cast<MusicCommandRuntime*>(&runtime) : nullptr;
     }
     QString name() const override { return {}; }
@@ -143,6 +147,49 @@ private slots:
         QTRY_COMPARE(plugin.pendingOperationCount(), 0);
     }
 
+    void quickComposerAcceptsSpeechAndKeepsTerminalSeparate()
+    {
+        MusicAssistantHost host;
+        AssistantModelConfig offline;
+        offline.keyReader = [] { return QString(); };
+        AssistantChatRuntime assistant(&host.runtime, ":memory:", true, {}, nullptr, offline);
+        host.assistant = &assistant;
+        MusicAssistantPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        auto* page = plugin.widget();
+        auto* input = page->findChild<MusicLineEdit*>("musicAssistantQuickInput");
+        auto* send = page->findChild<QPushButton*>("musicAssistantQuickSend");
+        auto* status = page->findChild<QPlainTextEdit*>("musicAssistantQuickStatus");
+        QVERIFY(input && send && status);
+        input->setText("现在放的是什么歌");
+        send->click();
+        QTRY_COMPARE_WITH_TIMEOUT(host.statusReads, 1, 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(status->toPlainText().contains("<b>Test track</b>"), 1000);
+        QVERIFY(status->isReadOnly());
+        auto* log = feedbackOutput(page);
+        QTRY_VERIFY_WITH_TIMEOUT(log->toPlainText().contains("\"command\": \"status\""), 1000);
+        QVERIFY(log->toPlainText().contains("outcome=succeeded"));
+        QVERIFY(!log->toPlainText().contains("Test track")); // No title, prompt or model data in chat traces.
+        const auto firstTrace = log->toPlainText();
+        QVERIFY(assistant.sendMessage("查看状态"));
+        QTRY_VERIFY(!assistant.chatState().value("busy").toBool());
+        QCOMPARE(log->toPlainText(), firstTrace);
+        page->resize(660,380);
+        page->show();
+        QTRY_VERIFY(page->height() <= 380);
+        QVERIFY(input->text().isEmpty());
+        QCOMPARE(assistant.history().size(), 1); // Only the independent pet message.
+        input->setText("一个未知操作");
+        send->click();
+        QCOMPARE(input->text(), QStringLiteral("一个未知操作"));
+        input->setText("查询状态");
+        send->click();
+        QVERIFY(plugin.pendingOperationCount() > 0);
+        plugin.stopPlugin();
+        QCoreApplication::processEvents();
+        QCOMPARE(host.statusReads, 2);
+    }
     void quickComposerSubmitsOnceAndRetainsRejectedInput()
     {
         MusicAssistantHost host;
@@ -251,8 +298,9 @@ private slots:
     void realPluginLoadsStopsRollsBackAndUnloadsPendingWork()
     {
         MusicAssistantHost host;
-        QPluginLoader loader(QString::fromUtf8(QTMUSIC_MUSIC_ASSISTANT_PLUGIN_PATH));
+        QPluginLoader loader;
         loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        loader.setFileName(QString::fromUtf8(QTMUSIC_MUSIC_ASSISTANT_PLUGIN_PATH));
         const auto metadata = loader.metaData().value(QStringLiteral("MetaData")).toObject();
         QCOMPARE(metadata.value(QStringLiteral("id")).toString(), QStringLiteral("qt_music.music_assistant"));
         QCOMPARE(metadata.value(QStringLiteral("defaultEnabled")).toBool(true), false);

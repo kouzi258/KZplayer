@@ -3,6 +3,13 @@
 #include "qtmusic_helpers.h"
 #include "downloadpage.h"
 #include "downloadruntime.h"
+#include "library_core/libraryplaylistbridge.h"
+#include "account_sync/musicuploadruntime.h"
+#include "account_sync/accountsessionruntime.h"
+#include "task_core/usertaskruntime.h"
+#include "task_core/transferlimits.h"
+#include <QFileInfo>
+#include "widgets/musicfeedback.h"
 #include "interface/PluginCapabilities.h"
 #include "interface/PluginEvents.h"
 #include "plugincore.h"
@@ -98,10 +105,88 @@ void QtMusic::initDownloadPage()
         downloadRuntime->setMediaBaseUrl(QUrl(mediaBaseUrl));
     }
 
+    connect(downloadPage,&DownloadPage::limitsChanged,this,[this](int downloads,int uploads,int down,int up){
+        TransferLimits::downloadSlots.store(downloads);
+        TransferLimits::downloadKiB.store(down);
+        TransferLimits::uploadKiB.store(up);
+        if (userTaskRuntime) userTaskRuntime->setExportLimit(downloads);
+        if (musicUploadRuntime) musicUploadRuntime->setConcurrency(uploads);
+    });
+    downloadPage->applySettings();
+    connect(downloadPage,&DownloadPage::playlistRequested,this,[this]{
+        if (!libraryCore || !playlistLibraryBridge || !downloadRuntime) return downloadPage->showNotice(tr("当前音乐库不可用"));
+        const auto playlists = playlistLibraryBridge->allPlaylists();
+        QStringList names;
+        for (const auto& playlist : playlists) names << QStringLiteral("%1   ·   #%2").arg(playlist.name).arg(playlist.id);
+        if (names.isEmpty()) return downloadPage->showNotice(tr("请先在歌单中添加在线音乐"));
+        bool ok = false;
+        const auto choice = MusicFeedback::choose(downloadPage,tr("下载歌单"),tr("选择歌单，自动跳过本地歌曲和重复任务"),
+                                                  names,&ok);
+        if (!ok || !names.contains(choice)) return;
+        QString error;
+        const auto songs = libraryCore->playlistItems(QString::number(playlists.at(names.indexOf(choice)).id), &error);
+        if (!error.isEmpty()) return downloadPage->showNotice(error);
+        QList<HostMediaTrack> tracks;
+        for (const auto& song : songs)
+        {
+            const QUrl source(song.sourceUrl);
+            const QUrl direct(song.downloadUrl);
+            if (direct.isLocalFile() || (direct.isEmpty() && source.scheme() != "http" && source.scheme() != "https"))
+                continue;
+            HostMediaTrack track;
+            track.mediaId = song.assetId;
+            track.contentType = song.contentType;
+            track.versionTag = song.versionTag;
+            track.fileSize = song.fileSize;
+            track.title = song.title;
+            track.artist = song.artist;
+            track.album = song.album;
+            track.downloadUrl = direct.isEmpty() ? source : direct;
+            track.quality = song.quality;
+            track.requestContextId = song.requestContextId;
+            tracks.append(track);
+        }
+        const int added = downloadRuntime->enqueueBatch(tracks,&error);
+        downloadPage->showNotice(tr("已加入 %1 首，跳过 %2 首。").arg(added).arg(songs.size()-added) + error);
+    });
+    connect(downloadPage,&DownloadPage::uploadRequested,this,[this](const QStringList& files){
+        if (!musicUploadRuntime || !accountSessionRuntime
+            || accountSessionRuntime->snapshot().state != AccountSessionState::SignedIn)
+            return downloadPage->showNotice(tr("请先登录已配对的服务器账户，再上传音乐"));
+        const auto before = musicUploadRuntime->tasks().size();
+        musicUploadRuntime->enqueueFiles(files);
+        const auto added = musicUploadRuntime->tasks().size()-before;
+        downloadPage->showNotice(tr("已添加 %1 个上传任务，跳过 %2 个重复文件").arg(added).arg(files.size()-added));
+    });
+    if (musicUploadRuntime)
+    {
+        const auto present = [this](const MusicUploadSnapshot& item) {
+            downloadPage->updateRow({item.taskId,QFileInfo(item.localPath).fileName(),item.localPath,
+                item.state,item.errorMessage,true,item.sentBytes,item.totalBytes,
+                item.totalBytes > 0 ? double(item.sentBytes)/item.totalBytes : 0.});
+        };
+        const auto reload = [this,present]{
+            downloadPage->resetUploads();
+            for (const auto& item : musicUploadRuntime->tasks()) present(item);
+        };
+        connect(musicUploadRuntime,&MusicUploadRuntime::taskUpdated,downloadPage,present);
+        connect(musicUploadRuntime,&MusicUploadRuntime::historyReset,downloadPage,reload);
+        connect(musicUploadRuntime,&MusicUploadRuntime::storageError,downloadPage,&DownloadPage::showNotice);
+        reload();
+        connect(downloadPage,&DownloadPage::actionRequested,this,[this](const QString& id,bool upload,const QString& action){
+            if (!upload) return;
+            if (!musicUploadRuntime->control(id,action))
+                downloadPage->showNotice(tr("该文件已有任务或状态已变化"));
+            else if (action == "clear") downloadPage->removeRow(id);
+        });
+    }
+
     auto* settingLayout = qobject_cast<QHBoxLayout*>(ui->settingBox->layout());
     if (settingLayout)
     {
-        downloadEntryButton = makeIconButton(":/images/download.png", tr("下载管理"));
+        downloadEntryButton = makeIconButton(":/images/download.png", tr("传输中心"));
+        if (auto* entry = qobject_cast<ThemedIconButton*>(downloadEntryButton))
+            entry->enableHomeMotion();
         settingLayout->insertWidget(1, downloadEntryButton);
         connect(downloadEntryButton, &QPushButton::clicked, this, &QtMusic::showDownloadPage);
     }
@@ -126,7 +211,7 @@ void QtMusic::initModulePages()
 
 void QtMusic::connectSignalAndSlots()
 {
-
+    connect(ui->localPage, &CommonPage::importRequested, this, &QtMusic::on_addLocal_clicked);
     connect(ui->rec, &BtForm::btClick, this, &QtMusic::onBtFormClick);
     connect(ui->radio, &BtForm::btClick, this, &QtMusic::onBtFormClick);
     connect(ui->music, &BtForm::btClick, this, &QtMusic::onBtFormClick);
@@ -186,6 +271,9 @@ void QtMusic::connectSignalAndSlots()
         }
     });
 
+    connect(ui->stackedWidget, &QStackedWidget::currentChanged, this, [this] {
+        if (ui->stackedWidget->currentWidget() == ui->likePage) refreshLikePage();
+    });
     connect(ui->likePage, &CommonPage::updataLikeMusic, this, &QtMusic::updateLikeMusicAndPage);
     connect(ui->localPage, &CommonPage::updataLikeMusic, this, &QtMusic::updateLikeMusicAndPage);
     connect(ui->recentPage, &CommonPage::updataLikeMusic, this, &QtMusic::updateLikeMusicAndPage);
@@ -254,38 +342,16 @@ void QtMusic::connectSignalAndSlots()
 
 void QtMusic::updateBtformAnimal()
 {
-    if (!currentPage)
-    {
-        const QList<BtForm*> btForms = this->findChildren<BtForm*>();
-        for (auto btForm : btForms)
-        {
-            btForm->showAnimal(false);
-        }
-        if (pluginWidgetHost) pluginWidgetHost->refreshNavigationSelection();
-        return;
-    }
-
-    int index = ui->stackedWidget->indexOf(currentPage);
-    if(-1 == index)
-    {
-        qDebug()<<"该页面不存在";
-        return;
-    }
-
-
-    QList<BtForm*> btForms = this->findChildren<BtForm*>();
-    for(auto btForm : btForms)
-    {
-        if(btForm->getPageId() == index)
-        {
-
-            btForm->showAnimal(true);
-        }
-        else
-        {
-            btForm->showAnimal(false);
-        }
-    }
+    // Built-in IDs outlive the old music hall. The stack indices change
+    // when that placeholder is removed and as plugin pages come and go.
+    QWidget* active = ui->stackedWidget->currentWidget();
+    ui->rec->setActive(active == ui->recPage);
+    ui->radio->setActive(active == ui->radioPage);
+    ui->music->setActive(false);
+    ui->like->setActive(active == ui->likePage);
+    ui->local->setActive(active == ui->localPage);
+    ui->recent->setActive(active == ui->recentPage);
+    if (pluginWidgetHost) pluginWidgetHost->refreshNavigationSelection();
 }
 
 
@@ -440,7 +506,7 @@ void QtMusic::onAddToPlaylistRequested(const QString& musicId)
         return;
     }
 
-    Music* targetMusic = nullptr;
+    const Music* targetMusic = nullptr;
     auto localIt = musicList.findMusicByMusicId(musicId);
     if (localIt != musicList.end())
     {
@@ -515,15 +581,6 @@ void QtMusic::onBtFormClick(int pageId)
         return;
     }
 
-    QList<BtForm*> btFormList = this->findChildren<BtForm*>();
-    for(auto btForm : btFormList)
-    {
-        if(btForm->getPageId() != pageId)
-        {
-            btForm->clearBackground();
-        }
-    }
-
     QWidget* targetPage = nullptr;
     switch (pageId)
     {
@@ -555,15 +612,12 @@ void QtMusic::onBtFormClick(int pageId)
         moduleHistory.clear();
         ui->stackedWidget->setCurrentWidget(targetPage);
         currentPage = qobject_cast<CommonPage*>(targetPage);
+        updateBtformAnimal();
     }
 
     qDebug()<<"切换页面"<<pageId;
 
-    if (pageId == 3)
-    {
-        refreshLikePage();
-    }
-    else if (pageId == 5 && libraryCore && libraryCore->isReady())
+    if (pageId == 5 && libraryCore && libraryCore->isReady())
     {
         QString error;
         recentMusicList = LibraryProjectionAdapter::toMusicList(

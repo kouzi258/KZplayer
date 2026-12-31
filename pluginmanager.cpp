@@ -1,9 +1,11 @@
 #include "pluginmanager.h"
+#include "interface/IPlaybackRate.h"
 #include "interface/IHostMusicCommands.h"
 #include "interface/IHostAssistantChat.h"
 #include "interface/IMvLibraryService.h"
 
 #include "interface/IPluginWidget.h"
+#include "interface/IPlaybackBoundary.h"
 #include "interface/IHostCapabilityProvider.h"
 #include "interface/ILanLibraryService.h"
 #include "interface/IAccountSessionService.h"
@@ -21,7 +23,22 @@
 #include <QPluginLoader>
 #include <QTimer>
 
+#include <chrono>
+#include <future>
+#include <utility>
+
 namespace {
+// During boot only repaint the splash. Dispatching events here could enter
+// the host or its plugins before they have finished initialization.
+template <typename Task, typename Checkpoint>
+auto prepareAtStartup(Task task, const Checkpoint& repaint)
+{
+    auto pending = std::async(std::move(task));
+    while (pending.wait_for(std::chrono::milliseconds(16)) == std::future_status::timeout)
+        repaint();
+    return pending.get();
+}
+
 const char* lifecycleStateName(PluginLifecycleState state)
 {
     switch (state) {
@@ -87,6 +104,16 @@ PluginManager::~PluginManager()
     }
 }
 
+QPluginLoader* PluginManager::createLoader(const QString& filePath)
+{
+    // QPluginLoader defaults to PreventUnloadHint. Once a filename has
+    // attached the shared library, clearing the hints can leave it pinned.
+    auto* loader = new QPluginLoader(this);
+    loader->setLoadHints(QLibrary::LoadHints{});
+    loader->setFileName(filePath);
+    return loader;
+}
+
 void PluginManager::setCorePlugin(IBasePlugin* core)
 {
     m_core = core;
@@ -96,6 +123,12 @@ void PluginManager::setCorePlugin(IBasePlugin* core)
     if (core && core->hostMediaActions())
         provisions.append({PluginCapabilities::HostMediaActions, QVersionNumber(1, 0, 0)});
     auto* provider = dynamic_cast<IHostCapabilityProvider*>(core);
+    if (provider && provider->hostCapability(PluginCapabilities::PhonePlayback))
+        provisions.append({PluginCapabilities::PhonePlayback, QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IPlaybackRate*>(provider->hostCapability(PluginCapabilities::PlaybackRate)))
+        provisions.append({PluginCapabilities::PlaybackRate, QVersionNumber(1, 0, 0)});
+    if (provider && qobject_cast<IPlaybackBoundary*>(provider->hostCapability(PluginCapabilities::PlaybackBoundary)))
+        provisions.append({PluginCapabilities::PlaybackBoundary, QVersionNumber(1, 0, 0)});
     if (provider && qobject_cast<IMvLibraryService*>(provider->hostCapability(PluginCapabilities::MvLibrary)))
         provisions.append({PluginCapabilities::MvLibrary, QVersionNumber(1, 1, 0)});
     if (provider && qobject_cast<IHostAssistantChat*>(provider->hostCapability(PluginCapabilities::AssistantChat)))
@@ -299,16 +332,30 @@ PluginManager::PluginMetadata PluginManager::readPluginMetadata(const QString& f
     return m_metadataReader.read(filePath);
 }
 
-void PluginManager::autoLoad()
+void PluginManager::autoLoad(const std::function<void(int, int)>& progress)
 {
     if (!m_autoLoadEnabled)
     {
         return;
     }
 
-    const QList<PluginMetadata> plugins = sortedByDependencies(discoverPlugins());
+    // Discovery only reads metadata, using a private reader and directory
+    // snapshot. Dependency resolution and all plugin code stay on this thread.
+    const auto discovered = progress
+        ? prepareAtStartup([reader = m_metadataReader, dirs = m_pluginDirectories] {
+              return reader.discover(dirs);
+          }, [&] { progress(0, 0); })
+        : discoverPlugins();
+    const QList<PluginMetadata> plugins = sortedByDependencies(discovered);
+    int index = 0;
     for (const PluginMetadata& metadata : plugins)
     {
+        ++index;
+        std::function<void()> checkpoint;
+        if (progress) {
+            checkpoint = [&]{ progress(index, static_cast<int>(plugins.size())); };
+            checkpoint();
+        }
         rememberDiscovered(metadata);
         const PluginRecord record = m_knownRecords.value(metadata.id);
 
@@ -318,11 +365,17 @@ void PluginManager::autoLoad()
         }
 
         QString error;
-        loadPlugin(metadata.filePath, &error);
+        loadPluginImpl(metadata.filePath, &error, checkpoint);
     }
 }
 
 bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
+{
+    return loadPluginImpl(filePath,errorString,{});
+}
+
+bool PluginManager::loadPluginImpl(const QString& filePath, QString* errorString,
+                                   const std::function<void()>& checkpoint)
 {
     PluginMetadata metadata = readPluginMetadata(filePath);
     const QString path = metadata.filePath;
@@ -355,8 +408,22 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
         return false;
     }
 
-    const PluginLoadArtifact artifact = m_loadCache.stage(
-        path, metadata.id, m_nextGeneration++, errorString);
+    const auto generation = m_nextGeneration++;
+    PluginLoadArtifact artifact;
+    if (checkpoint && QFileInfo(path).size() >= 4*1024*1024) {
+        // A plugin can embed tens of MB of artwork. Only stage the file here.
+        auto result = prepareAtStartup(
+            [cache = m_loadCache, path, id = metadata.id, generation] {
+                QString error;
+                auto snapshot = cache.stage(path, id, generation, &error);
+                return std::make_pair(std::move(snapshot), std::move(error));
+            }, checkpoint);
+        artifact = std::move(result.first);
+        if (errorString && !result.second.isEmpty()) *errorString = result.second;
+        checkpoint();
+    } else {
+        artifact = m_loadCache.stage(path,metadata.id,generation,errorString);
+    }
     const QString loaderPath = artifact.cachedPath;
     if (loaderPath.isEmpty())
     {
@@ -391,8 +458,7 @@ bool PluginManager::loadPlugin(const QString& filePath, QString* errorString)
         return false;
     }
 
-    auto* loader = new QPluginLoader(loaderPath, this);
-    loader->setLoadHints(QLibrary::LoadHints{});
+    auto* loader = createLoader(loaderPath);
     QObject* instance = loader->instance();
     if (!instance)
     {
@@ -548,6 +614,7 @@ bool PluginManager::startPlugin(const QString& pluginId, QString* errorString)
             m_capabilityRegistry.restoreGeneration(pluginId, record.artifact.generation);
     }
     setRecordState(pluginId, PluginState::Started);
+    emit activeToolProviderChanged(pluginId, record.instance.data());
     emit pluginStarted(pluginId);
     return true;
 }
@@ -576,6 +643,7 @@ bool PluginManager::stopPlugin(const QString& pluginId, QString* errorString)
     {
         return true;
     }
+    emit activeToolProviderChanged(pluginId, nullptr);
     emit pluginAboutToStop(pluginId);
     if (record.plugin && !record.plugin->stopPlugin())
     {
@@ -611,6 +679,7 @@ bool PluginManager::unloadPlugin(const QString& pluginId, QString* errorString, 
         return false;
     }
 
+    emit activeToolProviderChanged(pluginId, nullptr);
     emit pluginAboutToUnload(pluginId);
     PluginRecord record = m_plugins.value(pluginId);
     if (!disposeGeneration(record, errorString)) {

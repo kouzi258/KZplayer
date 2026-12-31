@@ -1,6 +1,9 @@
-﻿#include "qtmusic.h"
+#include "qtmusic.h"
+#include "phoneplaybackbridge.h"
 #include "qtmusicshell.h"
 #include "music_commands/musiccommandruntime.h"
+#include "music_commands/musiccommandcatalog.h"
+#include "interface/IPluginMusicTools.h"
 #include "music_commands/musictoolservice.h"
 #include "music_commands/videocommandexecutor.h"
 #include "music_assistant/assistantchatruntime.h"
@@ -12,6 +15,7 @@
 #include "btform.h"
 #include "interface/IPluginWidget.h"
 #include "interface/IMvPlayerService.h"
+#include "playbackbackend.h"
 #include "interface/PluginEvents.h"
 #include "plugincore.h"
 #include "plugincontrolpage.h"
@@ -40,6 +44,7 @@
 #include "account_sync/musictagruntime.h"
 #include "task_core/usertaskruntime.h"
 #include "user_data/userdataruntimecontext.h"
+#include "user_data/applicationpaths.h"
 #include "playback_state/playbacksessionruntime.h"
 
 #include "themehelper.h"
@@ -250,6 +255,8 @@ QtMusic::QtMusic(
         musicUploadRuntime = new MusicUploadRuntime(
             accountSessionRuntime,
             this);
+        if (UserDataRuntimeContext::canWrite())
+            musicUploadRuntime->setStorageDirectory(UserDataRuntimeContext::paths().databaseDirectory);
         musicTagRuntime = new MusicTagRuntime(
             accountSessionRuntime,
             this);
@@ -283,7 +290,7 @@ QtMusic::QtMusic(
     });
 
     reportStartup(88, tr("正在加载功能插件"));
-    initPluginSystem();
+    initPluginSystem(startupProgress);
     writeStartupTrace("after initPluginSystem");
     if (qApp)
     {
@@ -339,6 +346,9 @@ QtMusic::~QtMusic()
         corePluginAdapter->unregisterHostCapability(PluginCapabilities::AssistantChat);
         corePluginAdapter->unregisterHostCapability(PluginCapabilities::AssistantVoice);
         corePluginAdapter->unregisterHostCapability(PluginCapabilities::MusicCommands);
+        corePluginAdapter->unregisterHostCapability(PluginCapabilities::PlaybackRate);
+        corePluginAdapter->unregisterHostCapability(PluginCapabilities::PlaybackBoundary);
+        corePluginAdapter->unregisterHostCapability(PluginCapabilities::PhonePlayback);
         corePluginAdapter->unregisterHostCapability(PluginCapabilities::MvLibrary);
         corePluginAdapter->unregisterHostCapability(
             PluginCapabilities::PlaylistLibrary);
@@ -493,7 +503,7 @@ bool QtMusic::showPluginWidgetPage(const QString& pluginId)
     return opened && ui->stackedWidget->currentWidget() == opened;
 }
 
-void QtMusic::initPluginSystem()
+void QtMusic::initPluginSystem(const std::function<void(int, const QString&)>& progress)
 {
     const QString visualizerId = QStringLiteral("qt_music.visualizer");
     pluginWidgetHost->registerPageTarget(visualizerId, immersivePlaybackPage->visualizationStack());
@@ -536,8 +546,32 @@ void QtMusic::initPluginSystem()
             {"durationMs", snapshot.durationMs}};
     }, corePluginAdapter);
     MusicToolContext commandContext;
+    musicCommandRuntime->requirePluginBindings();
     commandContext.library = libraryCore;
     commandContext.playback = [this] { return playbackCoordinator->snapshot(); };
+    commandContext.queue = [this] { return playbackCoordinator->queueSnapshot(); };
+    commandContext.playIndex = [this](int index) { playbackCoordinator->playIndex(index); };
+    commandContext.favorite = [this](const PlaybackQueueItem& item, bool liked) {
+        if (!UserDataRuntimeContext::canWrite() || !libraryUserDataCoordinator
+            || favoriteRetries.contains(item.musicId)) return false;
+        HostMediaTrack track;
+        track.mediaId = item.musicId;
+        track.title = item.title;
+        track.artist = item.artist;
+        track.album = item.album;
+        track.durationMs = item.durationMs;
+        track.streamUrl = item.url;
+        track.downloadUrl = QUrl(item.downloadUrl);
+        track.coverUrl = item.coverUrl;
+        track.lyricUrl = item.lyricUrl;
+        track.quality = item.quality;
+        QString error;
+        if (libraryUserDataCoordinator->trySetFavorite(track, liked, &error) != FavoriteWriteResult::Saved)
+            return false;
+        onHostFavoriteProjectionChanged(track, liked);
+        if (userDataSyncRuntime) userDataSyncRuntime->synchronize();
+        return true;
+    };
     commandContext.identity = [this] {
         MusicToolIdentity identity;
         if (accountSessionRuntime) {
@@ -597,7 +631,15 @@ void QtMusic::initPluginSystem()
         raise();
         activateWindow();
     }, 15000, musicCommandRuntime);
-    musicCommandRuntime->setVideoExecutor(videoTools);
+    configureBoundVideoCommands(videoTools);
+    corePluginAdapter->registerHostCapability(PluginCapabilities::PlaybackRate, playbackCoordinator->playbackBackend());
+    corePluginAdapter->registerHostCapability(PluginCapabilities::PlaybackBoundary, playbackCoordinator);
+    auto* phone = new PhonePlaybackBridge(musicList, playbackCoordinator, corePluginAdapter);
+    if (UserDataRuntimeContext::canWrite()) phone->setInboxDirectory(localMusicImportDir());
+    connect(phone,&PhonePlaybackBridge::audioArrived,this,[this](const QString& file) {
+        appendImportedLocalMusic({file},false);
+    },Qt::QueuedConnection);
+    corePluginAdapter->registerHostCapability(PluginCapabilities::PhonePlayback,phone);
     if (accountSessionRuntime) accountSessionRuntime->observe(musicTools,[musicTools] { musicTools->refreshIdentity(); });
     if (lanConnectionService) lanConnectionService->observe(musicTools,[musicTools] { musicTools->refreshIdentity(); });
     corePluginAdapter->registerHostCapability(PluginCapabilities::MusicCommands, musicCommandRuntime);
@@ -607,7 +649,7 @@ void QtMusic::initPluginSystem()
         UserDataRuntimeContext::canWrite(),
         [this] { return qint64(playbackCoordinator->snapshot().controlRevision); }, corePluginAdapter);
     connect(musicTools, &MusicCommandExecutor::contextInvalidated,
-            assistantChatRuntime, &AssistantChatRuntime::cancelReply);
+            assistantChatRuntime, &AssistantChatRuntime::invalidateContext);
     corePluginAdapter->registerHostCapability(PluginCapabilities::AssistantChat, assistantChatRuntime);
 #ifdef QTMUSIC_HAS_ASSISTANT_VOICE
     assistantVoiceRuntime = new AssistantVoiceRuntime(corePluginAdapter->eventManager(), VoiceMcpConfig::local(), corePluginAdapter);
@@ -721,6 +763,18 @@ void QtMusic::initPluginSystem()
     }
 
     pluginSystem = new PluginManager(this);
+    connect(pluginSystem, &PluginManager::activeToolProviderChanged, musicCommandRuntime,
+        [this, videoTools](const QString& id, QObject* provider) {
+            musicCommandRuntime->setPluginTools(id, provider);
+            if (id == QStringLiteral("qt_music.mv_player")) {
+                auto* executor = qobject_cast<IMvPlayerService*>(provider) ? videoTools : nullptr;
+                if (auto* manifest = qobject_cast<IPluginToolReadme*>(provider))
+                    musicCommandRuntime->setVideoExecutor(executor, readToolDefinitions(manifest->toolReadme()));
+                else
+                    musicCommandRuntime->setVideoExecutor(executor); // Older MV plugins use the original interface.
+            }
+        });
+    qInfo() << "AI tool README:" << musicCommandRuntime->catalogReadmePath();
     connect(playbackCoordinator, &PlaybackCoordinator::snapshotChanged, this, [this](const PlaybackSnapshot& snapshot) {
         if (!pluginSystem || snapshot.status != PlaybackStatus::Playing || !playbackCoordinator->isPlaybackRequested()) return;
         auto* object = pluginSystem->pluginCapability(PluginCapabilities::MvPlayer, QStringLiteral(">=1.0.0 <2.0.0"));
@@ -735,14 +789,8 @@ void QtMusic::initPluginSystem()
     pluginSystem->setAutoLoadEnabled(true);
     pluginSystem->setHotReloadEnabled(true);
 
-    const QString appDir = QCoreApplication::applicationDirPath();
-    const QString currentDir = QDir::currentPath();
-    const QStringList pluginDirs = {
-        QDir(currentDir).filePath(QStringLiteral("app_plugins")),
-        QDir(appDir).filePath(QStringLiteral("app_plugins")),
-        QDir(appDir).filePath(QStringLiteral("../app_plugins"))
-    };
-    pluginSystem->setPluginDirectories(pluginDirs);
+    pluginSystem->setPluginDirectories(
+        QtMusicPaths::packageCandidates(QStringLiteral("app_plugins")));
 
     connect(pluginSystem, &PluginManager::pluginDiscovered, this, [](const QString& pluginId) {
         qInfo() << "发现插件:" << pluginId;
@@ -777,24 +825,34 @@ void QtMusic::initPluginSystem()
         qWarning() << "插件加载失败:" << filePath << errorString;
     });
 
-    if (pluginControlPage)
-    {
-        pluginControlPage->setPluginManager(pluginSystem);
+    if (progress) {
+        pluginSystem->autoLoad([&](int index, int total) {
+            if (total == 0) {
+                progress(88, tr("正在读取插件信息"));
+                return;
+            }
+            progress(88 + 8 * (index - 1) / total, tr("正在准备功能插件   %1 / %2").arg(index).arg(total));
+        });
+    } else {
+        pluginSystem->autoLoad();
     }
-    pluginSystem->autoLoad();
+    // Fill the hidden management table once, then subscribe to future changes.
+    if (pluginControlPage)
+        pluginControlPage->setPluginManager(pluginSystem);
 }
 
 void QtMusic::initUi()
 {
     this->setWindowFlag(Qt::FramelessWindowHint);
     setAcceptDrops(true);
-    setWindowIcon(QIcon(":/images/tubiao.png"));
+    setWindowIcon(QApplication::windowIcon());
     ui->max->setEnabled(true);
     ThemeRuntime::instance().registerWidget(this);
 
 
     trayIcon = new QSystemTrayIcon(this);
-    trayIcon->setIcon(QIcon(":/images/tubiao.png"));
+    trayIcon->setIcon(windowIcon());
+    trayIcon->setToolTip(QStringLiteral("QtMusic"));
     trayMenu = new QMenu(this);
     trayMenu->addAction("显示", this, &QWidget::showNormal);
     trayMenu->addAction("退出", this, &QtMusic::onQtMusicQuit);
@@ -805,7 +863,7 @@ void QtMusic::initUi()
     ui->radio->setIconAndText(":/images/radio.png", "电台", 1);
     ui->music->setIconAndText(":/images/music.png", "音乐馆", 2);
     ui->like->setIconAndText(":/images/like.png", "我喜欢", 3);
-    ui->local->setIconAndText(":/images/local.png", "本地下载", 4);
+    ui->local->setIconAndText(":/images/local.png", "本地音乐", 4);
     ui->recent->setIconAndText(":/images/recent.png", "最近播放", 5);
 
     const bool networkEnabled = networkFeaturesEnabled();
@@ -834,19 +892,19 @@ void QtMusic::initUi()
     initModulePages();
 
 
-    ui->stackedWidget->setCurrentIndex(4);
+    ui->stackedWidget->setCurrentWidget(ui->localPage);
     currentPage = ui->localPage;
 
-    ui->local->showAnimal(true);
+    updateBtformAnimal();
 
 
     srand(time(NULL));
     ui->recMusicBox->initRecBoxUi(randomPiction(), 1);
     ui->supplyMuscBox->initRecBoxUi(randomPiction(), 2);
 
-    ui->likePage->setCommonPageUI("我喜欢", ":/images/ilikebg.png");
-    ui->localPage->setCommonPageUI("本地音乐", ":/images/localbg.png");
-    ui->recentPage->setCommonPageUI("最近播放", ":/images/recentbg.png");
+    ui->likePage->setCommonPageUI("我喜欢");
+    ui->localPage->setCommonPageUI("本地音乐");
+    ui->recentPage->setCommonPageUI("最近播放");
 
 
     ui->play->setIconStem(QStringLiteral("play_2"));

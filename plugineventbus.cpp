@@ -1,6 +1,5 @@
 #include "plugineventbus.h"
-
-#include <QPointer>
+#include "pluginvaluecopy.h"
 
 #include <algorithm>
 
@@ -16,65 +15,53 @@ bool BasicEventBus::publish(const QString& eventType, const QVariantMap& data)
 
 bool BasicEventBus::publish(const QString& eventType, const QVariantMap& data, PublishMode mode)
 {
-    pruneDeadSubscribers(eventType);
-
-    struct Delivery
-    {
-        QPointer<QObject> receiver;
-        QByteArray slotName;
-    };
-
-    QList<Delivery> deliveries;
-    const auto subscribers = m_subscriptions.value(eventType.trimmed());
-    for (const Subscription& subscription : subscribers)
-    {
-        if (!subscription.receiver || !subscription.slot)
-        {
-            continue;
-        }
-        deliveries.append(Delivery{QPointer<QObject>(subscription.receiver), normalizedSlotName(subscription.slot)});
-    }
-
+    // The list is implicitly shared. Callbacks may unsubscribe or destroy
+    // another receiver while we deliver this snapshot.
+    const auto deliveries = m_subscriptions.value(eventType.trimmed());
+    if (deliveries.isEmpty()) return false;
+    const bool queued = mode == PublishMode::Async;
+    const auto deliveredType = queued ? PluginValueCopy::string(eventType) : eventType;
+    const auto deliveredData = queued ? PluginValueCopy::map(data) : data;
+    const auto connectionType = queued ? Qt::QueuedConnection : Qt::DirectConnection;
     bool delivered = false;
-    for (const Delivery& delivery : deliveries)
+    for (const Subscriber& delivery : deliveries)
     {
         if (!delivery.receiver)
         {
             continue;
         }
 
-        const Qt::ConnectionType connectionType = mode == PublishMode::Async
-            ? Qt::QueuedConnection
-            : Qt::DirectConnection;
-
         bool ok = QMetaObject::invokeMethod(delivery.receiver.data(),
                                             delivery.slotName.constData(),
                                             connectionType,
-                                            Q_ARG(QString, eventType),
-                                            Q_ARG(QVariantMap, data));
+                                            Q_ARG(QString, deliveredType),
+                                            Q_ARG(QVariantMap, deliveredData));
         if (!ok)
         {
             ok = QMetaObject::invokeMethod(delivery.receiver.data(),
                                            delivery.slotName.constData(),
                                            connectionType,
-                                           Q_ARG(QVariantMap, data));
+                                           Q_ARG(QVariantMap, deliveredData));
         }
         delivered = delivered || ok;
     }
-    pruneDeadSubscribers(eventType);
     return delivered;
 }
 
 void BasicEventBus::subscribe(const QString& eventType, const Subscription& val)
 {
-    const QString normalizedEventType = eventType.trimmed();
+    // A shared topic can outlive the first subscribing DLL. Never retain
+    // pointers to its literal strings or SLOT() macro storage.
+    const QString normalizedEventType = QStringView(eventType).trimmed().toString();
     if (normalizedEventType.isEmpty() || !val.receiver || !val.slot)
     {
         return;
     }
 
-    QList<Subscription>& subscribers = m_subscriptions[normalizedEventType];
-    const auto duplicate = std::find_if(subscribers.cbegin(), subscribers.cend(), [&val](const Subscription& item) {
+    const auto slotName = normalizedSlotName(val.slot);
+    if (slotName.isEmpty()) return;
+    auto& subscribers = m_subscriptions[normalizedEventType];
+    const auto duplicate = std::find_if(subscribers.cbegin(), subscribers.cend(), [&val](const Subscriber& item) {
         return BasicEventBus::sameSubscription(item, val);
     });
     if (duplicate != subscribers.cend())
@@ -82,7 +69,9 @@ void BasicEventBus::subscribe(const QString& eventType, const Subscription& val)
         return;
     }
 
-    subscribers.append(val);
+    subscribers.append(Subscriber{val.receiver, slotName,
+                                 PluginValueCopy::string(val.senderFilter),
+                                 PluginValueCopy::string(val.receiverId)});
     if (!m_trackedReceivers.contains(val.receiver))
     {
         m_trackedReceivers.insert(val.receiver);
@@ -95,14 +84,14 @@ void BasicEventBus::subscribe(const QString& eventType, const Subscription& val)
 
 void BasicEventBus::unsubscribe(const QString& eventType, QObject* receiver)
 {
-    removeSubscriptionsIf(eventType, [receiver](const Subscription& item) {
+    removeSubscriptionsIf(eventType, [receiver](const Subscriber& item) {
         return item.receiver == receiver;
     });
 }
 
 void BasicEventBus::unsubscribe(const QString& eventType, const Subscription& val)
 {
-    removeSubscriptionsIf(eventType, [&val](const Subscription& item) {
+    removeSubscriptionsIf(eventType, [&val](const Subscriber& item) {
         return BasicEventBus::sameSubscription(item, val);
     });
 }
@@ -113,8 +102,8 @@ void BasicEventBus::unsubscribeAll(QObject* receiver)
     for (auto it = m_subscriptions.begin(); it != m_subscriptions.end(); ++it)
     {
         auto& subscribers = it.value();
-        subscribers.erase(std::remove_if(subscribers.begin(), subscribers.end(), [receiver](const Subscription& item) {
-            return item.receiver == receiver;
+        subscribers.erase(std::remove_if(subscribers.begin(), subscribers.end(), [receiver](const Subscriber& item) {
+            return !item.receiver || item.receiver == receiver;
         }), subscribers.end());
         if (subscribers.isEmpty())
         {
@@ -131,9 +120,9 @@ int BasicEventBus::subscriberCount(const QString& eventType) const
 {
     int count = 0;
     const auto subscribers = m_subscriptions.value(eventType.trimmed());
-    for (const Subscription& subscription : subscribers)
+    for (const Subscriber& subscription : subscribers)
     {
-        if (subscription.receiver && subscription.slot)
+        if (subscription.receiver)
         {
             ++count;
         }
@@ -156,16 +145,16 @@ QByteArray BasicEventBus::normalizedSlotName(const char* slot)
     return name;
 }
 
-bool BasicEventBus::sameSubscription(const Subscription& left, const Subscription& right)
+bool BasicEventBus::sameSubscription(const Subscriber& left, const Subscription& right)
 {
     return left.receiver == right.receiver
-           && normalizedSlotName(left.slot) == normalizedSlotName(right.slot)
+           && left.slotName == normalizedSlotName(right.slot)
            && left.senderFilter == right.senderFilter
            && left.receiverId == right.receiverId;
 }
 
 void BasicEventBus::removeSubscriptionsIf(const QString& eventType,
-                                          const std::function<bool(const Subscription&)>& matcher)
+                                          const std::function<bool(const Subscriber&)>& matcher)
 {
     const QString normalizedEventType = eventType.trimmed();
     if (normalizedEventType.isEmpty() || !m_subscriptions.contains(normalizedEventType))
@@ -179,11 +168,4 @@ void BasicEventBus::removeSubscriptionsIf(const QString& eventType,
     {
         m_subscriptions.remove(normalizedEventType);
     }
-}
-
-void BasicEventBus::pruneDeadSubscribers(const QString& eventType)
-{
-    removeSubscriptionsIf(eventType, [](const Subscription& item) {
-        return !item.receiver || !item.slot;
-    });
 }

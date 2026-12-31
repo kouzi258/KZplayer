@@ -143,6 +143,7 @@ private slots:
     void queueReplacementCancelsTransaction();
     void previewsSeekWithoutHammeringBackend();
     void advancesAfterMediaEnds();
+    void sleepBoundaryIsOneShotAndBoundToTheOwnerAndSong();
     void sustainedBufferingDowngradesAndResumes();
     void adaptivePreparationRetainsUserIntent_data();
     void adaptivePreparationRetainsUserIntent();
@@ -372,6 +373,40 @@ void PlaybackAudioOutputSwitchTest::previewsSeekWithoutHammeringBackend()
     QCOMPARE(backend.lastSeekMs, qint64(60000));
     QCOMPARE(coordinator.snapshot().positionMs, qint64(60000));
     QVERIFY(!coordinator.snapshot().seeking);
+}
+
+void PlaybackAudioOutputSwitchTest::sleepBoundaryIsOneShotAndBoundToTheOwnerAndSong()
+{
+    FakeResolver resolver;
+    FakePlaybackBackend backend;
+    PlaybackCoordinator player(&resolver, &backend);
+    QObject timer;
+    QVERIFY(!player.armEndStop(&timer));
+    player.replaceQueue({queueItem("one"), queueItem("two")}, 0);
+    player.setPlaybackMode(PlaybackMode::RepeatOne);
+    QVERIFY(player.armEndStop(&timer));
+    player.pause();
+    player.play();
+    backend.finishTrack();
+    QCOMPARE(player.snapshot().status, PlaybackStatus::Stopped);
+    QCOMPARE(player.snapshot().currentIndex, 0);
+    QVERIFY(!player.endStopArmed(&timer));
+    player.play();
+    player.setPlaybackMode(PlaybackMode::Loop);
+    {
+        QObject temporary;
+        QVERIFY(player.armEndStop(&temporary));
+    }
+    backend.finishTrack();
+    QCOMPARE(player.snapshot().currentIndex, 1);
+    QVERIFY(player.armEndStop(&timer));
+    player.next();
+    QVERIFY(!player.endStopArmed(&timer));
+    backend.finishTrack();
+    QCOMPARE(player.snapshot().status, PlaybackStatus::Playing);
+    QVERIFY(player.armEndStop(&timer));
+    player.replaceQueue({queueItem("other")}, 0);
+    QVERIFY(!player.endStopArmed(&timer));
 }
 
 void PlaybackAudioOutputSwitchTest::advancesAfterMediaEnds()

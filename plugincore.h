@@ -130,7 +130,7 @@ private:
     QString m_currentTheme;
     quint64 m_revision;
     BasicEventBus* m_eventBus = nullptr;
-    QHash<QString, QList<QPointer<QWidget>>> m_listeners;
+    QList<QPointer<QWidget>> m_listeners;
 };
 
 class CorePluginAdapter : public QObject,

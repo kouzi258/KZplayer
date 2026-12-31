@@ -1,0 +1,10 @@
+{
+  "id": "qt_music.board_link",
+  "name": "灵犀音箱",
+  "version": "1.0.0",
+  "description": "通过 USB 串口连接灵犀板，支持旋钮遥控、独立播放、歌单导出与小汐控制。",
+  "author": "QtMusic",
+  "defaultEnabled": true,
+  "navigationPlacement": "my_music",
+  "requires": [{"capability":"host.phone-playback","version":">=1.0.0 <2.0.0"}]
+}

@@ -3,6 +3,7 @@
 #include "library_core/musicplaylistcommands.h"
 #include "music_assistant/assistantchatruntime.h"
 #include "music_commands/musiccommandparser.h"
+#include "music_commands/musiccommandcatalog.h"
 #include "music_commands/musiccommandruntime.h"
 #include "music_commands/musictoolservice.h"
 #include <QDir>
@@ -104,6 +105,13 @@ struct Fixture
     QList<Watch> watchers;
     int controls = 0;
     bool immediate = false;
+    std::unique_ptr<AssistantChatRuntime> offlineChat()
+    {
+        AssistantModelConfig config;
+        config.keyReader = [] { return QString(); };
+        return std::make_unique<AssistantChatRuntime>(runtime.get(), directory.filePath("chat.db"),
+            true, [this] { return qint64(playback.controlRevision); }, nullptr, config, &network);
+    }
     Fixture(QString artist = QStringLiteral("Artist"), QString title = QStringLiteral("Night Jazz"))
     {
         const QString root = directory.path() + "/music";
@@ -200,6 +208,283 @@ class MusicToolsTest : public QObject
 {
     Q_OBJECT
   private slots:
+    void everydayRequestsDoNotNeedPunctuation()
+    {
+        Fixture f("周杰伦", "晴天");
+        f.immediate = true;
+        auto chat = f.offlineChat();
+        for (const auto &words : QStringList{"我想听周杰伦的晴天", "播放周杰伦的歌", "播放晴天",
+                                             "来首周杰伦的晴天", "播放本地音乐", "来一首歌"}) {
+            int before = f.controls;
+            QVERIFY2(chat->sendMessage(words), qPrintable(words));
+            QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+            QCOMPARE(f.controls, before + 1);
+            QCOMPARE(f.playback.currentItem.title, QStringLiteral("晴天"));
+        }
+        QVERIFY(chat->sendMessage("创建一个晚风歌单再把这首加到歌单晚风"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        const auto lists = f.library.playlists();
+        QCOMPARE(lists.size(), 1);
+        QCOMPARE(f.library.playlistItems(lists.first().playlistId).size(), 1);
+        QVERIFY(chat->sendMessage("播放歌单晚风并暂停再继续"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        QCOMPARE(f.controls, 9);
+        QVERIFY(!chat->sendMessage("播放第二首"));
+        QVERIFY(!chat->sendMessage("播放《晴天》？"));
+        QVERIFY(!chat->sendMessage("听说你能播放晴天"));
+        QVERIFY(!chat->sendMessage("如果播放晴天然后收藏会怎样"));
+        QCOMPARE(f.controls, 9);
+    }
+    void spokenLibraryUsesRealReferencesAndKeepsTitlesIntact()
+    {
+        Fixture f("草东没有派对", "山海");
+        f.immediate = true;
+        auto chat = f.offlineChat();
+        QVERIFY(chat->sendMessage("帮我播放本地歌曲《山海》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        QCOMPARE(f.playback.currentItem.title, QStringLiteral("山海"));
+        QCOMPARE(f.controls, 1);
+        QVERIFY(chat->sendMessage("创建一个叫「晚风」的歌单"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        QVERIFY(chat->sendMessage("把《山海》加入歌单「晚风」，然后播放歌单「晚风」"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        const auto reply = chat->history().last().toObject().value("reply").toString();
+        QVERIFY2(reply.contains("山海") && reply.contains("加入"), qPrintable(reply));
+        QCOMPARE(f.controls, 2);
+        QVERIFY(chat->sendMessage("播放《不存在》，然后下一首"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        QCOMPARE(f.controls, 2);
+        QVERIFY(chat->sendMessage("新建歌单《先暂停，然后下一首》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        QCOMPARE(f.controls, 2);
+        const auto lists = f.library.playlists();
+        QVERIFY(std::any_of(lists.begin(), lists.end(), [](const auto &p) {
+            return p.name == QStringLiteral("先暂停，然后下一首");
+        }));
+    }
+    void spokenArtistCollectionIsAtomicAndExplicit()
+    {
+        Fixture f("周杰伦", "晴天");
+        f.immediate = true;
+        auto chat = f.offlineChat();
+        QVERIFY(chat->sendMessage("创建一个周杰伦歌单，并把所有周杰伦的歌曲放进歌单，然后播放这个歌单"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        const auto reply = chat->history().last().toObject().value("reply").toString();
+        QVERIFY2(reply.contains("1 首") && reply.contains("晴天"), qPrintable(reply));
+        QCOMPARE(f.controls, 1);
+        const auto count = f.library.playlists().size();
+        QVERIFY(chat->sendMessage("创建一个周杰伦歌单并把所有周杰伦的歌曲放进歌单然后播放这个歌单"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        QCOMPARE(f.controls, 2);
+        QCOMPARE(f.library.playlists().size(), count + 1);
+        QVERIFY(chat->sendMessage("把本地歌手《无人》的所有歌做成歌单《空》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        QCOMPARE(f.library.playlists().size(), count + 1);
+        QCOMPARE(f.controls, 2);
+    }
+    void spokenResultsRequireAChoiceAndBelongToOneSession()
+    {
+        Fixture f("歌手甲", "山海");
+        const auto root = f.directory.filePath("music");
+        QFile other(root + "/other.wav");
+        QVERIFY(other.open(QIODevice::WriteOnly));
+        other.write("different audio");
+        other.close();
+        f.library.reconcileRoot("music");
+        f.immediate = true;
+        auto chat = f.offlineChat();
+        QVERIFY(chat->sendMessage("播放《山海》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        const auto reply = chat->history().last().toObject().value("reply").toString();
+        QVERIFY2(reply.contains("第几首") && reply.contains("2."), qPrintable(reply));
+        QCOMPARE(f.controls, 0);
+        auto *phone = qobject_cast<IHostAssistantChat *>(chat->createPrivateChat());
+        QVERIFY(phone && !phone->sendMessage("播放第二首"));
+        QVERIFY(chat->sendMessage("播放第二首"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        QCOMPARE(f.controls, 1);
+        QVERIFY(!chat->sendMessage("播放第二首"));
+        QVERIFY(chat->sendMessage("搜索本地歌曲《山海》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1500);
+        chat->invalidateContext();
+        QVERIFY(!chat->sendMessage("选第一首"));
+        QCOMPARE(f.controls, 1);
+    }
+    void ambiguousPlaylistNeedsAChoiceInTheSameConversation()
+    {
+        Fixture f("周杰伦", "晴天");
+        auto chat = f.offlineChat();
+        auto other = f.offlineChat();
+        const auto ask = [&] {
+            QVERIFY(chat->sendMessage("帮我创建一个周杰伦歌单"));
+            QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1300);
+            const auto reply = chat->history().last().toObject().value("reply").toString();
+            QVERIFY2(reply.contains("空歌单") && reply.contains("按歌手收集"), qPrintable(reply));
+            QVERIFY(f.library.playlists().isEmpty());
+        };
+        ask();
+        QVERIFY(!other->sendMessage("按歌手收集"));
+        QVERIFY(chat->sendMessage("算了"));
+        QTRY_VERIFY(!chat->chatState().value("busy").toBool());
+        QVERIFY(!chat->sendMessage("按歌手收集"));
+        ask();
+        chat->invalidateContext();
+        QVERIFY(!chat->sendMessage("空歌单"));
+        ask();
+        QVERIFY(chat->sendMessage("把他的歌都放进去"));
+        QTRY_VERIFY(!chat->chatState().value("busy").toBool());
+        auto lists = f.library.playlists();
+        QCOMPARE(lists.size(),1);
+        QCOMPARE(lists.first().name, QStringLiteral("周杰伦"));
+        QCOMPARE(f.library.playlistItems(lists.first().playlistId).size(),1);
+        QVERIFY(!chat->sendMessage("按歌手收集"));
+        QVERIFY(chat->sendMessage("建一个晚风歌单"));
+        QTRY_VERIFY(!chat->chatState().value("busy").toBool());
+        QVERIFY(chat->sendMessage("只建空歌单"));
+        QTRY_VERIFY(!chat->chatState().value("busy").toBool());
+        lists = f.library.playlists();
+        QCOMPARE(lists.size(),2);
+        for (const auto &list : lists)
+            if (list.name == "晚风") QCOMPARE(f.library.playlistItems(list.playlistId).size(),0);
+        QCOMPARE(f.controls,0);
+    }
+    void spokenTrackDetailsAndPlaylistPositionUseReturnedReferences()
+    {
+        Fixture f("Test Singer","山海");
+        f.immediate = true;
+        auto chat = f.offlineChat();
+        QVERIFY(chat->sendMessage("查看《山海》的歌曲详情"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1200);
+        const auto details = chat->history().last().toObject().value("reply").toString();
+        QVERIFY2(details.contains("山海") && details.contains("Test Singer"),qPrintable(details));
+        QVERIFY(!details.contains("trk_"));
+        QCOMPARE(f.controls, 0);
+        QVERIFY(chat->sendMessage("创建歌单《晚风》，把《山海》加入歌单《晚风》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1200);
+        QVERIFY(chat->sendMessage("播放歌单《晚风》的第二首"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1200);
+        QCOMPARE(f.controls, 0);
+        QVERIFY(chat->sendMessage("播放歌单《晚风》的第一首"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1200);
+        QCOMPARE(f.controls, 1);
+        QCOMPARE(f.playback.currentItem.title, QStringLiteral("山海"));
+    }
+    void spokenSeekingUsesTheCurrentRecording()
+    {
+        Fixture f;
+        f.playback.hasCurrent = true;
+        f.playback.status = PlaybackStatus::Playing;
+        f.playback.durationMs = 200000;
+        f.playback.positionMs = 20000;
+        f.context.configurePlayback = [&](const QString &name, const QJsonObject &args) {
+            QCOMPARE(name, "seek");
+            ++f.playback.controlRevision;
+            f.playback.positionMs = args.value("positionMs").toInteger();
+        };
+        f.rebuild();
+        auto chat = f.offlineChat();
+        for (const auto &[words, ms] : QList<QPair<QString,int>>{
+                 {"快进半分钟", 50000}, {"往回退十秒", 40000}, {"跳到一分半", 90000},
+                 {"跳到 02:05", 125000}, {"进度调到百分之六十", 120000},
+                 {"从头播放", 0}, {"快进五秒，再快进五秒", 10000}}) {
+            QVERIFY2(chat->sendMessage(words), qPrintable(words));
+            QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+            QCOMPARE(f.playback.positionMs, ms);
+        }
+        QVERIFY(!chat->sendMessage("跳到 02:78"));
+        QObject owner;
+        QCOMPARE(f.run(&owner, "tooFar", "seek", {{"seconds", 201}}).code, "SEEK_OUT_OF_RANGE");
+        QCOMPARE(f.run(&owner, "conflict", "seek", {{"seconds", 1}, {"percent", 10}}).code, "INVALID_ARGUMENTS");
+        f.playback.durationMs = 0;
+        QCOMPARE(f.run(&owner, "stream", "seek", {{"percent", 50}}).code, "SEEK_UNAVAILABLE");
+        QCOMPARE(f.playback.positionMs, 10000);
+    }
+    void spokenQueuePlaybackAndFavoritesStayOnTheRightTrack()
+    {
+        Fixture f;
+        PlaybackQueueSnapshot queue;
+        for (const auto &title : QStringList{"山海", "晴天"}) {
+            PlaybackQueueItem song;
+            song.title = song.musicId = title;
+            song.url = QUrl("https://user:private@paired.test/media");
+            queue.items.append(song);
+        }
+        f.context.queue = [&] { return queue; };
+        f.context.playIndex = [&](int index) {
+            ++f.playback.controlRevision;
+            ++f.playback.sessionId;
+            f.playback.hasCurrent = true;
+            f.playback.currentItem = queue.items.at(index);
+            f.playback.currentIndex = index;
+            f.playback.status = PlaybackStatus::Playing;
+        };
+        QStringList saved;
+        f.context.favorite = [&](const PlaybackQueueItem &item, bool liked) {
+            if (liked) saved.append(item.musicId);
+            else saved.removeAll(item.musicId);
+            return true;
+        };
+        f.rebuild();
+        auto chat = f.offlineChat();
+        QVERIFY(chat->sendMessage("看看播放队列"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+        const auto reply = chat->history().last().toObject().value("reply").toString();
+        QVERIFY(reply.contains("山海") && reply.contains("晴天"));
+        QObject owner;
+        QVERIFY(!QJsonDocument(f.run(&owner, "queue", "queue.list").data).toJson().contains("private"));
+        QVERIFY(chat->sendMessage("播放队列里的第二首，然后把这首收藏起来"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+        QCOMPARE(saved, QStringList{"晴天"});
+        QVERIFY(chat->sendMessage("取消收藏这首歌"));
+        ++f.playback.controlRevision;
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+        QCOMPARE(saved, QStringList{"晴天"});
+        QVERIFY(chat->sendMessage("播放队列第六首，再取消收藏"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+        QCOMPARE(saved, QStringList{"晴天"});
+        QVERIFY(chat->sendMessage("取消收藏"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+        QVERIFY(saved.isEmpty());
+    }
+    void spokenControlsUseReceiptsAcrossSteps()
+    {
+        Fixture f;
+        QStringList calls;
+        f.context.configurePlayback = [&](const QString &command, const QJsonObject &args) {
+            calls.append(command);
+            ++f.playback.controlRevision;
+            if (command == "volume.set") f.playback.volume = args.value("value").toInt();
+            if (command == "mode.set") f.playback.mode = PlaybackMode::RepeatOne;
+        };
+        f.rebuild();
+        auto chat = f.offlineChat();
+        QString error;
+        QVERIFY2(chat->sendMessage("小汐，先把音量调到三十，再开单曲循环。", &error), qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+        QCOMPARE(calls, QStringList({"volume.set", "mode.set"}));
+        QCOMPARE(f.playback.volume, 30);
+        QCOMPARE(f.playback.mode, PlaybackMode::RepeatOne);
+        const auto reply = chat->history().last().toObject().value("reply").toString();
+        QVERIFY2(reply.contains("30") && reply.contains("单曲循环"), qPrintable(reply));
+        QVERIFY(chat->sendMessage("声音小一点"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+        QCOMPARE(f.playback.volume, 25);
+        for (const auto &input : QStringList{"不要静音", "如果切到下一首会怎样", "先暂停，然后随便做点什么",
+                                            "音量调到110", "《暂停》", "下一首是什么意思", "能不能别开单曲循环"})
+            QVERIFY2(!chat->sendMessage(input), qPrintable(input));
+        QCOMPARE(calls.size(), 3);
+        QCOMPARE(f.controls, 0);
+    }
+    void spokenFailureStopsRemainingWrites()
+    {
+        Fixture f;
+        auto chat = f.offlineChat();
+        QVERIFY(chat->sendMessage("先暂停，然后打开设置"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1000);
+        const auto reply = chat->history().last().toObject().value("reply").toString();
+        QCOMPARE(reply, musicCommandErrorText("NO_CURRENT_TRACK"));
+        QCOMPARE(f.controls, 0);
+    }
     void configurationWaitsForActualStateAndRejectsStaleRequests()
     {
         Fixture f;
@@ -413,6 +698,15 @@ class MusicToolsTest : public QObject
                                         {"album", "Album"}});
             return rows;
         };
+        auto chat = f.offlineChat();
+        QVERIFY(chat->sendMessage("查看音乐馆标签《Jazz》下的歌曲"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1600);
+        const auto tracks = chat->history().last().toObject().value("reply").toString();
+        QVERIFY2(tracks.contains("Track 0") && !tracks.contains("tag_"),qPrintable(tracks));
+        QCOMPARE(f.network.last.url().path(), "/tags/jazz/music");
+        QVERIFY(chat->sendMessage("把音乐馆标签《Jaz》的歌做成歌单《模糊》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 1600);
+        QVERIFY(f.library.playlists().isEmpty()); // A partial tag match never authorizes a bulk write.
         const auto tags = f.run(&owner, "tags", "tags.search", {{"query", "Jazz"}});
         const auto tagRef = tags.data.value("tags").toArray().first().toObject().value("tagRef");
         const auto selected = f.run(&owner, "select", "tracks.select",
@@ -433,6 +727,11 @@ class MusicToolsTest : public QObject
             if (mutation.entityType == "playlist")
                 foundCover = mutation.payload.value("coverUrl") == ":/images/bg.png";
         QVERIFY(foundCover);
+        QVERIFY(chat->sendMessage("把音乐馆标签《Jazz》的所有歌做成歌单《本周收藏》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat->chatState().value("busy").toBool(), 2500);
+        const auto confirmation = chat->history().last().toObject().value("reply").toString();
+        QVERIFY2(confirmation.contains("本周收藏") && confirmation.contains("63"),qPrintable(confirmation));
+        QCOMPARE(f.library.playlists().size(), 2);
         f.identity.scope = "other/user";
         f.tools->refreshIdentity();
         QCOMPARE(f.run(&owner, "expired", "playlist.create",

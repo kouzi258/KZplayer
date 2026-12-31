@@ -2,7 +2,7 @@
 
 本文用于在 Linux 主机、家用服务器或 NAS 上部署 KZplayer 服务端。标准部署由
 Docker Compose 同时启动 Fastify 服务和 MySQL，不要求宿主机安装 Node.js、pnpm、
-MySQL 或 FFmpeg。
+MySQL 或 FFmpeg。使用 Docker 管理桥时另需在宿主机安装 Node.js 22。
 
 部署完成后可提供：
 
@@ -29,7 +29,7 @@ Fastify 服务容器
 ```
 
 服务端公开端口只有 TCP 9001。管理接口只监听容器内部的 `127.0.0.1:9002`，通过
-`docker compose exec` 使用，不需要映射到宿主机。
+[登记电脑的管理网页](../QtMusicServerFastify/docs/管理员网页与性能.md)访问，无需发布容器管理端口。
 
 ## 2. 主机要求
 
@@ -40,7 +40,7 @@ Fastify 服务容器
 - 至少 2 GB 可用内存；启用转码时建议更多
 - 至少 2 GB 系统可用空间，音乐、数据库、上传隔离区和转码缓存另计
 - 一个固定局域网 IP、内网 DNS 名称，或可稳定访问的 VPN 地址
-- Git，用于克隆和更新源码
+- 从源码部署时需要 Git，使用正式包可以直接解压
 
 项目主要在 x86-64 环境使用。ARM64 镜像依赖通常可以构建，但发布前应在目标设备上
 单独验证 `argon2`、`better-sqlite3` 和 FFmpeg。
@@ -73,14 +73,17 @@ sudo usermod -aG docker "$USER"
 `docker` 组具有接近 root 的宿主机权限，只应加入可信管理员账户。也可以始终使用
 root 管理 Docker，但不要在多个用户之间共享生成的 `.env`。
 
-## 4. 下载项目
+## 4. 上传正式包
 
-以下示例将项目放在 `/opt/kzplayer`：
+将 `output/release/server/` 中的 `QtMusicServer-Linux.tar.gz` 和同名的
+`.sha256` 文件上传到 Linux 主机。以下示例假设两个文件都在当前目录，将程序放到
+`/opt/kzplayer`。已有部署请先看第 12 节。
 
 ```bash
 sudo mkdir -p /opt/kzplayer
 sudo chown "$USER":"$USER" /opt/kzplayer
-git clone https://github.com/kouzi258/KZplayer.git /opt/kzplayer
+sha256sum -c QtMusicServer-Linux.tar.gz.sha256
+tar -xzf QtMusicServer-Linux.tar.gz -C /opt/kzplayer
 cd /opt/kzplayer/QtMusicServerFastify/deployment
 ```
 
@@ -103,17 +106,17 @@ sudo install -d -o 1000 -g 1000 -m 0750 /srv/qtmusic/music
 
 ## 6. 首次配置
 
-先运行一次启动脚本。脚本会以权限 `600` 创建 `.env`，并生成随机 MySQL 用户密码
-和 root 密码：
+首次部署先生成配置。脚本会以权限 `600` 创建 `.env`，并生成随机 MySQL 用户密码
+和 root 密码。这一步不会启动容器。
 
 ```bash
-sh start.sh
+./start.sh --init
 ```
 
 第一次构建需要联网下载 Node、MySQL 和 Debian 基础镜像，耗时取决于网络和主机性能。
 脚本不会覆盖已经存在的 `.env`，也不会删除容器、数据卷或音乐文件。
 
-首次启动后编辑配置：
+启动前编辑配置。
 
 ```bash
 nano .env
@@ -147,7 +150,7 @@ TRANSCODING_ENABLED=false
 | `UPLOAD_MAX_BYTES` | 单个上传文件上限，默认 200 MiB |
 | `UPLOADS_PER_DAY` | 每个账户每天可接受的上传数量 |
 | `UPLOAD_EXTENSIONS` | 允许上传的扩展名白名单 |
-| `TRANSCODING_ENABLED` | 是否启用服务端 AAC 转码，默认关闭 |
+| `TRANSCODING_ENABLED` | 是否启用服务端 AAC 转码，Compose 默认开启，上面的示例将其关闭 |
 
 `PUBLIC_BASE_URL` 必须使用客户端能访问的宿主地址。例如服务端 IP 是
 `192.168.1.20`，就填写 `https://192.168.1.20:9001`。不要为其他设备填写
@@ -156,7 +159,8 @@ TRANSCODING_ENABLED=false
 应用配置并等待健康检查：
 
 ```bash
-sh start.sh
+./start.sh --check
+./start.sh
 docker compose ps
 docker compose exec server node deployment/healthcheck.mjs ready \
   && echo "KZplayer server is ready"
@@ -166,13 +170,9 @@ docker compose exec server node deployment/healthcheck.mjs ready \
 
 ## 7. 创建唯一管理员
 
-首次部署需要创建唯一 owner。先获取一次性引导码：
-
-```bash
-docker compose exec server node deployment/admin.mjs bootstrap-code
-```
-
-记录输出中的 8 位代码，然后执行：
+首次部署需要创建唯一 owner。先按[管理页指南](../QtMusicServerFastify/docs/管理员网页与性能.md)
+在登记电脑连接服务器，进入“设备管理”并点击“查看初始化码”。记下只显示一次的 8 位代码，
+随后在服务器 deployment 目录执行以下命令。
 
 ```bash
 docker compose exec server node deployment/admin-cli.mjs bootstrap-owner \
@@ -199,12 +199,7 @@ docker compose exec server node deployment/admin.mjs identity
 1. 构建或安装 KZplayer 客户端。
 2. 在插件管理中启用“局域网音乐”；需要完整在线目录时再启用“音乐馆”。
 3. 手动添加服务器地址，例如 `https://192.168.1.20:9001`。
-4. 在服务器上生成一次性配对码：
-
-```bash
-docker compose exec server node deployment/admin.mjs pairing-code
-```
-
+4. 在登记电脑的管理网页进入“设备管理”，点击“生成配对码”。
 5. 在客户端核对服务器证书指纹，再输入配对码。
 6. 使用前面创建的 owner 账户登录。
 
@@ -270,18 +265,27 @@ docker compose start
 docker compose restart server
 ```
 
-设备管理：
-
-```bash
-docker compose exec server node deployment/admin.mjs devices
-docker compose exec server node deployment/admin.mjs revoke DEVICE_ID
-```
+进入登记电脑管理网页的“设备管理”查看或撤销已配对设备。
 
 撤销设备只会终止该设备及其绑定账户会话，不会强制其他设备退出。
 
 ## 12. 更新服务器
 
-更新前先备份。确认工作目录没有本地源码修改后执行：
+先按第 13 节备份音乐、数据卷和原有配置。正式包更新时，先在空目录核对新包。
+如果改过 compose.yaml、Dockerfile、启动脚本或者管理公钥，请先合并这些改动。
+保持原来的 `deployment/.env`、目录结构、Compose 项目名和数据卷。以下命令假设
+正式包和校验文件已上传至当前目录，原安装路径为 `/opt/kzplayer`。
+
+```bash
+sha256sum -c QtMusicServer-Linux.tar.gz.sha256
+tar -xzf QtMusicServer-Linux.tar.gz -C /opt/kzplayer
+cd /opt/kzplayer/QtMusicServerFastify/deployment
+./start.sh --check
+./start.sh
+docker compose ps
+```
+
+若原先从源码部署，请继续使用原来的 Git 工作目录，确认没有本地修改后再执行以下命令。
 
 ```bash
 cd /opt/kzplayer

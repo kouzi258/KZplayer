@@ -9,6 +9,7 @@
 #include "pluginlifecyclesupervisor.h"
 #include "plugincapabilityregistry.h"
 #include <memory>
+#include <functional>
 
 #include <QDateTime>
 #include <QHash>
@@ -97,7 +98,10 @@ public:
     QList<PluginMetadata> discoverPlugins() const;
     PluginMetadata readPluginMetadata(const QString& filePath) const;
 
-    void autoLoad();
+    // Startup only. May repeat the same step to repaint without processing input.
+    // Progress is synchronous on the caller thread. (0, 0) means discovering,
+    // then (1..total, total) follows loading order. A slow step can repeat.
+    void autoLoad(const std::function<void(int, int)>& progress = {});
     bool loadPlugin(const QString& filePath, QString* errorString = nullptr);
     bool startPlugin(const QString& pluginId, QString* errorString = nullptr);
     bool stopPlugin(const QString& pluginId, QString* errorString = nullptr);
@@ -110,6 +114,8 @@ public:
     void unloadAll();
 
 signals:
+    // Null withdraws this provider before plugin code is stopped or unloaded.
+    void activeToolProviderChanged(const QString& id, QObject* instance);
     void pluginDiagnosticsChanged(const QString& pluginId);
     void pluginDiscovered(const QString& pluginId);
     void pluginLoaded(const QString& pluginId);
@@ -130,6 +136,7 @@ private slots:
     void onPluginDirectoryChanged(const QString& path);
 
 private:
+    bool loadPluginImpl(const QString& path, QString* error, const std::function<void()>& checkpoint);
     struct PluginRecord
     {
         QString id;
@@ -169,6 +176,7 @@ private:
     };
 
     bool enqueueReload(const QString& pluginId, bool automatic, QString* errorString);
+    QPluginLoader* createLoader(const QString& filePath);
     bool disposeGeneration(PluginRecord& record, QString* errorString);
     bool requirementsSatisfied(const PluginRecord& record, QString* errorString) const;
     void finishReload(const PluginLifecycleCompletion& completion);

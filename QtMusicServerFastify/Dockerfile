@@ -44,7 +44,7 @@ RUN if [ "$DEBIAN_APT_MIRROR" != "deb.debian.org" ]; then \
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node package.json ./
-COPY --chown=node:node deployment/*.mjs ./deployment/
+COPY --chown=node:node deployment/healthcheck.mjs deployment/admin-bridge.mjs deployment/admin-cli.mjs deployment/admin.mjs deployment/admin-proof.mjs deployment/admin-device.pub ./deployment/
 USER node
 RUN node --input-type=module -e "import Database from 'better-sqlite3'; const db = new Database(':memory:'); db.close(); await import('./dist/app.js');"
 EXPOSE 9001

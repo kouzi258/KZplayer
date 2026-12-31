@@ -1,6 +1,7 @@
 #include "lanconnectionservice.h"
 
 #include "landiscoverysource.h"
+#include "interface/LanServerAddress.h"
 #include "manualdiscoverysource.h"
 #include "windowsdnssdsource.h"
 
@@ -53,6 +54,7 @@ LanConnectionService::LanConnectionService(
     , m_network(new QNetworkAccessManager(this))
     , m_manual(new ManualLanDiscoverySource(this))
 {
+    m_network->setTransferTimeout(15000);
     qRegisterMetaType<LanConnectionState>();
     qRegisterMetaType<LanServerCandidate>();
     addDiscoverySource(m_manual);
@@ -87,6 +89,7 @@ LanConnectionService::~LanConnectionService()
     const QList<QNetworkReply*> replies = m_pending.keys();
     for (QNetworkReply* reply : replies)
     {
+        reply->disconnect(this);
         reply->abort();
         reply->deleteLater();
     }
@@ -113,6 +116,9 @@ void LanConnectionService::addDiscoverySource(
             this, [this](const QString& serverId) {
         if (!m_credentials.contains(serverId))
         {
+            discardRequests(serverId);
+            m_observedFingerprints.remove(serverId);
+            m_statusMessages.remove(serverId);
             m_candidates.remove(serverId);
             m_states.remove(serverId);
             emit candidatesChanged();
@@ -148,6 +154,14 @@ void LanConnectionService::cancelPendingOperations()
 void LanConnectionService::addManualAddress(
     const QString& address)
 {
+    // A manual candidate gets its permanent ID after /connection/info.
+    // Re-entering the same endpoint must not recreate the temporary ID.
+    const QUrl url = ManualLanDiscoverySource::normalizeAddress(address);
+    for (auto it = m_candidates.cbegin(); it != m_candidates.cend(); ++it)
+    {
+        if (!it->addresses.isEmpty() && matchesLanServerAddress(it->addresses.first(), url))
+            return;
+    }
     m_manual->addAddress(address);
 }
 
@@ -178,7 +192,6 @@ void LanConnectionService::upsertCandidate(
         }
     }
     m_candidates.insert(candidate.serverId, merged);
-    m_states.insert(candidate.serverId, LanConnectionState::Discovered);
     emit candidatesChanged();
 }
 
@@ -194,8 +207,7 @@ QUrl LanConnectionService::endpoint(
 void LanConnectionService::connectToServer(
     const QString& serverId)
 {
-    for (const auto& pending : m_pending)
-        if (pending.candidateId == serverId) return;
+    if (hasPendingRequest(serverId)) return;
     const LanServerCandidate candidate = m_candidates.value(serverId);
     if (!candidate.isValid())
     {
@@ -220,11 +232,38 @@ void LanConnectionService::connectToServer(
         pending.expectedFingerprint =
             m_credentials.value(serverId).certificateSha256;
     }
+    trackRequest(reply, pending);
+}
+
+bool LanConnectionService::hasPendingRequest(const QString& serverId) const
+{
+    for (const auto& pending : m_pending)
+        if (pending.candidateId == serverId) return true;
+    return false;
+}
+
+void LanConnectionService::trackRequest(
+    QNetworkReply* reply, const PendingRequest& pending)
+{
     m_pending.insert(reply, pending);
-    setState(serverId, LanConnectionState::Connecting);
     guardTls(reply);
     connect(reply, &QNetworkReply::finished,
             this, [this, reply]() { finishRequest(reply); });
+    // Observers can cancel synchronously when the state changes.
+    setState(pending.candidateId, LanConnectionState::Connecting);
+}
+
+void LanConnectionService::discardRequests(const QString& serverId)
+{
+    for (auto* reply : m_pending.keys())
+    {
+        const auto it = m_pending.constFind(reply);
+        if (it == m_pending.cend() || it->candidateId != serverId) continue;
+        m_pending.remove(reply);
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
+    }
 }
 
 void LanConnectionService::guardTls(QNetworkReply* reply)
@@ -255,7 +294,8 @@ void LanConnectionService::guardTls(QNetworkReply* reply)
             }
             return;
         }
-        setState(found->candidateId,
+        const QString serverId = found->candidateId;
+        setState(serverId,
                  LanConnectionState::CertificateMismatch,
                  tr("服务器证书与已固定指纹不一致"));
         reply->abort();
@@ -272,6 +312,7 @@ void LanConnectionService::guardTls(QNetworkReply* reply)
 
 void LanConnectionService::finishRequest(QNetworkReply* reply)
 {
+    if (!m_pending.contains(reply)) return;
     const PendingRequest pending = m_pending.take(reply);
     if (reply->property("qtmusicControlCancelled").toBool()) {
         reply->deleteLater();
@@ -281,7 +322,7 @@ void LanConnectionService::finishRequest(QNetworkReply* reply)
     const int status = reply->attribute(
         QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QNetworkReply::NetworkError networkError = reply->error();
-    const QByteArray body = reply->readAll();
+    const QByteArray body = networkError == QNetworkReply::NoError ? reply->readAll() : QByteArray{};
     reply->deleteLater();
     if (networkError != QNetworkReply::NoError || status < 200 || status >= 300)
     {
@@ -363,6 +404,7 @@ void LanConnectionService::pair(
     bool acceptObservedFingerprint)
 {
     const LanServerCandidate candidate = m_candidates.value(serverId);
+    if (hasPendingRequest(serverId)) return;
     const QByteArray fingerprint = m_observedFingerprints.value(serverId);
     if (!acceptObservedFingerprint
         || !candidate.isValid()
@@ -400,15 +442,13 @@ void LanConnectionService::pair(
     pending.baseUrl = candidate.addresses.first();
     pending.expectedFingerprint = fingerprint;
     pending.deviceId = deviceId;
-    m_pending.insert(reply, pending);
-    setState(serverId, LanConnectionState::Connecting);
-    guardTls(reply);
-    connect(reply, &QNetworkReply::finished,
-            this, [this, reply]() { finishRequest(reply); });
+    trackRequest(reply, pending);
 }
 
 void LanConnectionService::forget(const QString& serverId)
 {
+    discardRequests(serverId);
+    m_statusMessages.remove(serverId);
     if (m_credentialStore)
     {
         m_credentialStore->remove(serverId);

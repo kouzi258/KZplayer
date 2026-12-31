@@ -1,5 +1,6 @@
 #include "tests/lan_connection/lan_server_process.h"
 
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -13,9 +14,7 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QSslConfiguration>
 #include <QSslError>
-#include <QSslSocket>
 #include <QTcpServer>
 #include <QThread>
 #include <QTimer>
@@ -92,6 +91,20 @@ bool LanServerProcess::start(
 
     QProcessEnvironment environment =
         QProcessEnvironment::systemEnvironment();
+    // Do not inherit data paths or an administrator identity from a local installation.
+    for (const auto& key : environment.keys())
+        if (key.startsWith(QStringLiteral("QTMUSIC_"))) environment.remove(key);
+    m_testAdmin.setWorkingDirectory(m_serverRoot);
+    m_testAdmin.setProcessEnvironment(environment);
+    m_testAdmin.start(m_nodeExecutable,
+                      {QStringLiteral("tests/lanAdmin.mjs"), QString::number(m_adminPort)});
+    if (!m_testAdmin.waitForStarted(kRequestTimeoutMs))
+        return fail(error, m_testAdmin.errorString());
+    QJsonObject device;
+    if (!adminCommand("register", device, error)) return false;
+    const QString key = device.value("publicKey").toString();
+    if (key.isEmpty()) return fail(error, QStringLiteral("Invalid test device identity"));
+    environment.insert(QStringLiteral("QTMUSIC_ADMIN_PUBLIC_KEY"), key);
     environment.insert(QStringLiteral("QTMUSIC_SERVER_HOST"),
                        QStringLiteral("127.0.0.1"));
     environment.insert(QStringLiteral("QTMUSIC_SERVER_PORT"),
@@ -140,6 +153,13 @@ bool LanServerProcess::restart(QString* error)
 
 void LanServerProcess::stop()
 {
+    if (m_testAdmin.state() != QProcess::NotRunning) {
+        m_testAdmin.closeWriteChannel();
+        if (!m_testAdmin.waitForFinished(kShutdownTimeoutMs)) {
+            m_testAdmin.kill();
+            m_testAdmin.waitForFinished(kShutdownTimeoutMs);
+        }
+    }
     if (m_process.state() == QProcess::NotRunning)
     {
         captureOutput();
@@ -234,59 +254,22 @@ bool LanServerProcess::issuePairingCode(
     {
         return fail(error, QStringLiteral("Pairing-code output is null"));
     }
-    QString csrf;
-    if (!adminCsrfToken(&csrf, error))
-    {
-        return false;
-    }
-    const HttpResult result = request(
-        QByteArrayLiteral("POST"),
-        adminUrl().resolved(QUrl(QStringLiteral("api/pairing-code"))),
-        {},
-        {{QByteArrayLiteral("x-qtmusic-csrf"), csrf.toUtf8()}});
-    const QJsonObject payload =
-        QJsonDocument::fromJson(result.body)
-            .object()
-            .value(QStringLiteral("payload"))
-            .toObject();
-    *code = payload.value(QStringLiteral("code")).toString();
-    if (result.status != 200
-        || !QRegularExpression(QStringLiteral("^[0-9]{6}$"))
-                .match(*code)
-                .hasMatch())
-    {
-        return fail(error,
-                    QStringLiteral("Cannot issue pairing code (%1): %2")
-                        .arg(result.status)
-                        .arg(result.error));
-    }
+    QJsonObject payload;
+    if (!adminCommand("pairing-code", payload, error)) return false;
+    *code = payload.value("code").toString();
+    if (!QRegularExpression(QStringLiteral("^[0-9]{6}$")).match(*code).hasMatch())
+        return fail(error, QStringLiteral("Invalid pairing code response"));
     return true;
 }
 
-bool LanServerProcess::devices(
-    QJsonArray* values,
-    QString* error)
+bool LanServerProcess::devices(QJsonArray* values, QString* error)
 {
-    if (!values)
-    {
-        return fail(error, QStringLiteral("Device output is null"));
-    }
-    const HttpResult result = request(
-        QByteArrayLiteral("GET"),
-        adminUrl().resolved(QUrl(QStringLiteral("api/devices"))));
-    const QJsonObject payload =
-        QJsonDocument::fromJson(result.body)
-            .object()
-            .value(QStringLiteral("payload"))
-            .toObject();
-    *values = payload.value(QStringLiteral("devices")).toArray();
-    if (result.status != 200)
-    {
-        return fail(error,
-                    QStringLiteral("Cannot list paired devices (%1): %2")
-                        .arg(result.status)
-                        .arg(result.error));
-    }
+    if (!values) return fail(error, QStringLiteral("Device output is null"));
+    QJsonObject payload;
+    if (!adminCommand("devices", payload, error)) return false;
+    if (!payload.value("devices").isArray())
+        return fail(error, QStringLiteral("Invalid paired devices response"));
+    *values = payload.value("devices").toArray();
     return true;
 }
 
@@ -333,9 +316,7 @@ bool LanServerProcess::waitForHealth(QString* error)
                         QStringLiteral("LAN server exited during startup:\n%1")
                             .arg(redactedLogs()));
         }
-        const HttpResult result = request(
-            QByteArrayLiteral("GET"),
-            serverUrl().resolved(QUrl(QStringLiteral("health"))));
+        const HttpResult result = healthRequest();
         if (result.status == 200)
         {
             return true;
@@ -349,55 +330,27 @@ bool LanServerProcess::waitForHealth(QString* error)
                     .arg(lastError, redactedLogs()));
 }
 
-bool LanServerProcess::adminCsrfToken(
-    QString* token,
-    QString* error)
+bool LanServerProcess::adminCommand(const QByteArray& command, QJsonObject& result, QString* error)
 {
-    const HttpResult result = request(QByteArrayLiteral("GET"), adminUrl());
-    const QRegularExpression matchExpression(
-        QStringLiteral("const csrf=(\\\"(?:[^\\\"\\\\]|\\\\.)*\\\");"));
-    const QRegularExpressionMatch match =
-        matchExpression.match(QString::fromUtf8(result.body));
-    if (result.status != 200 || !match.hasMatch())
-    {
-        return fail(error,
-                    QStringLiteral("Cannot read LAN admin CSRF token (%1): %2")
-                        .arg(result.status)
-                        .arg(result.error));
+    const QByteArray line = command + '\n';
+    if (m_testAdmin.write(line) != line.size())
+        return fail(error, QStringLiteral("Cannot contact test admin"));
+    QDeadlineTimer deadline(kStartupTimeoutMs);
+    while (!m_testAdmin.canReadLine()) {
+        if (deadline.hasExpired() || !m_testAdmin.waitForReadyRead(int(deadline.remainingTime())))
+            return fail(error, QStringLiteral("No response from the test admin for %1")
+                        .arg(QString::fromLatin1(command)));
     }
-    const QJsonDocument encoded = QJsonDocument::fromJson(
-        QByteArrayLiteral("[") + match.captured(1).toUtf8()
-        + QByteArrayLiteral("]"));
-    if (!encoded.isArray() || encoded.array().isEmpty())
-    {
-        return fail(error, QStringLiteral("LAN admin CSRF token is malformed"));
-    }
-    *token = encoded.array().at(0).toString();
-    return !token->isEmpty();
+    result = QJsonDocument::fromJson(m_testAdmin.readLine()).object();
+    if (result.isEmpty()) return fail(error, QStringLiteral("Malformed test admin response"));
+    if (result.contains("error")) return fail(error, result.value("error").toString());
+    return true;
 }
 
-LanServerProcess::HttpResult LanServerProcess::request(
-    const QByteArray& method,
-    const QUrl& url,
-    const QByteArray& body,
-    const QList<QPair<QByteArray, QByteArray>>& headers)
+LanServerProcess::HttpResult LanServerProcess::healthRequest()
 {
     QNetworkAccessManager manager;
-    QNetworkRequest networkRequest(url);
-    if (url.scheme() == QStringLiteral("https"))
-    {
-        QSslConfiguration ssl =
-            QSslConfiguration::defaultConfiguration();
-        ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
-        networkRequest.setSslConfiguration(ssl);
-    }
-    for (const auto& header : headers)
-    {
-        networkRequest.setRawHeader(header.first, header.second);
-    }
-    QNetworkReply* reply = method == QByteArrayLiteral("GET")
-        ? manager.get(networkRequest)
-        : manager.sendCustomRequest(networkRequest, method, body);
+    auto* reply = manager.get(QNetworkRequest(serverUrl().resolved(QUrl(QStringLiteral("health")))));
     connect(reply, &QNetworkReply::sslErrors,
             reply, [reply](const QList<QSslError>&) {
         reply->ignoreSslErrors();
@@ -423,7 +376,6 @@ LanServerProcess::HttpResult LanServerProcess::request(
     {
         result.status = reply->attribute(
             QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        result.body = reply->readAll();
         result.error = reply->errorString();
     }
     reply->deleteLater();

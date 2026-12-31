@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QWidget>
 
+class CatalogScene;
 class QLabel;
 class QLineEdit;
 class QComboBox;
@@ -69,6 +70,8 @@ private:
     QString selectedUploadId() const;
 
     MusicUploadPolicy m_policy;
+    CatalogScene* m_scene = nullptr;
+    QLabel* m_summary = nullptr;
     QLabel* m_policyLabel = nullptr;
     QLabel* m_accountLabel = nullptr;
     QPushButton* m_loginButton = nullptr;

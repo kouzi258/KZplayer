@@ -67,8 +67,9 @@ QWidget {
 
 QLabel[textRole="title"] {
     color: @TEXT@;
-    font-size: 28px;
-    font-weight: 500;
+    font-family: "@DISPLAY_FONT@";
+    font-size: 30px;
+    font-weight: 400;
 }
 
 QLabel[textRole="subtitle"] {
@@ -85,12 +86,12 @@ QTabWidget::pane {
 QTabBar::tab {
     color: @TEXT_SECONDARY@;
     background: transparent;
-    border: 1px solid transparent;
-    border-radius: @RADIUS_SM@px;
-    margin: 2px 6px 8px 0;
-    padding: 8px 16px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    margin: 0 6px 4px 0;
+    padding: 8px 12px;
 }
-QTabBar::tab:selected { color: @TEXT@; background: @PANEL@; border-color: @BORDER@; }
+QTabBar::tab:selected { color: @TEXT@; border-bottom-color: @ACCENT@; font-weight: 600; }
 QTabBar::tab:!selected:hover { background: @BUTTON_HOVER@; color: @TEXT@; }
 QTabBar::tab:disabled { color: @SCROLL_HANDLE@; }
 
@@ -107,6 +108,7 @@ QFrame#headerBar {
 QFrame#navigationRail {
     background: @ELEVATED@;
     border: none;
+    border-right: 1px solid @DIVIDER@;
 }
 
 QFrame#contentFrame {
@@ -127,10 +129,12 @@ QFrame#immersiveTrackMeta,
 QFrame#immersiveTransportBar,
 QFrame#immersivePlaybackDock,
 QWidget#immersiveProgressRow,
-QWidget#visualizerPage {
+QWidget[immersiveVisualizationHost="true"] > QWidget#visualizerPage {
     background: transparent;
     border: none;
 }
+
+QWidget#visualizerPage { background: @WINDOW@; border: none; }
 
 QFrame#immersivePlaybackDock[visualization="true"] {
     background: @PANEL@;
@@ -198,9 +202,21 @@ QPushButton[themeChoice="true"]:checked {
     border: 2px solid @ACCENT@;
 }
 
-QLabel#immersiveBrand {
+QPushButton#collapseQueue {
+    border: none;
+    padding: 0;
+    font-size: 20px;
+    border-radius: 15px;
     color: @TEXT_SECONDARY@;
-    font-weight: 600;
+    background: transparent;
+}
+QPushButton#collapseQueue:hover, QPushButton#collapseQueue:focus {
+    color: @ACCENT@;
+    background: @BUTTON_HOVER@;
+}
+QLabel#immersiveTrackArtist {
+    font-size: 14px;
+    color: @TEXT_SECONDARY@;
 }
 
 QLabel#immersiveTrackState {
@@ -209,8 +225,9 @@ QLabel#immersiveTrackState {
 }
 
 QLabel#immersiveTrackTitle {
-    font-size: 26px;
-    font-weight: 700;
+    font-family: "@DISPLAY_FONT@";
+    font-size: 30px;
+    font-weight: 500;
 }
 
 QLabel#immersiveCompactLyric {
@@ -301,8 +318,9 @@ QFrame#playlistPageHeader {
 QLabel#libraryPageTitle,
 QLabel#playlistSectionTitle {
     color: @TEXT@;
-    font-size: 30px;
-    font-weight: 500;
+    font-family: "@DISPLAY_FONT@";
+    font-size: 34px;
+    font-weight: 400;
 }
 
 QLabel#playlistPageSubtitle {
@@ -310,7 +328,6 @@ QLabel#playlistPageSubtitle {
     font-size: 13px;
 }
 
-QLabel#libraryPageCover,
 QLabel#playlistDetailCover {
     background: @ELEVATED@;
     border: 1px solid @BORDER@;
@@ -320,11 +337,10 @@ QLabel#playlistDetailCover {
 QFrame#libraryListPanel {
     background: transparent;
     border: none;
-    border-radius: @RADIUS_MD@px;
 }
 
 QFrame#libraryColumnHeader {
-    min-height: 42px;
+    min-height: 36px;
     background: transparent;
     border: none;
     border-bottom: 1px solid @DIVIDER@;
@@ -333,17 +349,18 @@ QFrame#libraryColumnHeader {
 
 QLabel[columnHeader="true"] {
     color: @TEXT_SECONDARY@;
-    font-weight: 600;
+    font-weight: 400;
+    font-size: 13px;
 }
 
-QListWidget#libraryMusicList {
+QListView#libraryMusicList {
     background: transparent;
     alternate-background-color: transparent;
     border: none;
     border-radius: 0;
 }
 
-QListWidget#libraryMusicList::item {
+QListView#libraryMusicList::item {
     border: none;
     padding: 0;
 }
@@ -390,16 +407,18 @@ QLabel#playlistAddName {
 
 QLabel[textRole="sectionTitle"] {
     color: @TEXT@;
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 600;
 }
 
+)QSS");
+    style += QStringLiteral(R"QSS(
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     background: @PANEL@;
     color: @TEXT@;
     border: 1px solid @BORDER@;
     border-radius: @RADIUS_SM@px;
-    padding: 9px 12px;
+    padding: 7px 10px;
     selection-background-color: @ACCENT@;
 }
 
@@ -411,7 +430,7 @@ QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus,
 QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
     border: 1px solid @ACCENT@;
-    padding: 9px 12px;
+    padding: 7px 10px;
 }
 
 QPushButton {
@@ -419,7 +438,7 @@ QPushButton {
     color: @TEXT@;
     border: 1px solid @BORDER@;
     border-radius: @RADIUS_SM@px;
-    padding: 9px 16px;
+    padding: 7px 13px;
 }
 
 QPushButton:hover {
@@ -503,7 +522,7 @@ QPushButton#quit:hover {
 
 QListWidget, QTreeWidget, QTableWidget, QTableView, QListView {
     background: @PANEL@;
-    alternate-background-color: @PANEL@;
+    alternate-background-color: @ROW_ALTERNATE@;
     color: @TEXT@;
     border: 1px solid @BORDER@;
     border-radius: @RADIUS_MD@px;
@@ -514,7 +533,14 @@ QListWidget, QTreeWidget, QTableWidget, QTableView, QListView {
 QListWidget::item, QTreeWidget::item, QTableWidget::item,
 QTableView::item, QListView::item {
     border: none;
-    padding: 10px 12px;
+    padding: 6px 9px;
+}
+
+QTableView::item, QTableWidget::item { padding: 3px 8px; }
+
+QWidget#adminPage QTableWidget {
+    selection-background-color: @LIST_SELECTED@;
+    selection-color: @TEXT@;
 }
 
 QListWidget::item:hover, QTreeWidget::item:hover,
@@ -535,8 +561,9 @@ QHeaderView::section {
     color: @TEXT_SECONDARY@;
     border: none;
     border-bottom: 1px solid @BORDER@;
-    padding: 12px;
-    font-weight: 400;
+    padding: 7px 9px;
+    font-size: 12px;
+    font-weight: 500;
 }
 
 QScrollBar:vertical {
@@ -601,8 +628,8 @@ QToolTip {
 
 QLabel[textRole="secondary"], QLabel[textRole="utility"] { color: @TEXT_SECONDARY@; }
 QFrame[surfaceRole="panel"] { background: @PANEL@; border: 1px solid @DIVIDER@; border-radius: @RADIUS_MD@px; }
-QLabel#logo { color: @TEXT@; font-family: "Georgia"; font-size: 27px; font-weight: 400; }
-QLabel#trackRowTitle { font-size: 14px; font-weight: 500; }
+QLabel#logo { color: @TEXT@; font-family: "Georgia"; font-size: 26px; font-weight: 600; }
+QLabel#trackRowTitle { font-size: 15px; font-weight: 500; }
 QFrame#headerBar, QFrame#navigationRail, QFrame#playbackBar { border-radius: 0; }
 QLabel#onlineSectionLabel, QLabel#librarySectionLabel {
     color: @TEXT_SECONDARY@; font-size: 12px; padding: 14px 16px 6px 16px;
@@ -610,15 +637,22 @@ QLabel#onlineSectionLabel, QLabel#librarySectionLabel {
 QScrollArea#navigationScroll, QWidget#navigationContent {
     background: transparent; border: none;
 }
-QLineEdit#lineEdit { background: @ELEVATED@; border: 1px solid transparent; border-radius: 12px; padding: 10px 16px; }
-QLineEdit#lineEdit:focus { background: @PANEL@; border-color: @BORDER_STRONG@; }
+QLineEdit#lineEdit { background: @PANEL@; border: 1px solid @BORDER@; border-radius: 19px; padding: 6px 12px; }
+QLineEdit#lineEdit:focus { border-color: @ACCENT@; }
 QLineEdit#musicAssistantQuickInput { border: none; background: transparent; padding: 8px 0; font-size: 16px; }
 QLineEdit#musicAssistantQuickInput:focus { border: none; padding: 8px 0; }
-QPushButton#accountEntryButton { background: transparent; }
+QPushButton#accountEntryButton { background: transparent; border: none; color: @TEXT_SECONDARY@; }
 QPushButton#accountEntryButton:hover { background: @BUTTON_HOVER@; }
-QLabel#musicName { font-size: 14px; font-weight: 600; }
-QLabel#musicSinger { font-size: 12px; color: @TEXT_SECONDARY@; }
-QLabel#musicCover { border: 1px solid @DIVIDER@; border-radius: 8px; color: @TEXT_SECONDARY@; }
+QLabel#musicName { font-size: 15px; font-weight: 600; }
+QLabel#musicSinger { font-size: 13px; color: @TEXT_SECONDARY@; }
+QWidget#settingBox { border-top: 1px solid @DIVIDER@; }
+QPushButton#addLocal { background: @PANEL@; border-color: @DIVIDER@; }
+QPushButton#addLocal:hover { border-color: @ACCENT@; }
+QFrame#libraryPageHeader QPushButton { border-radius: 18px; min-height: 20px; padding: 7px 16px; }
+QFrame#libraryPageHeader QPushButton[quietAction="true"] { background: @PANEL_GLASS@; color: @TEXT@; border-color: transparent; }
+QFrame#libraryPageHeader QPushButton[quietAction="true"]:hover { border-color: @ACCENT@; }
+QLabel#libraryPageTitle { font-size: 36px; font-weight: 600; }
+QLabel#libraryTrackCount { font-size: 14px; }
 QComboBox { padding-right: 28px; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox QAbstractItemView { background: @PANEL@; border: 1px solid @BORDER@; outline: none; }
@@ -635,8 +669,8 @@ QCheckBox, QRadioButton { spacing: 8px; }
 QAbstractScrollArea::corner { background: @PANEL@; border: none; }
 
 QLabel[textRole="eyebrow"] { color: @ACCENT@; font-size: 12px; font-weight: 600; }
-QLabel#assistantWelcome { font-size: 34px; font-weight: 400; }
-QFrame#assistantCommandCard { border-radius: 20px; }
+QLabel#assistantWelcome { font-family: "@DISPLAY_FONT@"; font-size: 36px; font-weight: 400; }
+QFrame#assistantCommandCard { background: @PANEL@; border: 1px solid @BORDER_STRONG@; border-radius: @RADIUS_LG@px; }
 QPushButton#musicAssistantOpenFeedback { background: transparent; border: none; color: @TEXT_SECONDARY@; }
 QFrame#mailboxDetailCard { background: @PANEL@; border: 1px solid @DIVIDER@; border-radius: @RADIUS_LG@px; }
 QTextEdit#mailboxDetailBody { background: transparent; border: none; padding: 0; }
@@ -651,6 +685,22 @@ QPushButton#adminToggleCreateUser { background: @TEXT@; color: @PANEL@; border-c
 QFrame#serverPanel { background: @ELEVATED@; border: none; }
 QFrame#lanStatusPanel { border-left: 1px solid @BORDER@; }
 QLabel#libraryEmptyState { font-size: 16px; }
+QLabel#musicSpeedValue { font-family: "Georgia"; font-size: 58px; color: @TEXT@; }
+QWidget#musicSpeedPage QPushButton { padding: 7px 4px; border-radius: 10px; }
+QWidget#musicSpeedPage QPushButton:checked { background: @ACCENT@; color: @HIGHLIGHTED_TEXT@; border-color: @ACCENT@; font-weight: 600; }
+QPushButton[settingsEntry="true"] { text-align: left; background: transparent; border: none; border-bottom: 1px solid @DIVIDER@; border-radius: 0; }
+QPushButton[settingsEntry="true"]:hover { background: @LIST_HOVER@; }
+QPushButton[settingsEntry="true"]:focus { border-bottom-color: @ACCENT@; }
+QLabel[textRole="utility"] { font-family: "@UTILITY_FONT@"; font-size: 12px; }
+QLabel#currentTime, QLabel#totalTime { font-family: "@UTILITY_FONT@"; color: @TEXT_SECONDARY@; font-size: 12px; }
+QFrame#mailboxListCard, QFrame#downloadListCard { background: @PANEL@; border: 1px solid @DIVIDER@; border-radius: @RADIUS_MD@px; }
+QPushButton#settingsBackButton { background: transparent; border-color: transparent; color: @TEXT_SECONDARY@; }
+QWidget#settingsTabBody { background: @PANEL@; border-radius: @RADIUS_MD@px; }
+QFrame#uploadHeader { background: transparent; border: none; }
+QPlainTextEdit#musicAssistantCommandHistory, QPlainTextEdit#musicAssistantFeedbackOutput {
+    font-family: "@UTILITY_FONT@"; font-size: 13px; background: @PANEL@; padding: 10px;
+}
+QTableView:focus, QListView:focus, QTreeView:focus { border-color: @ACCENT@; }
 )QSS");
 
     if (!theme.sceneImage.isEmpty()) {
@@ -701,7 +751,7 @@ QWidget#QtMusic QPushButton[themeChoice="true"]:checked {
     border-left: 5px solid @ACCENT@;
 }
 QWidget#QtMusic QFrame#libraryListPanel,
-QWidget#QtMusic QListWidget#libraryMusicList,
+QWidget#QtMusic QListView#libraryMusicList,
 QWidget#QtMusic QWidget#playlistCard,
 QWidget#QtMusic QWidget#emptyStatePage {
     background: @SCENE_CARD@;
@@ -715,6 +765,8 @@ QWidget#QtMusic QWidget#emptyStatePage {
     }
     const QColor alternate = alternateRowColor(theme);
     style.replace(QStringLiteral("@BODY_FONT@"), theme.bodyFont);
+    style.replace(QStringLiteral("@DISPLAY_FONT@"), theme.displayFont);
+    style.replace(QStringLiteral("@UTILITY_FONT@"), theme.utilityFont);
     style.replace(QStringLiteral("@ROW_ALTERNATE@"), alternate.name());
     style.replace(QStringLiteral("@ACCENT_HOVER@"), theme.accentColor.darker(110).name());
     style.replace(QStringLiteral("@WINDOW@"),
@@ -847,11 +899,17 @@ void ThemeRuntime::apply(QApplication& application,
                        QPalette::ButtonText,
                        theme.textSecondaryColor);
 
-    application.setPalette(m_palette);
+    if (application.palette() != m_palette)
+        application.setPalette(m_palette);
     QFont applicationFont(theme.bodyFont);
     applicationFont.setPixelSize(14);
-    application.setFont(applicationFont);
-    application.setStyleSheet(themeStyleSheet(theme));
+    if (application.font() != applicationFont)
+        application.setFont(applicationFont);
+    // New plugin widgets still receive semantic colors below. Reinstalling an
+    // identical style sheet would repolish the entire desktop on every refresh.
+    const QString sheet = themeStyleSheet(theme);
+    if (application.styleSheet() != sheet)
+        application.setStyleSheet(sheet);
     publishApplicationProperties(application);
 
     pruneWidgets();
@@ -887,6 +945,7 @@ void ThemeRuntime::registerWidget(QWidget* widget)
         return;
     }
 
+    pruneWidgets();
     for (const QPointer<QWidget>& registered : std::as_const(m_widgets))
     {
         if (registered == widget)

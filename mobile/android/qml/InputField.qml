@@ -13,7 +13,7 @@ TextField {
     selectionColor: colors.accent
     selectedTextColor: colors.onAccent
     background: Rectangle {
-        radius: 12
+        radius: 8
         color: control.colors.panel
         border.color: control.activeFocus ? control.colors.accent : control.colors.border
         border.width: control.activeFocus ? 2 : 1

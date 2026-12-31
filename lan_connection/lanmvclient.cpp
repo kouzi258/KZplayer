@@ -9,7 +9,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSet>
-#include <QStandardPaths>
+#include "user_data/applicationpaths.h"
 #include <QUrlQuery>
 #include <algorithm>
 
@@ -177,7 +177,8 @@ void LanMvClient::resolve(const ServerMvVideo& video, QObject* context, Callback
     const auto health = m_gateway->healthSnapshot();
     if (!health.initialized || (!health.available && !health.lastError.isEmpty())) {
         auto config = MediaCacheConfig::defaults();
-        config.rootPath = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/mv-stream");
+        config.rootPath = QDir(QtMusicPaths::writableLocation(QStandardPaths::CacheLocation))
+                              .filePath(QStringLiteral("mv-stream"));
         m_gateway->start(config);
     }
     m_context = context; m_callback = std::move(callback); m_activeServer = video.serverId;

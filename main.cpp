@@ -8,6 +8,7 @@
 #include "mediametadatareader.h"
 #include "themehelper.h"
 #include "user_data/userdatabootstrap.h"
+#include "user_data/applicationpaths.h"
 #include "user_data/userdataruntimecontext.h"
 #include "startup/startupsplash.h"
 #include "vlcruntime.h"
@@ -17,7 +18,8 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QSharedMemory>
-#include <QMessageBox>
+#include <QIcon>
+#include "widgets/musicfeedback.h"
 #include <QStandardPaths>
 #include <QtGlobal>
 #include <QFile>
@@ -100,11 +102,13 @@ mylog::Logger::ptr InitClientLogger()
 int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
+    a.setWindowIcon(QIcon(QStringLiteral(":/images/QtMusic.ico")));
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 #endif
     QtMusicRuntime::loadRuntimeConfig();
+    a.setProperty("qtMusicReducedMotion", QtMusicTheme::loadReducedMotion());
     QtMusicTheme::applyTheme(a, QtMusicTheme::loadTheme());
 
     // early startup trace for crash diagnosis
@@ -148,10 +152,9 @@ int main(int argc, char *argv[])
     // Packaged ZIP keeps VLC plugins at the package root, while running from the
     // build tree may keep them next to the executable. Probe both locations.
     const QString appDir = QCoreApplication::applicationDirPath();
-    const QString candidatePaths[] = {
-        QDir(appDir).filePath("plugins"),
-        QDir(appDir).filePath("../plugins")
-    };
+    QStringList candidatePaths{QDir(appDir).filePath("plugins")};
+    if (QtMusicPaths::portableRoot().isEmpty())
+        candidatePaths.append(QDir(appDir).filePath("../plugins"));
     for (const QString& candidate : candidatePaths)
     {
         if (QDir(candidate).exists())
@@ -194,7 +197,8 @@ int main(int argc, char *argv[])
             LOG_WARN(logger, "QtMusic already running, startup aborted");
         }
 #endif
-        QMessageBox::information(nullptr, "QtMusic提示", "QtMusic已经在运行...");
+        MusicFeedback::information(nullptr, QStringLiteral("QtMusic 已在运行"),
+                                   QStringLiteral("可从任务栏或系统托盘打开播放器。"));
         return 0;
     }
 
@@ -234,7 +238,7 @@ int main(int argc, char *argv[])
         || userDataResult.status == UserDataBootstrapStatus::Fatal)
     {
         splash.hide();
-        QMessageBox::critical(nullptr,
+        MusicFeedback::critical(nullptr,
                               QStringLiteral("QtMusic 数据安全"),
                               userDataResult.message);
         return 2;
@@ -248,7 +252,7 @@ int main(int argc, char *argv[])
                          : UserDataAccessMode::ReadWrite);
     if (readOnlyRecovery)
     {
-        QMessageBox::warning(&splash,
+        MusicFeedback::warning(&splash,
                              QStringLiteral("QtMusic 只读恢复模式"),
                              userDataResult.message);
     }
@@ -263,21 +267,11 @@ int main(int argc, char *argv[])
         libraryOptions.databasePath = QDir(userDataResult.paths.databaseDirectory)
             .filePath(QStringLiteral("library.db"));
         libraryOptions.roots = LibraryCore::defaultRoots(
-            QCoreApplication::applicationDirPath());
-        libraryOptions.legacyDatabasePaths = {
-            QDir(userDataResult.paths.databaseDirectory)
-                .filePath(QStringLiteral("QtMusic.db")),
-            QDir(QCoreApplication::applicationDirPath())
-                .filePath(QStringLiteral("QtMusic.db")),
-            QDir(QDir::currentPath()).filePath(QStringLiteral("QtMusic.db"))
-        };
-        libraryOptions.legacyPlaylistDatabasePaths = {
-            QDir(userDataResult.paths.databaseDirectory)
-                .filePath(QStringLiteral("playlist_module.db")),
-            QDir(QCoreApplication::applicationDirPath())
-                .filePath(QStringLiteral("playlist_module.db")),
-            QDir(QDir::currentPath()).filePath(QStringLiteral("playlist_module.db"))
-        };
+            QCoreApplication::applicationDirPath(), userDataResult.paths.portable);
+        libraryOptions.legacyDatabasePaths =
+            userDataResult.paths.legacyDatabaseCandidates(QStringLiteral("QtMusic.db"));
+        libraryOptions.legacyPlaylistDatabasePaths =
+            userDataResult.paths.legacyDatabaseCandidates(QStringLiteral("playlist_module.db"));
         libraryOptions.metadataReader = [](const QUrl& url) {
             const MediaMetadata source = MediaMetadataReader::read(url, 3000);
             LibraryMediaMetadata metadata;
@@ -306,7 +300,7 @@ int main(int argc, char *argv[])
             UserDataRuntimeContext::install(
                 userDataResult.paths,
                 UserDataAccessMode::ReadOnlyRecovery);
-            QMessageBox::warning(
+            MusicFeedback::warning(
                 &splash,
                 QStringLiteral("QtMusic 曲库只读恢复"),
                 QStringLiteral("新曲库无法安全打开，客户端已停止所有曲库写入。\n%1")

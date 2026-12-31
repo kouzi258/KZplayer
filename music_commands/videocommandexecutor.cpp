@@ -68,7 +68,7 @@ public:
         connect(&m_timeout, &QTimer::timeout, this, [this] {
             QPointer<VideoObservation> guard(this);
             check();
-            if (guard && !m_done && !m_submitting) finish("timed_out", "VIDEO_TIMEOUT");
+            if (guard && !m_done && (!m_submitting || m_resolving)) finish("timed_out", "VIDEO_TIMEOUT");
         });
         connect(&m_identityWatch, &QTimer::timeout, this, [this] { check(); });
         connect(executor, &QObject::destroyed, this, [this] { cancel(); deleteLater(); });
@@ -76,6 +76,36 @@ public:
     }
 
     ~VideoObservation() override { cancel(); }
+
+    void startBound(MusicCommandRequest request, VideoCommandExecutor::BoundResolver resolve)
+    {
+        if (!request.arguments.isEmpty()) { finish("failed", "INVALID_ARGUMENTS"); return; }
+        if (!resolve) { finish("failed", "NO_BOUND_VIDEO"); return; }
+        QPointer<VideoObservation> guard(this);
+        const auto factory = m_provider;
+        auto* initial = factory ? factory() : nullptr;
+        if (!guard) return;
+        m_serviceObject = initial;
+        if (!capture()) return;
+        if (request.expectedControlRevision < 0) request.expectedControlRevision = revision(m_snapshot);
+        m_resolving = true;
+        m_timeout.start();
+        resolve(m_operation, [guard, request](QString source, QString title, QString error) mutable {
+            if (!guard || guard->m_done || !guard->m_resolving) return;
+            guard->m_resolving = false;
+            if (!guard->capture()) return;
+            if (!error.isEmpty() || source.isEmpty()) {
+                guard->finish("failed", error == "STALE_CONTEXT" || error == "NO_CURRENT_TRACK"
+                                            ? error : QStringLiteral("NO_BOUND_VIDEO"));
+                return;
+            }
+            // Only the host's binding resolver can supply the URL or title.
+            guard->m_boundTitle = title.left(256);
+            request.command = QStringLiteral("video.play");
+            request.arguments = {{"source",source}};
+            guard->start(request);
+        });
+    }
 
     void start(const MusicCommandRequest& request)
     {
@@ -150,7 +180,9 @@ public:
         }
         service = qobject_cast<IMvPlayerService*>(m_serviceObject.data());
         QString error;
-        const bool admitted = service->executeVideoCommand(command, request.arguments, &error);
+        auto args = request.arguments;
+        if (!m_boundTitle.isEmpty()) args.insert("title", m_boundTitle);
+        const bool admitted = service->executeVideoCommand(command, args, &error);
         if (!guard || m_done) return;
         m_submitted = admitted;
         m_operation->setProperty("submitted", m_submitted);
@@ -264,6 +296,8 @@ private:
     QTimer m_timeout;
     QTimer m_identityWatch;
     QString m_targetState;
+    QString m_boundTitle;
+    bool m_resolving = false;
     QString m_session;
     qint64 m_revision = -1;
     bool m_submitting = true;
@@ -300,6 +334,16 @@ void VideoCommandExecutor::execute(QObject* owner, QObject* operation,
     if (QThread::currentThread() != thread() || !owner || !operation
         || owner->thread() != thread() || operation->thread() != thread()) {
         completion("failed", "INVALID_OWNER", {});
+        return;
+    }
+    if (request.command == "video.current") {
+        auto bound = [this, operation, done = std::move(completion)](QString outcome, QString code, QJsonObject data) {
+            if (outcome == "succeeded") emit boundVideoStarted(operation, data.value("playbackSessionId").toString());
+            done(outcome, code, data);
+        };
+        auto* observation = new VideoObservation(this, owner, operation, m_provider,
+                                                 m_showPlayer, m_timeoutMs, std::move(bound));
+        observation->startBound(request, m_resolve);
         return;
     }
     auto* observation = new VideoObservation(this, owner, operation, m_provider,

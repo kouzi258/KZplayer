@@ -57,7 +57,7 @@ private:
     IServerAdministrationService* m_service = nullptr;
     IMusicTagService* m_tagService = nullptr;
     bool m_started = false;
-    bool m_statusRequested = false;
+    QString m_requestedServer;
     bool m_tagsRequested = false;
 };
 

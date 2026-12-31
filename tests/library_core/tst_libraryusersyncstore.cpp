@@ -3,11 +3,14 @@
 #include "library_core/libraryusersyncstore.h"
 
 #include <QDir>
+#include <QSemaphore>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
+#include <memory>
 
 namespace
 {
@@ -59,6 +62,8 @@ private slots:
     void compactsUnsentFavoriteToggles();
     void persistsPendingMutationsAcrossRestart();
     void keepsDeviceFavoriteOverridesOutOfServerMutations();
+    void favoriteSurvivesConcurrentCatalogWrite();
+    void interactiveFavoriteDoesNotBlockOnWriter();
     void createsLocalPlaylistWithoutAccount();
     void resolvesSnapshotTitleForRemoteHistoryAndPlaylistItems();
     void preservesPendingInboxStateDuringRefresh_data();
@@ -161,6 +166,89 @@ void LibraryUserSyncStoreTest::keepsDeviceFavoriteOverridesOutOfServerMutations(
              qPrintable(error));
     QCOMPARE(library.tracks(LibraryView::Favorites).size(), 1);
     QCOMPARE(store.pendingCount(QStringLiteral("account-1"), &error), 1);
+}
+
+void LibraryUserSyncStoreTest::favoriteSurvivesConcurrentCatalogWrite()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    LibraryOpenOptions options;
+    options.databasePath = temporary.filePath("library.db");
+    LibraryCore library;
+    QVERIFY(library.open(options).isReady());
+    RemoteCatalogEntry entry;
+    entry.mediaId = "track";
+    entry.title = "Track";
+    entry.versionTag = "v1";
+    entry.streamUrl = QUrl("https://example.invalid/track");
+    RemoteCatalogSnapshot snapshot;
+    snapshot.serverId = "server";
+    snapshot.protocolVersion = 1;
+    snapshot.revision = 1;
+    snapshot.entries = {entry};
+    QString error;
+    QVERIFY2(library.applyRemoteSnapshot(snapshot, &error), qPrintable(error));
+    const auto remote = library.tracks(LibraryView::Remote);
+    QCOMPARE(remote.size(), 1);
+    const auto id = remote.first().assetId;
+
+    // A scanner has its own connection and may already be writing when the
+    // user clicks the favorite button. Keep this transaction short and bounded.
+    QSemaphore started;
+    bool acquired = false;
+    std::unique_ptr<QThread> writer(QThread::create([&] {
+        const auto name = QStringLiteral("test_favorite_concurrent_writer");
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(options.databasePath);
+            acquired = db.open() && QSqlQuery(db).exec("BEGIN IMMEDIATE");
+            started.release();
+            if (acquired) {
+                QThread::msleep(120);
+                db.commit();
+            }
+        }
+        QSqlDatabase::removeDatabase(name);
+    }));
+    writer->start();
+    started.acquire();
+    LibraryUserSyncStore store(options.databasePath);
+    const bool saved = store.setFavorite(id, true, "account", 0, &error);
+    writer->wait();
+    QVERIFY(acquired);
+    QVERIFY2(saved, qPrintable(error));
+    QCOMPARE(library.tracks(LibraryView::Favorites).size(), 1);
+    QCOMPARE(store.pendingCount("account", &error), 1);
+}
+
+void LibraryUserSyncStoreTest::interactiveFavoriteDoesNotBlockOnWriter()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    LibraryOpenOptions options;
+    options.databasePath = temporary.filePath("library.db");
+    LibraryCore library;
+    QVERIFY(library.open(options).isReady());
+    LibraryUserDataCoordinator coordinator(&library, options.databasePath);
+    HostMediaTrack track;
+    track.mediaId = "missing";
+    const QString name = QStringLiteral("test_favorite_busy");
+    {
+        auto writer = QSqlDatabase::addDatabase("QSQLITE", name);
+        writer.setDatabaseName(options.databasePath);
+        QVERIFY(writer.open());
+        QVERIFY(QSqlQuery(writer).exec("BEGIN IMMEDIATE"));
+        QString error;
+        QElapsedTimer timer;
+        timer.start();
+        QCOMPARE(coordinator.trySetFavorite(track, true, &error), FavoriteWriteResult::Busy);
+        QVERIFY(timer.elapsed() < 500);
+        QVERIFY(writer.rollback());
+        // A missing asset must not be retried like a temporary writer lock.
+        QCOMPARE(coordinator.trySetFavorite(track, true, &error), FavoriteWriteResult::Failed);
+        QVERIFY(!error.isEmpty());
+    }
+    QSqlDatabase::removeDatabase(name);
 }
 
 void LibraryUserSyncStoreTest::createsLocalPlaylistWithoutAccount()

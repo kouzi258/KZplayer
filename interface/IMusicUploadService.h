@@ -19,6 +19,31 @@ struct MusicUploadPolicy
         QStringLiteral(".wav"), QStringLiteral(".m4a"),
         QStringLiteral(".ogg"), QStringLiteral(".aac"),
         QStringLiteral(".wma")};
+
+    // Upload permissions are independent of what the local player can open.
+    QStringList normalizedExtensions() const
+    {
+        QStringList result;
+        for (const auto& raw : acceptedExtensions)
+        {
+            QString extension = raw.trimmed().toLower();
+            if (extension.isEmpty() || extension == QStringLiteral("."))
+                continue;
+            if (!extension.startsWith(QLatin1Char('.')))
+                extension.prepend(QLatin1Char('.'));
+            if (!result.contains(extension))
+                result.append(extension);
+        }
+        return result;
+    }
+
+    QStringList nameFilters() const
+    {
+        auto filters = normalizedExtensions();
+        for (auto& extension : filters)
+            extension.prepend(QLatin1Char('*'));
+        return filters;
+    }
 };
 
 struct MusicUploadSnapshot

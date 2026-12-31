@@ -1,6 +1,7 @@
 #include "musiclist.h"
 #include "user_data/userdataruntimecontext.h"
-#include <QFileInfo>
+#include "library_core/audioformats.h"
+#include <atomic>
 #include <QSet>
 #include <QMimeDatabase>
 #include <QDebug>
@@ -11,9 +12,12 @@
 #include <QDir>
 #include <QDirIterator>
 
-MusicList::MusicList()
+void MusicList::catalogChanged()
 {
-
+    // Copies share a revision until an edit. Independently rebuilt lists must
+    // differ even when they contain the same number of rows.
+    static std::atomic<quint64> next{1};
+    m_revision = next.fetch_add(1, std::memory_order_relaxed);
 }
 
 void MusicList::addMusicsByUrl(const QList<QUrl> &musicUrls)
@@ -21,30 +25,12 @@ void MusicList::addMusicsByUrl(const QList<QUrl> &musicUrls)
     for(auto e : musicUrls)
     {
 
-        #if 0
-        auto it = begin();
-        for(; it != end(); ++it)
-        {
-            if(it->getMusicUrl() == e)
-            {
-                break;
-            }
-        }
-
-        if(it != end())
-        {
-            continue;
-        }
-
-        #endif
-
         QString musicPath = e.toLocalFile();
         if(musicPaths.contains(musicPath))
             continue;
 
         musicPaths.insert(musicPath);
 
-        
         QMimeDatabase mimeDB;
         QMimeType mimeType = mimeDB.mimeTypeForFile(e.toLocalFile());
         QString mime = mimeType.name();
@@ -56,7 +42,7 @@ void MusicList::addMusicsByUrl(const QList<QUrl> &musicUrls)
         if (mime.startsWith("audio/") || allowedExt.contains(suffix))
         {
             Music music(e);
-            musicList.push_back(music);
+            append(music);
         }
     }
 }
@@ -69,10 +55,7 @@ void MusicList::scanFromFolder(const QString& folderPath)
         return;
     }
 
-    const QStringList filters = {QStringLiteral("*.mp3"), QStringLiteral("*.flac"), QStringLiteral("*.wav"),
-                                 QStringLiteral("*.m4a"), QStringLiteral("*.ogg"), QStringLiteral("*.aac"),
-                                 QStringLiteral("*.wma"), QStringLiteral("*.mpga")};
-    QDirIterator iterator(folderPath, filters, QDir::Files, QDirIterator::Subdirectories);
+    QDirIterator iterator(folderPath, AudioFormats::nameFilters(), QDir::Files, QDirIterator::Subdirectories);
     QList<QUrl> urls;
     while (iterator.hasNext())
     {
@@ -81,25 +64,19 @@ void MusicList::scanFromFolder(const QString& folderPath)
     addMusicsByUrl(urls);
 }
 
-iterator MusicList::findMusicByMusicId(const QString &musicId)
+MusicList::const_iterator MusicList::findMusicByMusicId(const QString& musicId) const
 {
-    for(auto it = begin(); it != end(); ++it)
-    {
-        if(it->getMusicId() == musicId)
-            return it;
-    }
-
-    return end();
+    const auto row = m_byId.value(musicId, -1);
+    return row < 0 ? end() : begin() + row;
 }
 
-iterator MusicList::begin()
+bool MusicList::setLiked(const QString& musicId, bool liked)
 {
-    return musicList.begin();
-}
-
-iterator MusicList::end()
-{
-    return musicList.end();
+    const auto row = m_byId.value(musicId, -1);
+    if (row < 0) return false;
+    if (musicList.at(row).getIsLike() != liked)
+        musicList[row].setIsLike(liked);
+    return true;
 }
 
 void MusicList::readFromDB(bool historyOnly)
@@ -157,15 +134,7 @@ void MusicList::readFromDB(bool historyOnly)
         music.setIsLike(query.value(6).toBool());
         music.setIsHistory(query.value(7).toBool());
 
-        auto it = findMusicByMusicId(music.getMusicId());
-        if (it != end())
-        {
-            *it = music;
-        }
-        else
-        {
-            musicList.push_back(music);
-        }
+        upsert(music);
 
         if (!localPath.isEmpty())
         {
@@ -190,12 +159,29 @@ void MusicList::writeToDB()
 void MusicList::clear()
 {
     musicList.clear();
+    m_byId.clear();
     musicPaths.clear();
+    m_revision = 0;
 }
 
 void MusicList::append(const Music& music)
 {
+    const QString id = music.getMusicId();
+    // Preserve first-match lookup for repeated items in playback projections.
+    if (!m_byId.contains(id)) m_byId.insert(id, musicList.size());
     musicList.append(music);
+    catalogChanged();
+}
+
+void MusicList::upsert(const Music& music)
+{
+    const auto row = m_byId.value(music.getMusicId(), -1);
+    if (row < 0) {
+        append(music);
+        return;
+    }
+    musicList[row] = music;
+    catalogChanged();
 }
 
 void MusicList::touchHistory(const Music& music)
@@ -203,16 +189,18 @@ void MusicList::touchHistory(const Music& music)
     Music historyMusic = music;
     historyMusic.setIsHistory(true);
 
-    for (auto it = musicList.begin(); it != musicList.end(); ++it)
-    {
-        if (it->getMusicId() == historyMusic.getMusicId())
-        {
-            musicList.erase(it);
-            break;
+    const auto row = m_byId.value(historyMusic.getMusicId(), -1);
+    if (row >= 0) {
+        musicList.removeAt(row);
+        m_byId.remove(historyMusic.getMusicId());
+        // Reindex just the shifted suffix. Earlier duplicates keep precedence.
+        for (auto i = musicList.size(); i > row; --i) {
+            const auto id = musicList.at(i - 1).getMusicId();
+            if (m_byId.value(id, row) >= row) m_byId.insert(id, i - 1);
         }
     }
 
-    musicList.append(historyMusic);
+    append(historyMusic);
     const QString localPath = historyMusic.getMusicUrl().toLocalFile();
     if (!localPath.isEmpty())
     {

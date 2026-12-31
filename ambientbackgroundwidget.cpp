@@ -1,5 +1,8 @@
 #include "ambientbackgroundwidget.h"
 
+#include "widgets/libraryart.h"
+#include "widgets/uimotion.h"
+#include <cmath>
 #include <QHideEvent>
 #include <QImage>
 #include <QLinearGradient>
@@ -78,7 +81,7 @@ void AmbientBackgroundWidget::setCoverPixmap(const QPixmap& cover)
         return;
     }
     m_cover = cover;
-    updateTargetColors(isVisible() && m_animationEnabled);
+    updateTargetColors(m_animationEnabled && UiMotion::enabled(this));
 }
 
 void AmbientBackgroundWidget::setAnimationEnabled(bool enabled)
@@ -99,36 +102,68 @@ void AmbientBackgroundWidget::setAnimationEnabled(bool enabled)
     }
 }
 
-void AmbientBackgroundWidget::setAudioEnergy(
-    qreal rms,
-    qreal beatStrength)
+void AmbientBackgroundWidget::setAudioEnergy(qreal rms,qreal beatStrength)
 {
-    Q_UNUSED(rms);
-    Q_UNUSED(beatStrength);
+    // Animate a small pool of light around the record, not the whole surface.
+    const qreal next=m_animationEnabled && UiMotion::enabled(this)
+        ? qBound(0.,rms*.42+beatStrength*.58,1.) : 0.;
+    if (std::abs(next-m_energy)<.035 && (next>0. || m_energy==0.)) return;
+    m_energy=next;
+    update(0,height()/8,width()/2,height()*2/3);
 }
 
-void AmbientBackgroundWidget::paintEvent(QPaintEvent* event)
+void AmbientBackgroundWidget::updateScene()
 {
-    Q_UNUSED(event);
+    const QColor base=themeColor("color.windowBg",palette().color(QPalette::Window));
+    const auto scene=themeSnapshot().tokens.value("scene.image").toString();
+    const QPixmap lake(LibraryArt::image(base,scene));
+    m_scene=QPixmap(size()*devicePixelRatioF());
+    m_scene.setDevicePixelRatio(devicePixelRatioF());
+    m_scene.fill(Qt::transparent);
+    if (lake.isNull()) return;
+    QPainter paint(&m_scene);
+    paint.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRectF area(rect());
+    const QSizeF source=area.size().scaled(lake.size(),Qt::KeepAspectRatio);
+    paint.drawPixmap(area,lake,QRectF((lake.width()-source.width())*.5,
+        (lake.height()-source.height())*.52,source.width(),source.height()));
+    paint.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    const bool dark=base.lightness()<135;
+    QLinearGradient horizontal(0,0,width(),0);
+    horizontal.setColorAt(0,QColor(0,0,0,dark?151:90));
+    horizontal.setColorAt(.28,QColor(0,0,0,dark?85:47));
+    horizontal.setColorAt(.6,QColor(0,0,0,dark?34:13));
+    horizontal.setColorAt(1,QColor(0,0,0,dark?75:37));
+    paint.fillRect(rect(),horizontal);
+    QLinearGradient vertical(0,0,0,height());
+    vertical.setColorAt(0,QColor(0,0,0,40));
+    vertical.setColorAt(.35,QColor(0,0,0,214));
+    vertical.setColorAt(.55,Qt::black);
+    vertical.setColorAt(.85,QColor(0,0,0,52));
+    vertical.setColorAt(1,QColor(0,0,0,16));
+    paint.fillRect(rect(),vertical);
+}
 
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-
-    QLinearGradient diagonal(rect().topLeft(), rect().bottomRight());
-    diagonal.setColorAt(0.0, m_primary);
-    diagonal.setColorAt(0.48, m_secondary);
-    diagonal.setColorAt(1.0, m_tertiary);
-    painter.fillRect(rect(), diagonal);
-
-    QColor veil = themeColor(
-        QStringLiteral("color.windowBg"),
-        palette().color(QPalette::Window));
-    veil.setAlpha(48);
-    QLinearGradient vertical(rect().topLeft(), rect().bottomLeft());
-    vertical.setColorAt(0.0, veil.lighter(112));
-    vertical.setColorAt(0.55, QColor(veil.red(), veil.green(), veil.blue(), 14));
-    vertical.setColorAt(1.0, veil.darker(106));
-    painter.fillRect(rect(), vertical);
+void AmbientBackgroundWidget::paintEvent(QPaintEvent*)
+{
+    QPainter p(this);
+    QLinearGradient sky(rect().topLeft(),rect().bottomRight());
+    sky.setColorAt(0,m_primary);
+    sky.setColorAt(.53,m_secondary);
+    sky.setColorAt(1,m_tertiary);
+    p.fillRect(rect(),sky);
+    if (m_scene.size()!=size()*devicePixelRatioF() || m_scene.devicePixelRatioF()!=devicePixelRatioF())
+        updateScene();
+    p.drawPixmap(0,0,m_scene);
+    if (m_energy>.01 && m_animationEnabled && UiMotion::enabled(this)) {
+        QColor glint=themeColor("color.accent",palette().color(QPalette::Highlight));
+        glint.setAlphaF(m_energy*.22);
+        QRadialGradient light(width()*.25,height()*.42,qMin(width()*.24,height()*.28));
+        light.setColorAt(0,glint);
+        glint.setAlpha(0);
+        light.setColorAt(1,glint);
+        p.fillRect(rect(),light);
+    }
 }
 
 void AmbientBackgroundWidget::hideEvent(QHideEvent* event)
@@ -142,7 +177,8 @@ void AmbientBackgroundWidget::hideEvent(QHideEvent* event)
 
 void AmbientBackgroundWidget::onThemeChanged()
 {
-    updateTargetColors(isVisible() && m_animationEnabled);
+    m_scene=QPixmap();
+    updateTargetColors(m_animationEnabled && UiMotion::enabled(this));
 }
 
 void AmbientBackgroundWidget::updateTargetColors(bool animated)
@@ -156,11 +192,13 @@ void AmbientBackgroundWidget::updateTargetColors(bool animated)
         || !samples.at(1).isValid()
         || !samples.at(2).isValid())
     {
-        samples = {base, base, base};
+        const bool dark=base.lightness()<135;
+        samples = {dark? QColor("#9a6a62") : QColor("#f8ae68"), base,
+                   dark? QColor("#1f968d") : QColor("#83b8ad")};
     }
 
     const bool dark = base.lightness() < 128;
-    const qreal coverAmount = dark ? 0.12 : 0.06;
+    const qreal coverAmount = dark ? 0.14 : 0.115;
     m_targetPrimary = mixedColor(base, samples.at(0), coverAmount);
     m_targetSecondary = mixedColor(base, samples.at(1), coverAmount);
     m_targetTertiary = mixedColor(base, samples.at(2), coverAmount);

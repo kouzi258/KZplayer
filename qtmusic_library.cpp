@@ -3,6 +3,7 @@
 #include "qtmusic_helpers.h"
 #include "library_core/librarycore.h"
 #include "library_core/mvlibrarybridge.h"
+#include "music_commands/videocommandexecutor.h"
 #include "library_core/librarymvstore.h"
 #include "interface/IMvPlayerService.h"
 #include "interface/PluginCapabilities.h"
@@ -16,7 +17,7 @@
 #include <QDir>
 #include <QDebug>
 #include <QFileInfo>
-#include <QMessageBox>
+#include "widgets/musicfeedback.h"
 #include <QSqlQuery>
 #include <QStringList>
 
@@ -34,13 +35,10 @@ void QtMusic::initSqlite()
         sqlite.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
     }
 
-    QString legacyDatabasePath = QStringLiteral("QtMusic.db");
     const UserDataPaths userDataPaths = UserDataRuntimeContext::paths();
-    const QStringList legacyCandidates = {
-        QDir(userDataPaths.databaseDirectory).filePath(QStringLiteral("QtMusic.db")),
-        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("QtMusic.db")),
-        QDir(QDir::currentPath()).filePath(QStringLiteral("QtMusic.db"))
-    };
+    const auto name = QStringLiteral("QtMusic.db");
+    const auto legacyCandidates = userDataPaths.legacyDatabaseCandidates(name);
+    QString legacyDatabasePath = userDataPaths.portable ? legacyCandidates.first() : name;
     for (const QString& candidate : legacyCandidates)
     {
         if (QFileInfo::exists(candidate))
@@ -54,7 +52,7 @@ void QtMusic::initSqlite()
 
     if(!sqlite.open())
     {
-        QMessageBox::critical(this, "QtMusic", "数据库打开失败!!!");
+        MusicFeedback::critical(this, tr("无法打开曲库"), tr("请检查曲库目录是否可访问。"));
         return;
     }
 
@@ -80,7 +78,7 @@ void QtMusic::initSqlite()
     QSqlQuery query;
     if(!query.exec(sql))
     {
-        QMessageBox::critical(this, "QtMusic", "初始化错误!!!");
+        MusicFeedback::critical(this, tr("曲库初始化失败"), tr("暂时无法创建曲库所需的数据表。"));
         return;
     }
 
@@ -168,6 +166,56 @@ void QtMusic::reloadLibraryProjections()
     ui->recentPage->reFresh(recentMusicList);
 }
 
+void QtMusic::configureBoundVideoCommands(VideoCommandExecutor* executor)
+{
+    executor->setBoundResolver([this](QObject* operation, VideoCommandExecutor::Resolved resolved) {
+        const auto audio = playbackCoordinator->snapshot();
+        if (!audio.hasCurrent || audio.currentItem.musicId.isEmpty()) {
+            resolved({}, {}, "NO_CURRENT_TRACK");
+            return;
+        }
+        if (!mvLibrary || !pluginSystem) { resolved({}, {}, "NO_BOUND_VIDEO"); return; }
+        const auto asset = audio.currentItem.musicId;
+        QString id, title;
+        const auto videos = mvLibrary->videos();
+        for (const auto& video : videos) {
+            if (video.audioAssetId != asset) continue;
+            if (!id.isEmpty()) { resolved({}, {}, "NO_BOUND_VIDEO"); return; }
+            id = video.mvId;
+            title = video.title;
+        }
+        if (id.isEmpty()) { resolved({}, {}, "NO_BOUND_VIDEO"); return; }
+        const auto request = ++m_mvRequestGeneration;
+        operation->setProperty("boundAsset", asset);
+        operation->setProperty("audioSession", QVariant::fromValue(audio.sessionId));
+        mvLibrary->resolveVideo(id, operation, [this, request, asset, title, session = audio.sessionId,
+            revision = audio.controlRevision, resolved](const QUrl& url, const QString& error) {
+            const auto now = playbackCoordinator->snapshot();
+            if (request != m_mvRequestGeneration || !now.hasCurrent || now.sessionId != session
+                || now.currentItem.musicId != asset || now.controlRevision != revision) {
+                resolved({}, {}, "STALE_CONTEXT");
+                return;
+            }
+            if (!error.isEmpty() || url.isEmpty() || !url.isValid()) resolved({}, {}, "NO_BOUND_VIDEO");
+            else resolved(url.toString(QUrl::FullyEncoded), title, {});
+        });
+    });
+    connect(executor, &VideoCommandExecutor::boundVideoStarted, this,
+        [this](QObject* operation, const QString& videoSession) {
+        if (!pluginSystem || !operation || !playbackCoordinator) return;
+        const auto audio = playbackCoordinator->snapshot();
+        if (!audio.hasCurrent || audio.sessionId != operation->property("audioSession").toULongLong()
+            || audio.currentItem.musicId != operation->property("boundAsset").toString()) return;
+        auto* player = qobject_cast<IMvPlayerService*>(pluginSystem->pluginCapability(
+            PluginCapabilities::MvPlayer, QStringLiteral(">=1.0.0 <2.0.0")));
+        if (!player || player->videoState().value("playbackSessionId") != videoSession) return;
+        m_boundMvAudioAsset = audio.currentItem.musicId;
+        m_boundMvSession = videoSession;
+        if (audio.positionMs > 0)
+            player->executeVideoCommand("video.seek", {{"positionMs", audio.positionMs}}, nullptr);
+    });
+}
+
 void QtMusic::playBoundMv(const QString& audioAssetId)
 {
     if (!mvLibrary || !pluginSystem || audioAssetId.isEmpty()) return;
@@ -178,8 +226,7 @@ void QtMusic::playBoundMv(const QString& audioAssetId)
     auto* object = pluginSystem->pluginCapability(PluginCapabilities::MvPlayer, QStringLiteral(">=1.0.0 <2.0.0"));
     auto* service = object ? qobject_cast<IMvPlayerService*>(object) : nullptr;
     const auto showError = [this](const QString& error) {
-        auto* prompt = new QMessageBox(QMessageBox::Information, QStringLiteral("MV"), error, QMessageBox::Ok, this);
-        prompt->setAttribute(Qt::WA_DeleteOnClose); prompt->open();
+        MusicFeedback::notify(this, tr("无法播放 MV"), error, MusicFeedback::Tone::Info);
     };
     if (mvId.isEmpty()) { showError(QStringLiteral("这首歌没有可用的本地或服务器 MV。")); return; }
     if (!service) { showError(QStringLiteral("请先在插件管理中启用 MV 播放器。")); return; }

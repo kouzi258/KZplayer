@@ -19,6 +19,7 @@ interface MediaFileState {
   absolutePath: string;
   relativePath: string;
   modifiedMs: number;
+  contentHash: string;
 }
 
 export { MediaChangedError } from './catalogMediaFileLocator.js';
@@ -46,6 +47,7 @@ export class MediaStreamService {
       this.fileStates.set(descriptor, {
         absolutePath: music.absolutePath,
         relativePath: music.relativePath,
+        contentHash: music.contentHash,
         modifiedMs: music.modifiedMs
       });
       return descriptor;
@@ -68,7 +70,7 @@ export class MediaStreamService {
       if (!current.isFile()
           || current.size !== descriptor.fileSize
           || modifiedMs !== state.modifiedMs
-          || catalogVersionTag(state.relativePath, current.size, modifiedMs) !== descriptor.versionTag) {
+          || catalogVersionTag(state.relativePath, current.size, modifiedMs, state.contentHash) !== descriptor.versionTag) {
         throw new MediaChangedError();
       }
     } catch (error) {

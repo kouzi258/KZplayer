@@ -3,6 +3,7 @@
 
 #include <QByteArray>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QObject>
 #include <QProcess>
 #include <QString>
@@ -42,19 +43,14 @@ private:
     struct HttpResult
     {
         int status = 0;
-        QByteArray body;
         QString error;
     };
 
     static quint16 freeLoopbackPort();
     static QString redact(QString text);
     bool waitForHealth(QString* error);
-    bool adminCsrfToken(QString* token,
-                        QString* error);
-    HttpResult request(const QByteArray& method,
-                       const QUrl& url,
-                       const QByteArray& body = {},
-                       const QList<QPair<QByteArray, QByteArray>>& headers = {});
+    bool adminCommand(const QByteArray& command, QJsonObject& result, QString* error);
+    HttpResult healthRequest();
     bool writeEnvironmentFile(QString* error) const;
     bool fail(QString* error,
               const QString& message) const;
@@ -66,6 +62,7 @@ private:
     quint16 m_serverPort = 0;
     quint16 m_adminPort = 0;
     QProcess m_process;
+    QProcess m_testAdmin;
     QString m_logs;
 };
 

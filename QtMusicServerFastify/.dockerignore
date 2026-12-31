@@ -7,4 +7,9 @@
 !src/
 !src/**
 !deployment/
-!deployment/*.mjs
+!deployment/healthcheck.mjs
+!deployment/admin-bridge.mjs
+!deployment/admin-cli.mjs
+!deployment/admin.mjs
+!deployment/admin-proof.mjs
+!deployment/admin-device.pub

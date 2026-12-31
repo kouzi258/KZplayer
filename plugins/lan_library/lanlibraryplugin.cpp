@@ -292,5 +292,5 @@ QIcon LanLibraryPlugin::widgetIcon() const
 
 QString LanLibraryPlugin::widgetIconStem() const
 {
-    return QStringLiteral("music");
+    return QStringLiteral("servers");
 }

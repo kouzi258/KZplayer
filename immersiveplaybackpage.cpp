@@ -8,6 +8,8 @@
 #include "widgets/elidedlabel.h"
 
 #include <QAbstractItemView>
+#include <QPainter>
+#include <QStyledItemDelegate>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -31,6 +33,149 @@
 
 namespace
 {
+class PlayerAction final : public QPushButton
+{
+public:
+    PlayerAction(QString text, QWidget* parent, bool back)
+        : QPushButton(std::move(text),parent), m_back(back)
+    {
+        setCursor(Qt::PointingHandCursor);
+        setFixedSize(back?121:134,38);
+    }
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QColor accent=palette().color(QPalette::Highlight);
+        QColor text=palette().color(QPalette::WindowText);
+        QColor line=text;
+        line.setAlpha(underMouse()?88:36);
+        QColor paper=palette().color(QPalette::Base);
+        paper.setAlpha(underMouse()?226:136);
+        if (hasFocus() || isDown()) line=accent;
+        p.setPen(QPen(line,hasFocus()?1.7:1.));
+        p.setBrush(paper);
+        p.drawRoundedRect(QRectF(rect()).adjusted(1,1,-1,-1),18,18);
+        if (underMouse() || isChecked()) text=accent;
+        p.setPen(QPen(text,1.9,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        if (m_back)
+            p.drawPolyline(QPolygonF{{16,17},{22,23},{28,17}});
+        else {
+            for (int j=-2; j<=2; ++j) {
+                constexpr int heights[]={3,7,4,8,3};
+                const int h=heights[j+2];
+                p.drawLine(23+j*4,19-h,23+j*4,19+h);
+            }
+        }
+        QFont f=font();
+        f.setPixelSize(14);
+        p.setFont(f);
+        p.drawText(rect().adjusted(38,0,-12,0),Qt::AlignCenter,QPushButton::text());
+    }
+private:
+    bool m_back;
+};
+
+class VolumeButton final : public QPushButton
+{
+public:
+    VolumeButton(QSlider* slider, QWidget* parent) : QPushButton(parent), m_slider(slider)
+    {
+        setFixedSize(36,36);
+        setCursor(Qt::PointingHandCursor);
+        setAccessibleName(tr("静音或恢复音量"));
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto color=palette().color(underMouse()||hasFocus()?QPalette::Highlight:QPalette::WindowText);
+        if (isDown() || underMouse() || hasFocus()) {
+            QColor wash=color;
+            wash.setAlpha(23);
+            p.setPen(Qt::NoPen);
+            p.setBrush(wash);
+            p.drawEllipse(1,1,34,34);
+        }
+        p.setPen(QPen(color,1.75,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPolygon(QPolygonF{{7,15},{11,15},{16,10.5},{16,25.5},{11,21},{7,21}});
+        if (m_slider->value()==0) {
+            p.drawLine(21,15,27,21);
+            p.drawLine(21,21,27,15);
+        } else {
+            p.drawArc(QRectF(12,12,12,12),-43*16,86*16);
+            if (m_slider->value()>42) p.drawArc(QRectF(7.5,7.5,21,21),-43*16,86*16);
+        }
+    }
+private:
+    QSlider* m_slider;
+};
+
+class QueueDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override
+    {
+        QPainter& p=*painter;
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool selected=index.row()==parent()->property("nowPlayingRow").toInt();
+        const bool hovered=option.state & QStyle::State_MouseOver || option.state & QStyle::State_Selected;
+        const QRect r=option.rect.adjusted(0,1,0,-1);
+        const auto base=option.palette.color(QPalette::Text);
+        const auto accent=option.palette.color(QPalette::Highlight);
+        auto muted=base;
+        muted.setAlpha(166);
+        if (selected || hovered) {
+            auto fill=accent;
+            fill.setAlpha(selected?32:16);
+            p.setBrush(fill);
+            p.setPen(Qt::NoPen);
+            p.drawRoundedRect(r,11,11);
+        }
+        if (option.state & QStyle::State_HasFocus) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(accent,1,Qt::DashLine));
+            p.drawRoundedRect(r.adjusted(1,1,-1,-1),11,11);
+        }
+        const int y=r.center().y();
+        QFont font("Consolas");
+        font.setPixelSize(12);
+        p.setFont(font);
+        p.setPen(muted);
+        if (selected) {
+            p.setPen(QPen(accent,2.5,Qt::SolidLine,Qt::RoundCap));
+            for (int j=-1;j<=1;++j) {
+                int h=j==0?7:3;
+                p.drawLine(r.x()+19+j*5,y-h,r.x()+19+j*5,y+h);
+            }
+        } else p.drawText(r.adjusted(1,0,37-r.width(),0),Qt::AlignCenter,
+                          QStringLiteral("%1").arg(index.row()+1,2,10,QChar('0')));
+        const QString duration=index.data(Qt::UserRole+2).toString();
+        p.setPen(muted);
+        p.drawText(r.adjusted(0,0,-10,0),Qt::AlignRight|Qt::AlignVCenter,duration);
+        const int span=qMax(0,r.width()-51-(duration.isEmpty()?0:46));
+        font=option.font;
+        font.setPixelSize(14);
+        font.setWeight(selected?QFont::DemiBold:QFont::Normal);
+        p.setFont(font);
+        p.setPen(selected?accent:base);
+        p.drawText(QRect(r.x()+37,y-20,span,21),Qt::AlignVCenter|Qt::AlignLeft,
+            p.fontMetrics().elidedText(index.data().toString(),Qt::ElideRight,span));
+        font.setPixelSize(12);
+        font.setWeight(QFont::Normal);
+        p.setFont(font);
+        p.setPen(muted);
+        p.drawText(QRect(r.x()+37,y+2,span,18),Qt::AlignLeft|Qt::AlignVCenter,
+            p.fontMetrics().elidedText(index.data(Qt::UserRole+1).toString(),Qt::ElideRight,span));
+        p.restore();
+    }
+};
+
 QString playbackTimeText(qint64 milliseconds)
 {
     const qint64 normalized = qMax<qint64>(0, milliseconds);
@@ -51,57 +196,37 @@ ThemedIconButton* transportButton(QWidget* parent,
     button->setFixedSize(extent, extent);
     button->setFlat(true);
     button->setToolTip(toolTip);
+    button->setAccessibleName(toolTip);
     return button;
 }
 }
 
 ImmersivePlaybackPage::ImmersivePlaybackPage(QWidget* parent)
-    : ThemeAwareWidget(parent)
-    , m_background(new AmbientBackgroundWidget(this))
-    , m_content(new QWidget(this))
-    , m_rootLayout(new QVBoxLayout(m_content))
-    , m_bodyLayout(new QHBoxLayout)
-    , m_lyricsColumn(new QWidget(m_content))
-    , m_centerColumn(new QWidget(m_content))
-    , m_queueColumn(new QFrame(m_content))
-    , m_trackMeta(new QFrame(m_centerColumn))
-    , m_transportBar(new QFrame(m_centerColumn))
-    , m_playbackDock(new QFrame(m_centerColumn))
-    , m_progressRow(new QWidget(m_playbackDock))
-    , m_dockLayout(new QGridLayout(m_playbackDock))
-    , m_lyricsView(new ImmersiveLyricsView(m_lyricsColumn))
-    , m_vinyl(new VinylRecordWidget(m_content))
-    , m_audioHorizon(new AudioHorizonWidget(m_content))
-    , m_trackStateLabel(new QLabel(QStringLiteral("等待播放"), m_content))
-    , m_titleLabel(new ElidedLabel(m_content))
-    , m_artistLabel(new ElidedLabel(m_content))
-    , m_errorLabel(new QLabel(m_content))
-    , m_currentTimeLabel(new QLabel(QStringLiteral("00:00"), m_content))
-    , m_durationLabel(new QLabel(QStringLiteral("00:00"), m_content))
-    , m_compactLyricLabel(new QLabel(QStringLiteral("当前歌曲暂无歌词"), m_content))
-    , m_queueCountLabel(new QLabel(m_queueColumn))
-    , m_progressSlider(new MusicSlider(m_content))
-    , m_modeButton(transportButton(m_content,
-                                   QStringLiteral("shuffle_2"),
-                                   42,
-                                   QStringLiteral("切换播放模式")))
-    , m_previousButton(transportButton(m_content,
-                                       QStringLiteral("up"),
-                                       50,
-                                       QStringLiteral("上一首")))
-    , m_playButton(transportButton(m_content,
-                                   QStringLiteral("play_2"),
-                                   72,
-                                   QStringLiteral("播放")))
-    , m_nextButton(transportButton(m_content,
-                                   QStringLiteral("down"),
-                                   50,
-                                   QStringLiteral("下一首")))
-    , m_closeButton(new QPushButton(QStringLiteral("返回曲库"), m_content))
-    , m_visualizerButton(new QPushButton(QStringLiteral("音乐可视化"), m_content))
-    , m_visualizationStack(new QStackedWidget(m_centerColumn))
-    , m_queueList(new QListWidget(m_queueColumn))
-    , m_volumeSlider(new QSlider(Qt::Horizontal, m_queueColumn))
+    : ThemeAwareWidget(parent), m_background(new AmbientBackgroundWidget(this)), m_content(new QWidget(this)),
+      m_rootLayout(new QVBoxLayout(m_content)), m_bodyLayout(new QHBoxLayout),
+      m_lyricsColumn(new QWidget(m_content)), m_centerColumn(new QWidget(m_content)),
+      m_queueColumn(new QFrame(m_content)), m_trackMeta(new QFrame(m_centerColumn)),
+      m_transportBar(new QFrame(m_centerColumn)), m_playbackDock(new QFrame(m_centerColumn)),
+      m_progressRow(new QWidget(m_playbackDock)), m_dockLayout(new QGridLayout(m_playbackDock)),
+      m_lyricsView(new ImmersiveLyricsView(m_lyricsColumn)), m_vinyl(new VinylRecordWidget(m_content)),
+      m_audioHorizon(new AudioHorizonWidget(m_content)),
+      m_trackStateLabel(new QLabel(QStringLiteral("等待播放"), m_content)),
+      m_titleLabel(new ElidedLabel(m_content)), m_artistLabel(new ElidedLabel(m_content)),
+      m_errorLabel(new QLabel(m_content)), m_currentTimeLabel(new QLabel(QStringLiteral("00:00"), m_content)),
+      m_durationLabel(new QLabel(QStringLiteral("00:00"), m_content)),
+      m_compactLyricLabel(m_lyricsView->createCompactLabel(m_content)),
+      m_queueCountLabel(new QLabel(m_queueColumn)), m_progressSlider(new MusicSlider(m_content)),
+      m_modeButton(
+          transportButton(m_content, QStringLiteral("shuffle_2"), 42, QStringLiteral("切换播放模式"))),
+      m_previousButton(transportButton(m_content, QStringLiteral("up"), 50, QStringLiteral("上一首"))),
+      m_playButton(transportButton(m_content, QStringLiteral("play_2"), 72, QStringLiteral("播放"))),
+      m_nextButton(transportButton(m_content, QStringLiteral("down"), 50, QStringLiteral("下一首"))),
+      m_queueButton(transportButton(m_content, QStringLiteral("playlist"), 42, tr("播放队列"))),
+      m_closeButton(new PlayerAction(tr("返回曲库"), m_content, true)),
+      m_lyricMode(new QPushButton(m_content)),
+      m_visualizerButton(new PlayerAction(tr("音乐可视化"), m_content, false)),
+      m_visualizationStack(new QStackedWidget(m_centerColumn)), m_queueList(new QListWidget(m_queueColumn)),
+      m_volumeSlider(new QSlider(Qt::Horizontal, m_content))
 {
     setObjectName(QStringLiteral("immersivePlaybackPage"));
     setFocusPolicy(Qt::StrongFocus);
@@ -129,22 +254,64 @@ ImmersivePlaybackPage::ImmersivePlaybackPage(QWidget* parent)
     m_errorLabel->setObjectName(QStringLiteral("immersivePlaybackError"));
     m_compactLyricLabel->setObjectName(QStringLiteral("immersiveCompactLyric"));
 
-    auto* brandLabel = new QLabel(QStringLiteral("此刻的音乐"),
-                                  m_content);
-    brandLabel->setProperty("textRole", QStringLiteral("utility"));
-    brandLabel->setObjectName(QStringLiteral("immersiveBrand"));
-    m_closeButton->setMinimumSize(74, 36);
-
+    m_queueButton->setObjectName("immersiveQueueToggle");
+    m_queueButton->setCheckable(true);
+    m_queueButton->enableHomeMotion();
+    connect(m_queueButton,&QPushButton::toggled,this,[this](bool show){
+        m_queuePreference=show ? 1 : 0;
+        updateResponsiveLayout();
+        if (show) {
+            if (auto* item=m_queueList->item(m_nowPlayingRow))
+                m_queueList->scrollToItem(item,QAbstractItemView::PositionAtCenter);
+            PageTransitionController::install(m_queueColumn)->reveal();
+        } else if (m_lyricsColumn->isVisible()) {
+            PageTransitionController::install(m_lyricsColumn)->reveal();
+        }
+    });
+    m_volumeSlider->setObjectName("immersiveVolume");
+    m_volumeSlider->setRange(0,100);
+    m_volumeSlider->setValue(20);
+    m_volumeSlider->setFixedWidth(104);
+    m_volumeSlider->setAccessibleName(tr("音量"));
+    m_volumeSlider->setCursor(Qt::PointingHandCursor);
+    m_volumeButton=new VolumeButton(m_volumeSlider,m_content);
+    auto* volumeIcon=m_volumeButton;
+    volumeIcon->setObjectName("immersiveVolumeButton");
+    volumeIcon->setToolTip(volumeIcon->accessibleName());
+    connect(m_volumeSlider,&QSlider::valueChanged,volumeIcon,[volumeIcon]{volumeIcon->update();});
+    connect(volumeIcon,&QPushButton::clicked,this,[this]{
+        if (m_volumeSlider->value()>0) {
+            m_savedVolume=m_volumeSlider->value();
+            m_volumeSlider->setValue(0);
+        } else m_volumeSlider->setValue(m_savedVolume);
+    });
     auto* headerLayout = new QHBoxLayout;
-    headerLayout->setContentsMargins(0, 0, 0, 0);
-    headerLayout->addWidget(brandLabel);
+    headerLayout->setContentsMargins(0,0,0,0);
+    headerLayout->setSpacing(10);
+    headerLayout->addWidget(m_closeButton);
+    m_lyricMode->setObjectName(QStringLiteral("immersiveLyricMode"));
+    m_lyricMode->setCheckable(true);
+    m_lyricMode->setChecked(true);
+    m_lyricMode->setCursor(Qt::PointingHandCursor);
+    m_lyricMode->setAccessibleName(tr("逐字高亮"));
+    m_lyricMode->setText(tr("逐字"));
+    m_lyricMode->setToolTip(tr("切换为逐行显示"));
+    m_lyricMode->hide();
+    headerLayout->addWidget(m_lyricMode);
+    connect(m_lyricMode, &QPushButton::toggled, this, [this](bool timed) {
+        m_lyricMode->setText(timed ? tr("逐字") : tr("逐行"));
+        m_lyricMode->setToolTip(timed ? tr("切换为逐行显示") : tr("开启逐字高亮"));
+        updateLyricMode();
+    });
+    headerLayout->addWidget(m_trackStateLabel);
     headerLayout->addStretch(1);
+    headerLayout->addWidget(volumeIcon);
+    headerLayout->addWidget(m_volumeSlider);
+    headerLayout->addSpacing(14);
     m_visualizerButton->setObjectName(QStringLiteral("immersiveVisualizerToggle"));
     m_visualizerButton->setCheckable(true);
-    m_visualizerButton->setMinimumSize(110, 36);
     m_visualizerButton->setVisible(false);
     headerLayout->addWidget(m_visualizerButton);
-    headerLayout->addWidget(m_closeButton);
     connect(m_visualizerButton, &QPushButton::toggled, this, [this](bool enabled) {
         if (enabled) emit visualizationRequested();
         else m_visualizationStack->setCurrentIndex(0);
@@ -158,26 +325,32 @@ ImmersivePlaybackPage::ImmersivePlaybackPage(QWidget* parent)
     lyricsLayout->addWidget(m_lyricsView, 1);
     connect(m_lyricsView, &ImmersiveLyricsView::lineSeekRequested,
             this, &ImmersivePlaybackPage::lyricSeekRequested);
+    connect(m_lyricsView, &ImmersiveLyricsView::timedLineReached, this,
+            &ImmersivePlaybackPage::timedLineReached);
 
     auto* centerLayout = new QVBoxLayout(m_centerColumn);
     centerLayout->setContentsMargins(0, 0, 0, 0);
-    centerLayout->setSpacing(18);
+    centerLayout->setSpacing(4);
     m_visualizationStack->setObjectName(QStringLiteral("immersiveVisualizationStack"));
     m_visualizationStack->setProperty("immersiveVisualizationHost", true);
     m_visualizationStack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     auto* recordPage = new QWidget(m_visualizationStack);
     auto* recordLayout = new QVBoxLayout(recordPage);
     recordLayout->setContentsMargins(0, 0, 0, 0);
-    recordLayout->addStretch(1);
+    recordLayout->setSpacing(0);
     m_visualizationStack->addWidget(recordPage);
     centerLayout->addWidget(m_visualizationStack, 1);
-    m_vinyl->setMaximumSize(380, 380);
-    recordLayout->addWidget(m_vinyl, 0, Qt::AlignCenter);
+    recordLayout->addWidget(m_vinyl,1);
     m_audioHorizon->setObjectName(
         QStringLiteral("immersiveAudioHorizon"));
-    recordLayout->addWidget(m_audioHorizon);
-    recordLayout->addStretch(1);
+    recordLayout->addWidget(m_audioHorizon,0,Qt::AlignHCenter);
 
+    m_titleLabel->setTextFormat(Qt::PlainText);
+    m_artistLabel->setTextFormat(Qt::PlainText);
+    m_errorLabel->setTextFormat(Qt::PlainText);
+    m_compactLyricLabel->setTextFormat(Qt::PlainText);
+    m_compactLyricLabel->setText(tr("当前歌曲暂无歌词"));
+    m_artistLabel->setObjectName("immersiveTrackArtist");
     m_trackStateLabel->setAlignment(Qt::AlignCenter);
     m_trackStateLabel->setProperty("textRole", QStringLiteral("utility"));
     m_titleLabel->setAlignment(Qt::AlignCenter);
@@ -196,8 +369,7 @@ ImmersivePlaybackPage::ImmersivePlaybackPage(QWidget* parent)
     m_compactLyricLabel->hide();
     auto* trackMetaLayout = new QVBoxLayout(m_trackMeta);
     trackMetaLayout->setContentsMargins(10, 8, 10, 8);
-    trackMetaLayout->setSpacing(2);
-    trackMetaLayout->addWidget(m_trackStateLabel);
+    trackMetaLayout->setSpacing(4);
     trackMetaLayout->addWidget(m_titleLabel);
     trackMetaLayout->addWidget(m_artistLabel);
     trackMetaLayout->addWidget(m_errorLabel);
@@ -220,6 +392,7 @@ ImmersivePlaybackPage::ImmersivePlaybackPage(QWidget* parent)
     transportLayout->addWidget(m_previousButton);
     transportLayout->addWidget(m_playButton);
     transportLayout->addWidget(m_nextButton);
+    transportLayout->addWidget(m_queueButton);
     transportLayout->addStretch(1);
     m_dockLayout->setContentsMargins(0, 0, 0, 0);
     m_dockLayout->setSpacing(9);
@@ -228,44 +401,46 @@ ImmersivePlaybackPage::ImmersivePlaybackPage(QWidget* parent)
     m_dockLayout->addWidget(m_transportBar, 2, 0, 1, 2);
     centerLayout->addWidget(m_playbackDock);
 
-    auto* queueTitle = new QLabel(QStringLiteral("接下来播放"), m_queueColumn);
+    auto* queueTitle = new QLabel(QStringLiteral("播放队列"), m_queueColumn);
     queueTitle->setProperty("textRole", QStringLiteral("subtitle"));
     m_queueCountLabel->setProperty("textRole", QStringLiteral("secondary"));
     auto* queueHeader = new QHBoxLayout;
     queueHeader->addWidget(queueTitle);
     queueHeader->addStretch(1);
     queueHeader->addWidget(m_queueCountLabel);
+    auto* dismiss = new QPushButton(QStringLiteral("×"),m_queueColumn);
+    dismiss->setObjectName("collapseQueue");
+    dismiss->setAccessibleName(tr("收起播放队列"));
+    dismiss->setCursor(Qt::PointingHandCursor);
+    dismiss->setFixedSize(30,30);
+    connect(dismiss,&QPushButton::clicked,m_queueButton,&QPushButton::click);
+    queueHeader->addWidget(dismiss);
 
     m_queueList->setFrameShape(QFrame::NoFrame);
     m_queueList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_queueList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_queueList->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_queueList->setSpacing(3);
-
-    auto* volumeLabel = new QLabel(QStringLiteral("音量"), m_queueColumn);
-    volumeLabel->setProperty("textRole", QStringLiteral("utility"));
-    m_volumeSlider->setRange(0, 100);
-    m_volumeSlider->setValue(20);
-    auto* volumeLayout = new QHBoxLayout;
-    volumeLayout->setSpacing(10);
-    volumeLayout->addWidget(volumeLabel);
-    volumeLayout->addWidget(m_volumeSlider, 1);
-
+    m_queueList->setSpacing(1);
+    m_queueList->setUniformItemSizes(true);
+    m_queueList->setProperty("nowPlayingRow",-1);
+    m_queueList->setAccessibleName(tr("播放队列"));
+    m_queueList->setMouseTracking(true);
+    m_queueList->setItemDelegate(new QueueDelegate(m_queueList));
     auto* queueLayout = new QVBoxLayout(m_queueColumn);
-    queueLayout->setContentsMargins(18, 18, 18, 18);
+    queueLayout->setContentsMargins(14,14,12,14);
     queueLayout->setSpacing(12);
     queueLayout->addLayout(queueHeader);
     queueLayout->addWidget(m_queueList, 1);
-    queueLayout->addLayout(volumeLayout);
+
 
     m_bodyLayout->setContentsMargins(0, 0, 0, 0);
     m_bodyLayout->setSpacing(26);
-    m_bodyLayout->addWidget(m_lyricsColumn, 30);
-    m_bodyLayout->addWidget(m_centerColumn, 44);
+    m_bodyLayout->addWidget(m_centerColumn, 39);
+    m_bodyLayout->addWidget(m_lyricsColumn, 43);
     m_bodyLayout->addWidget(m_queueColumn, 26);
 
     m_rootLayout->setContentsMargins(38, 24, 38, 28);
-    m_rootLayout->setSpacing(14);
+    m_rootLayout->setSpacing(9);
     m_rootLayout->addLayout(headerLayout);
     m_rootLayout->addLayout(m_bodyLayout, 1);
 
@@ -316,7 +491,7 @@ ImmersivePlaybackPage::ImmersivePlaybackPage(QWidget* parent)
         emit volumeRequested(volume);
     });
     connect(m_queueList,
-            &QListWidget::itemDoubleClicked,
+            &QListWidget::itemActivated,
             this,
             [this](QListWidgetItem* item) {
         if (item)
@@ -366,10 +541,11 @@ bool ImmersivePlaybackPage::isPageVisible() const
     return isVisible();
 }
 
-void ImmersivePlaybackPage::renderPlayback(
-    const PlaybackSnapshot& snapshot)
+void ImmersivePlaybackPage::renderPlayback(const PlaybackSnapshot& snapshot, double rate)
 {
     m_playbackSnapshot = snapshot;
+    m_lyricsView->setPlayback(snapshot.positionMs, snapshot.durationMs,
+                              snapshot.status == PlaybackStatus::Playing && !snapshot.seeking, rate);
     const bool hasCurrent = snapshot.hasCurrent;
     m_titleLabel->setText(
         hasCurrent && !snapshot.currentItem.title.isEmpty()
@@ -420,6 +596,7 @@ void ImmersivePlaybackPage::renderPlayback(
         break;
     }
 
+    m_trackStateLabel->setVisible(snapshot.status!=PlaybackStatus::Playing);
     m_errorLabel->setText(snapshot.errorText);
     m_errorLabel->setVisible(!snapshot.errorText.isEmpty());
     m_currentTimeLabel->setText(playbackTimeText(snapshot.positionMs));
@@ -431,7 +608,11 @@ void ImmersivePlaybackPage::renderPlayback(
             : 0.0F);
     {
         const QSignalBlocker blocker(m_volumeSlider);
+        const int lastVolume=m_volumeSlider->value();
         m_volumeSlider->setValue(snapshot.muted ? 0 : snapshot.volume);
+        if (lastVolume!=m_volumeSlider->value()) m_volumeButton->update();
+        if (snapshot.volume>0) m_savedVolume=snapshot.volume;
+        m_volumeSlider->setToolTip(tr("音量 %1%").arg(m_volumeSlider->value()));
     }
 
     m_playButton->setIconStem(
@@ -444,6 +625,7 @@ void ImmersivePlaybackPage::renderPlayback(
                 || snapshot.status == PlaybackStatus::Recovering
             ? QStringLiteral("暂停")
             : QStringLiteral("播放"));
+    m_playButton->setAccessibleName(m_playButton->toolTip());
     switch (snapshot.mode)
     {
     case PlaybackMode::Loop:
@@ -461,6 +643,7 @@ void ImmersivePlaybackPage::renderPlayback(
         break;
     }
 
+    m_modeButton->setAccessibleName(m_modeButton->toolTip());
     m_playButton->setEnabled(hasCurrent);
     m_previousButton->setEnabled(hasCurrent);
     m_nextButton->setEnabled(hasCurrent);
@@ -492,40 +675,30 @@ void ImmersivePlaybackPage::renderQueue(
     m_queueCountLabel->setText(
         QStringLiteral("%1 首").arg(snapshot.items.size()));
 
-    QVector<QString> identity;
-    identity.reserve(snapshot.items.size());
-    for (const PlaybackQueueItem& item : snapshot.items)
-    {
-        identity.append(item.musicId + QLatin1Char('|')
-                        + item.url.toString(QUrl::FullyEncoded));
-    }
-
-    if (identity != m_queueIdentity)
-    {
-        m_queueIdentity = identity;
-        m_queueList->clear();
-        for (int index = 0; index < snapshot.items.size(); ++index)
-        {
-            const PlaybackQueueItem& item = snapshot.items.at(index);
-            const QString title = item.title.isEmpty()
-                ? QStringLiteral("未知歌曲")
-                : item.title;
-            const QString artist = item.artist.isEmpty()
-                ? QStringLiteral("未知歌手")
-                : item.artist;
-            const QString detail = item.durationMs > 0
-                ? QStringLiteral("%1  ·  %2")
-                      .arg(artist)
-                      .arg(playbackTimeText(item.durationMs))
-                : artist;
-            auto* listItem = new QListWidgetItem(
-                QStringLiteral("%1   %2\n      %3")
-                    .arg(index + 1, 2, 10, QChar('0'))
-                    .arg(title)
-                    .arg(detail),
-                m_queueList);
-            listItem->setData(Qt::UserRole, index);
-            listItem->setSizeHint(QSize(220, 56));
+    // A matching URL does not imply unchanged metadata. Update in place so
+    // a late tag read doesn't replace the rows or reset the user's scroll.
+    while (m_queueList->count()>snapshot.items.size())
+        delete m_queueList->takeItem(m_queueList->count()-1);
+    for (int index=0; index<snapshot.items.size(); ++index) {
+        const auto& track=snapshot.items.at(index);
+        const QString title=track.title.isEmpty()?tr("未知歌曲"):track.title;
+        const QString artist=track.artist.isEmpty()?tr("未知歌手"):track.artist;
+        auto* item=m_queueList->item(index);
+        if (!item) {
+            item=new QListWidgetItem(m_queueList);
+            item->setData(Qt::UserRole,index);
+            item->setSizeHint(QSize(140,56));
+        }
+        if (item->text()!=title || item->data(Qt::UserRole+1).toString()!=artist) {
+            item->setText(title);
+            item->setData(Qt::UserRole+1,artist);
+            item->setData(Qt::AccessibleTextRole,title+QStringLiteral("  ")+artist);
+            item->setToolTip(title+QStringLiteral(" · ")+artist);
+        }
+        if (!item->data(Qt::UserRole+3).isValid()
+            || item->data(Qt::UserRole+3).toLongLong()!=track.durationMs) {
+            item->setData(Qt::UserRole+3,track.durationMs);
+            item->setData(Qt::UserRole+2,track.durationMs>0?playbackTimeText(track.durationMs):QString());
         }
     }
     updateQueueSelection(snapshot.currentIndex);
@@ -534,12 +707,28 @@ void ImmersivePlaybackPage::renderQueue(
 void ImmersivePlaybackPage::renderLyrics(
     const ImmersiveLyricsSnapshot& snapshot)
 {
-    m_lyricsView->renderLyrics(snapshot);
+    m_lyricSnapshot = snapshot;
+    updateLyricMode();
     m_compactLyricLabel->setText(!snapshot.hasLyrics
         ? QStringLiteral("当前歌曲暂无歌词")
         : snapshot.currentTimeMs < 0 ? QStringLiteral("歌词即将开始")
         : snapshot.currentLine.isEmpty() ? QStringLiteral("♪")
         : QString(snapshot.currentLine).replace(QLatin1Char('\n'), QStringLiteral(" / ")));
+}
+
+void ImmersivePlaybackPage::updateLyricMode()
+{
+    const auto& source = m_lyricSnapshot;
+    const bool supported = source.hasLyrics && (source.hasWordTiming || !source.words.isEmpty());
+    m_lyricMode->setVisible(supported && !m_visualizerButton->isChecked() && width() >= 590);
+    if (m_lyricMode->isChecked()) {
+        m_lyricsView->renderLyrics(source);
+    } else {
+        auto plain = source;
+        plain.words.clear();
+        plain.nextTimed = false;
+        m_lyricsView->renderLyrics(plain);
+    }
 }
 
 void ImmersivePlaybackPage::setCoverPixmap(const QPixmap& cover)
@@ -550,6 +739,7 @@ void ImmersivePlaybackPage::setCoverPixmap(const QPixmap& cover)
 
 void ImmersivePlaybackPage::setVisualActivity(bool active)
 {
+    m_lyricsView->setAnimationEnabled(active);
     m_background->setAnimationEnabled(active);
     m_vinyl->setAnimationEnabled(active);
 }
@@ -653,9 +843,18 @@ void ImmersivePlaybackPage::showEvent(QShowEvent* event)
 
 void ImmersivePlaybackPage::updateResponsiveLayout()
 {
+    updateLyricMode();
     const bool visualization = m_visualizerButton->isChecked();
-    const bool showQueue = !visualization && width() >= 1180;
-    const bool showLyrics = !visualization && width() >= 820;
+    const bool showQueue = !visualization && width()>=685
+        && (m_queuePreference<0 ? width()>=1480 : m_queuePreference==1);
+    const bool showLyrics = !visualization && width() >= (showQueue?1120:685);
+    m_queueButton->setVisible(!visualization && width()>=685);
+    {
+        const QSignalBlocker blocker(m_queueButton);
+        m_queueButton->setChecked(showQueue);
+        m_queueButton->setToolTip(showQueue ? tr("收起播放队列") : tr("展开播放队列"));
+        m_queueButton->setAccessibleName(m_queueButton->toolTip());
+    }
     m_queueColumn->setVisible(showQueue);
     m_lyricsColumn->setVisible(showLyrics);
     m_compactLyricLabel->setVisible(!visualization && !showLyrics);
@@ -684,38 +883,34 @@ void ImmersivePlaybackPage::updateResponsiveLayout()
         m_playButton->setIconSize(visualization ? QSize(28,28) : QSize(36,36));
         for (auto* button : {m_previousButton, m_nextButton}) button->setFixedSize(visualization ? 42 : 50, visualization ? 42 : 50);
     }
-    m_bodyLayout->setSpacing(width() < 1200 ? 16 : 26);
-    m_bodyLayout->setStretch(0, showQueue ? 30 : 36);
-    m_bodyLayout->setStretch(1, showQueue ? 44 : 64);
-    m_bodyLayout->setStretch(2, showQueue ? 26 : 0);
-
-    const int horizontalMargin = width() < 900 ? 18 : 38;
-    const int verticalMargin = height() < 700 ? 14 : 24;
-    m_rootLayout->setContentsMargins(horizontalMargin,
-                                     verticalMargin,
-                                     horizontalMargin,
-                                     verticalMargin);
-    const int recordExtent = qBound(
-        250,
-        qMin(width() / (showQueue ? 4 : 3), height() / 2),
-        380);
-    m_vinyl->setMaximumSize(recordExtent, recordExtent);
+    const bool narrow=width()<930 || (showQueue && width()<1320);
+    m_bodyLayout->setSpacing(narrow?20:qBound(30,width()/25,76));
+    m_bodyLayout->setStretch(0,showQueue?36:46);
+    m_bodyLayout->setStretch(1,showQueue?40:54);
+    m_bodyLayout->setStretch(2,showQueue?24:0);
+    const int margin=width()<930?21:qBound(32,width()/27,78);
+    const int vertical=height()<700?13:23;
+    m_rootLayout->setContentsMargins(margin,vertical,margin,vertical);
+    m_transportBar->layout()->setSpacing(narrow?6:15);
+    m_dockLayout->setVerticalSpacing(height()<700?3:8);
+    const int inset=visualization || narrow ? 0 : qBound(12,width()/36,60);
+    m_progressRow->layout()->setContentsMargins(inset,0,inset,0);
+    m_audioHorizon->setFixedHeight(height()<680?19:31);
+    if (!visualization) {
+        const int extent=height()<680?58:72;
+        m_playButton->setFixedSize(extent,extent);
+        m_playButton->setIconSize(QSize(extent/2,extent/2));
+        for(auto* b : {m_previousButton,m_nextButton}) b->setFixedSize(narrow?42:50,narrow?42:50);
+    }
 }
 
 void ImmersivePlaybackPage::updateQueueSelection(int index)
 {
-    if (index < 0 || index >= m_queueList->count())
-    {
-        if (m_queueList->currentRow() != -1)
-        {
-            m_queueList->setCurrentRow(-1);
-        }
-        return;
-    }
-    if (m_queueList->currentRow() == index)
-    {
-        return;
-    }
+    if (index<0 || index>=m_queueList->count()) index=-1;
+    if (m_nowPlayingRow==index) return;
+    m_nowPlayingRow=index;
+    m_queueList->setProperty("nowPlayingRow",index);
+    m_queueList->viewport()->update();
     m_queueList->setCurrentRow(index);
     if (QListWidgetItem* item = m_queueList->item(index))
     {

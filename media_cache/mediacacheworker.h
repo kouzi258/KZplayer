@@ -21,7 +21,7 @@ class CacheManifest;
 class DiskChunkStore;
 class LoopbackStreamServer;
 class MemoryChunkCache;
-class QSaveFile;
+class QTemporaryFile;
 
 class MediaCacheWorker final : public QObject
 {
@@ -186,7 +186,7 @@ private:
     {
         QString cacheKey;
         QString destinationPath;
-        std::shared_ptr<QSaveFile> output;
+        std::shared_ptr<QTemporaryFile> output;
         qint64 nextChunk = 0;
         qint64 totalChunks = 0;
         qint64 expectedBytes = 0;
@@ -197,6 +197,9 @@ private:
     QHash<ChunkKey, QSet<quint64>> m_waiters;
     QHash<ChunkKey, quint64> m_chunkGroups;
     QHash<quint64, FetchGroup> m_groups;
+    QElapsedTimer m_backgroundClock;
+    qint64 m_backgroundDelayMs = 0;
+    bool m_wakePending = false;
     QVector<quint64> m_pendingGroups;
     QSet<quint64> m_activeGroups;
     MediaCacheDiagnostics m_diagnostics;

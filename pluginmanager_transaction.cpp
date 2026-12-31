@@ -109,8 +109,7 @@ bool PluginManager::enqueueReload(const QString& id, bool automatic, QString* er
         staged.discoveredAt = tx->active.discoveredAt;
         staged.loadedAt = QDateTime::currentDateTime();
         if (!requirementsSatisfied(staged, e)) return false;
-        staged.loader = new QPluginLoader(staged.artifact.cachedPath, this);
-        staged.loader->setLoadHints(QLibrary::LoadHints{});
+        staged.loader = createLoader(staged.artifact.cachedPath);
         staged.instance = staged.loader->instance();
         if (!staged.instance) {
             QString diagnostic = staged.loader->errorString();
@@ -181,8 +180,10 @@ bool PluginManager::enqueueReload(const QString& id, bool automatic, QString* er
         return disposeGeneration(tx->staged, e);
     };
     m_transactions.insert(id, tx);
+    emit activeToolProviderChanged(id, nullptr);
     if (m_supervisor->requestUpgrade(request)) return true;
     m_transactions.remove(id);
+    emit activeToolProviderChanged(id, active.instance.data());
     m_loadCache.removeIfCached(tx->staged.artifact.cachedPath);
     return reject(error, tr("Upgrade request was rejected."));
 }
@@ -256,6 +257,9 @@ void PluginManager::finishReload(const PluginLifecycleCompletion& completion)
     qInfo().noquote() << "Plugin upgrade" << id << "transaction" << completion.transactionId
                       << "committed" << tx->committed << "success" << completion.success;
     QPointer<PluginManager> guard(this);
+    const auto current = m_plugins.value(id);
+    emit activeToolProviderChanged(id, current.state == PluginState::Started ? current.instance.data() : nullptr);
+    if (!guard) return;
     emit pluginDiagnosticsChanged(id);
     if (!guard) return;
     if (completion.success) emit pluginReloaded(id);

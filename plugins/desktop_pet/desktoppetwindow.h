@@ -1,10 +1,10 @@
 #pragma once
 #include "petanimation.h"
+#include "petclipplayer.h"
 #include <QElapsedTimer>
 #include <QHash>
 #include <QPixmap>
 #include <QPointer>
-#include <QSet>
 #include <QTimer>
 #include <QWidget>
 
@@ -50,7 +50,7 @@ public:
     /// else it is being observed alongside.
     void perform(DesktopPet::Action action, double seconds = -1.0, bool userInitiated = true, bool replyReaction = false);
     DesktopPet::Action action() const { return m_animation.action(); }
-    /// Pops the expression sticker up above the pet. Returns false when the
+    /// Pops the expression sticker up beside the pet. Returns false when the
     /// bundled art for it is missing, in which case nothing is shown and any
     /// sticker already on screen is left alone.
     bool showSticker(DesktopPet::Sticker sticker);
@@ -66,14 +66,14 @@ public:
     bool audioFresh() const { return m_animation.audioFresh(); }
     /// True once an action with a separate tail clip has stopped playing its
     /// entrance and moved on to the repeated part.
-    bool clipInTailLoop() const { return m_clipInLoop; }
+    bool clipInTailLoop() const { return m_clips.inLoop(); }
     /// True once a one-shot clip has played through and parked on its final
     /// drawing. "Finished and stopped" is not the same state as "was stopped",
     /// and only this tells them apart -- which is what keeps the sync that
     /// restarts a stalled clip from replaying a one-shot forever.
-    bool clipSettled() const { return m_clipSettled; }
-    bool clipInEntry() const { return !m_clipEntry.isNull(); }
-    bool clipReturning() const { return !m_clipReturn.isNull(); }
+    bool clipSettled() const { return m_clips.settled(); }
+    bool clipInEntry() const { return m_clips.inEntry(); }
+    bool clipReturning() const { return m_clips.returning(); }
     /// True while a walking action is actually carrying the window across the
     /// desktop. Goes false at the edge of the screen, where the walk stops.
     bool walking() const { return m_walkDirection != 0; }
@@ -82,6 +82,9 @@ public:
     void setChatCapabilityObject(QObject* capability);
 
 signals:
+    void spriteChanged();
+    void stickerShown(DesktopPet::Sticker sticker);
+    void stickerDismissed();
     void visibilityChanged(bool visible);
     void placementChanged();
     void sizeChanged(int size);
@@ -95,6 +98,7 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent*) override;
+    void moveEvent(QMoveEvent*) override;
     void showEvent(QShowEvent*) override;
     void hideEvent(QHideEvent*) override;
     void closeEvent(QCloseEvent*) override;
@@ -124,6 +128,8 @@ private:
     void placeDocked();
     void dockAfterDrag();
     void say(const QString& message);
+    int stickerSize() const;
+    QPoint stickerAnchor(int side) const;
     void syncMovie();
     /// Brings the built-in animated clip for the current action up to date and
     /// releases the clips that are no longer showing.
@@ -131,42 +137,18 @@ private:
     /// Clip currently being drawn, or nullptr when the action falls back to a
     /// spritesheet. The user's own dance animation outranks the bundled one.
     QMovie* activeClip() const;
-    QMovie* createClip(const QString& stem);
-    void releaseClips();
-    /// Switches from an action's entrance clip to the repeated tail clip.
-    void startLoopClip();
-    void startEntryClip();
-    void finishBodyClip();
-    void releaseRecoveryClips();
     QPixmap spriteFor(int frame) const;
-    void drawSprite(QPainter& painter, double shearPx, double opacity = 1.0);
-    void drawFrame(QPainter& painter, const QPixmap& frame, double shearPx, double opacity);
-    QImage followThrough(const QPixmap& frame, double shearPx) const;
+    void paintSprite(QPainter& painter);
+    QPixmap m_presented;
     DesktopPet::Animation m_animation;
     DesktopPet::IdleSchedule m_idleSchedule;
     DesktopPet::PointerAttention m_pointerAttention;
     bool m_autonomousGesture = false;
-    QPixmap m_transitionFrame;
-    double m_transitionRemaining = 0;
     DockEdge m_dockEdge = DockEdge::None;
     QPointer<QScreen> m_dockScreen;
     QPoint m_positionBeforeDock;
     QHash<QString, QPixmap> m_sheets;
-    /// Built-in clips, keyed by Action. Only the one being shown is kept alive:
-    /// a decoded clip costs about 25 MB, so holding all eight would cost more
-    /// than a desktop pet has any business using.
-    QHash<int, QPointer<QMovie>> m_clips;
-    /// Repeated tail clip for the current action, when it has one.
-    QPointer<QMovie> m_clipLoop;
-    QPointer<QMovie> m_clipEntry;
-    QPointer<QMovie> m_clipReturn;
-    bool m_clipInLoop = false;
-    /// True once a one-shot clip has played through and parked on its final
-    /// drawing. Without this the sync that keeps the shown clip running would
-    /// read "not running" as "was stopped" and start it again every tick.
-    bool m_clipSettled = false;
-    /// Stems that failed to decode, so the lookup is not retried every tick.
-    QSet<QString> m_clipFailed;
+    DesktopPet::PetClipPlayer m_clips{this};
     QTimer m_timer;
     QTimer m_clickTimer;
     QElapsedTimer m_elapsed;
@@ -175,9 +157,6 @@ private:
     /// Owned child window, so it is hidden and destroyed with the pet.
     StickerPopup* m_sticker = nullptr;
     PetChatPopup* m_chat = nullptr;
-    /// Sticker art, keyed by `DesktopPet::stickerName`. Loaded on first use and
-    /// then kept: six 512 px PNGs together weigh less than one decoded clip.
-    QHash<QString, QPixmap> m_stickers;
     QString m_title;
     QString m_message;
     double m_messageSeconds = 0;

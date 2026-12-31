@@ -6,6 +6,7 @@
 
 #include <QWidget>
 
+class CatalogScene;
 class QGroupBox;
 class QLabel;
 class QLineEdit;
@@ -50,6 +51,10 @@ signals:
                             const MusicTagReviewDecision& decision);
 
 private:
+    void updateDeviceAction();
+    bool m_canRevoke = false;
+    QString m_activeServer;
+    CatalogScene* m_scene = nullptr;
     QString selectedUploadId() const;
     QString selectedUploadState() const;
     void updateUploadActions(bool busy);
@@ -59,6 +64,7 @@ private:
 
     QLabel* m_serverId = nullptr;
     QLabel* m_status = nullptr;
+    QWidget* m_signInHint = nullptr;
     QGroupBox* m_managementGroup = nullptr;
     QTabWidget* m_managementTabs = nullptr;
     QPushButton* m_usersButton = nullptr;

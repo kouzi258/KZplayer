@@ -1,15 +1,78 @@
 #include "qtmusicshell.h"
+#include "widgets/navigationindicator.h"
 
 #include "ui_qtmusic.h"
 
 #include <QtGlobal>
 #include <QAction>
 #include <QFrame>
+#include <QPainter>
+#include <QPainterPath>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QStyle>
 #include "widgets/elidedlabel.h"
 #include "widgets/pagetransitioncontroller.h"
+
+namespace {
+// A record marks the player in the sidebar and stands in for missing album art.
+class RecordLabel final : public QLabel
+{
+public:
+    using QLabel::QLabel;
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QPixmap art = pixmap();
+        if (!art.isNull()) {
+            QPainterPath shape;
+            shape.addRoundedRect(QRectF(rect()), 9, 9);
+            painter.setClipPath(shape);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            const int edge = qMin(art.width(), art.height());
+            painter.drawPixmap(rect(), art, QRect((art.width() - edge) / 2,
+                                                    (art.height() - edge) / 2, edge, edge));
+            return;
+        }
+        const qreal radius = qMin(width(), height()) * 0.44;
+        const QPointF center = QRectF(rect()).center();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(palette().brush(QPalette::WindowText));
+        painter.drawEllipse(center, radius, radius);
+        QColor groove = palette().color(QPalette::Window);
+        groove.setAlpha(75);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(groove, 0.8));
+        for (qreal fraction : {0.64, 0.79, 0.92})
+            painter.drawEllipse(center, radius * fraction, radius * fraction);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(palette().brush(QPalette::Highlight));
+        painter.drawEllipse(center, radius * 0.44, radius * 0.44);
+        painter.setBrush(palette().brush(QPalette::Window));
+        painter.drawEllipse(center, radius * 0.09, radius * 0.09);
+    }
+};
+
+class SearchGlyph final : public QWidget
+{
+public:
+    explicit SearchGlyph(QLineEdit* edit) : QWidget(edit) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setGeometry(12, 9, 20, 20);
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(palette().color(QPalette::PlaceholderText), 1.6,
+                            Qt::SolidLine, Qt::RoundCap));
+        painter.drawEllipse(QPointF(8.5, 8.5), 5.8, 5.8);
+        painter.drawLine(QPointF(13, 13), QPointF(17, 17));
+    }
+};
+}
 
 QtMusicShell::QtMusicShell(QObject* parent)
     : QObject(parent)
@@ -31,8 +94,9 @@ void QtMusicShell::setupUi(QWidget* host)
     auto* navigationContent = new QWidget;
     navigationContent->setObjectName(QStringLiteral("navigationContent"));
     auto* navigationLayout = new QVBoxLayout(navigationContent);
-    navigationLayout->setContentsMargins(8, 14, 8, 12);
-    navigationLayout->setSpacing(3);
+    navigationLayout->setContentsMargins(10, 0, 10, 8);
+    navigationLayout->setSpacing(2);
+    railLayout->removeWidget(m_generatedUi->settingBox);
     while (auto* item = railLayout->takeAt(0)) {
         if (item->widget()) item->widget()->setParent(navigationContent);
         navigationLayout->addItem(item);
@@ -44,31 +108,51 @@ void QtMusicShell::setupUi(QWidget* host)
     navigationScroll->setWidgetResizable(true);
     navigationScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     navigationScroll->setWidget(navigationContent);
+    new NavigationIndicator(navigationContent);
     railLayout->addWidget(navigationScroll);
+    railLayout->addWidget(m_generatedUi->settingBox);
+    m_generatedUi->settingLayout->setContentsMargins(16, 10, 16, 14);
+    m_generatedUi->settingLayout->setSpacing(8);
+    m_generatedUi->addLocal->setText(tr("导入音乐"));
+    m_generatedUi->addLocal->setCursor(Qt::PointingHandCursor);
 
     // Keep the sidebar as one continuous surface, with the search and window
     // controls over the content. The player remains anchored across the bottom.
     m_generatedUi->rootLayout->removeWidget(m_generatedUi->headerBar);
     m_generatedUi->contentLayout->insertWidget(0, m_generatedUi->headerBar);
     m_generatedUi->headerLayout->removeWidget(m_generatedUi->logo);
-    railLayout->insertWidget(0, m_generatedUi->logo, 0, Qt::AlignHCenter);
+    auto* brand = new QWidget(m_generatedUi->navigationRail);
+    auto* brandLayout = new QHBoxLayout(brand);
+    brandLayout->setContentsMargins(22, 15, 12, 15);
+    brandLayout->setSpacing(8);
+    auto* mark = new RecordLabel(brand);
+    mark->setFixedSize(33, 33);
+    brandLayout->addWidget(mark);
+    brandLayout->addWidget(m_generatedUi->logo);
+    brandLayout->addStretch();
+    railLayout->insertWidget(0, brand);
 
     m_generatedUi->logo->setPixmap(QPixmap());
     m_generatedUi->logo->setText(QStringLiteral("Kzplayer"));
     m_generatedUi->logo->setAccessibleName(tr("Kzplayer 音乐播放器"));
-    m_generatedUi->logo->setFixedSize(176, 76);
-    m_generatedUi->navigationRail->setFixedWidth(224);
-    m_generatedUi->headerLayout->setContentsMargins(36, 14, 20, 10);
+    m_generatedUi->logo->setFixedSize(116, 40);
+    m_generatedUi->logo->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+    m_generatedUi->navigationRail->setFixedWidth(216);
+    m_generatedUi->headerLayout->setContentsMargins(32, 12, 16, 10);
     m_generatedUi->headerLayout->setSpacing(6);
-    m_generatedUi->playbackLayout->setContentsMargins(24, 5, 24, 12);
-    m_generatedUi->transportLayout->setSpacing(12);
-    m_generatedUi->trackTextLayout->setSpacing(4);
+    m_generatedUi->playbackLayout->setContentsMargins(26, 9, 26, 11);
+    m_generatedUi->transportLayout->setSpacing(14);
+    m_generatedUi->trackInfoLayout->setStretch(1, 1);
+    m_generatedUi->trackTextLayout->setSpacing(3);
+    m_generatedUi->trackTextLayout->setAlignment(Qt::AlignVCenter);
 
     like = m_generatedUi->like;
     likePage = m_generatedUi->likePage;
     lineEdit = m_generatedUi->lineEdit;
     lineEdit->setMinimumWidth(200);
-    lineEdit->setMaximumWidth(360);
+    lineEdit->setMaximumWidth(390);
+    lineEdit->setTextMargins(26, 0, 0, 0);
+    new SearchGlyph(lineEdit);
     lineEdit->setPlaceholderText(tr("搜索歌曲、歌手或专辑"));
     lineEdit->setAccessibleName(tr("搜索在线音乐"));
     lineEdit->setToolTip(tr("搜索在线音乐 · Ctrl+K"));
@@ -95,13 +179,20 @@ void QtMusicShell::setupUi(QWidget* host)
         m_generatedUi->onlineMusicPluginLayout;
     max = m_generatedUi->max;
     music = m_generatedUi->music;
-    musicCover = m_generatedUi->musicCover;
+    auto* oldCover = m_generatedUi->musicCover;
+    musicCover = new RecordLabel(oldCover->parentWidget());
+    musicCover->setObjectName(oldCover->objectName());
+    musicCover->setFixedSize(oldCover->minimumSize());
+    musicCover->setAccessibleName(tr("正在播放的唱片封面"));
+    delete oldCover->parentWidget()->layout()->replaceWidget(oldCover, musicCover);
+    delete oldCover;
+    m_generatedUi->musicCover = musicCover;
     const auto replaceTrackLabel = [](QLabel* original) {
         auto* label = new ElidedLabel(original->parentWidget());
         label->setObjectName(original->objectName());
         label->setText(original->text());
         label->setProperty("textRole", original->property("textRole"));
-        label->setMinimumWidth(200);
+        label->setMinimumWidth(140);
         label->setMaximumWidth(300);
         auto* item = original->parentWidget()->layout()->replaceWidget(original, label, Qt::FindChildrenRecursively);
         delete item;
@@ -110,6 +201,8 @@ void QtMusicShell::setupUi(QWidget* host)
     };
     musicName = replaceTrackLabel(m_generatedUi->musicName);
     musicSinger = replaceTrackLabel(m_generatedUi->musicSinger);
+    musicName->setFixedHeight(24);
+    musicSinger->setFixedHeight(21);
     m_generatedUi->musicName = musicName;
     m_generatedUi->musicSinger = musicSinger;
     play = m_generatedUi->play;
@@ -135,6 +228,7 @@ void QtMusicShell::setupUi(QWidget* host)
     volume = m_generatedUi->volume;
 
     pluginSettings->setIconStem(QStringLiteral("settings"));
+    for (auto* entry : {pluginSettings, mailbox, skin}) entry->enableHomeMotion();
     pluginSettings->setToolTip(tr("设置 · Ctrl+,"));
     pluginSettings->setAccessibleName(tr("软件设置"));
     mailbox->setIconStem(QStringLiteral("Email"));
@@ -150,6 +244,7 @@ void QtMusicShell::setupUi(QWidget* host)
     playMode->setIconStem(QStringLiteral("shuffle_2"));
     playUp->setIconStem(QStringLiteral("up"));
     play->setIconStem(QStringLiteral("play_2"));
+    play->setFixedSize(50, 50);
     play->setProperty("primaryTransport", true);
     playDown->setIconStem(QStringLiteral("down"));
     volume->setIconStem(QStringLiteral("volumn"));

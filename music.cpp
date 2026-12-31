@@ -1,4 +1,5 @@
 #include "music.h"
+#include "library_core/lyricsidecar.h"
 #include "user_data/userdataruntimecontext.h"
 #include <QUuid>
 #include "mediametadatareader.h"
@@ -153,20 +154,14 @@ QString Music::getLibraryEntryId() const
 
 QString Music::getLrcFilePath() const
 {
-
-    QString lrcPath = musicUrl.toLocalFile();
-    lrcPath.replace(".mp3", ".lrc");
-    lrcPath.replace(".flac", ".lrc");
-    lrcPath.replace(".mpga", ".lrc");
-
-    return lrcPath;
+    return musicUrl.isLocalFile() ? LyricSidecar::path(QFileInfo(musicUrl.toLocalFile())) : QString();
 }
 
-void Music::InsertMusicToDB()
+bool Music::InsertMusicToDB() const
 {
     if (!UserDataRuntimeContext::canWrite())
     {
-        return;
+        return false;
     }
 
     QSqlQuery query;
@@ -177,7 +172,7 @@ void Music::InsertMusicToDB()
     if(!query.exec())
     {
         qDebug()<<"查询失败: "<<query.lastError().text();
-        return;
+        return false;
     }
 
     if(query.next())
@@ -199,6 +194,7 @@ void Music::InsertMusicToDB()
             if(!query.exec())
             {
                 qDebug()<<"更新失败: "<<query.lastError().text();
+                return false;
             }
 
             qDebug()<<"更新music信息: "<<musicName<<" "<<musicId;
@@ -221,13 +217,14 @@ void Music::InsertMusicToDB()
             if(!query.exec())
             {
                 qDebug()<<"插入失败: "<<query.lastError().text();
-                return;
+                return false;
             }
 
             qDebug()<<"插入music信息: "<<musicName<<" "<<musicId;
         }
+        return true;
     }
-
+    return false;
 }
 
 void Music::parseMediaMetaMusic()

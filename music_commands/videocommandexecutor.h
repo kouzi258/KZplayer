@@ -9,6 +9,9 @@ class VideoCommandExecutor final : public MusicCommandExecutor
     Q_OBJECT
 public:
     using Provider = std::function<QObject*()>;
+    using Resolved = std::function<void(QString source, QString title, QString error)>;
+    using BoundResolver = std::function<void(QObject* operation, Resolved resolved)>;
+    void setBoundResolver(BoundResolver resolve) { m_resolve = std::move(resolve); }
     explicit VideoCommandExecutor(Provider provider,
                                   std::function<void()> showPlayer = {},
                                   int timeoutMs = 15000,
@@ -17,8 +20,11 @@ public:
     qint64 controlRevision() const override;
     void execute(QObject* owner, QObject* operation,
                  const MusicCommandRequest& request, Completion completion) override;
+signals:
+    void boundVideoStarted(QObject* operation, const QString& videoSession);
 
 private:
+    BoundResolver m_resolve;
     Provider m_provider;
     std::function<void()> m_showPlayer;
     int m_timeoutMs;

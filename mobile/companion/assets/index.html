@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; connect-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>QtMusic</title><link href="style.css" rel="stylesheet"><link href="playlists.css" rel="stylesheet"></head>
+<body>
+<header><strong><i class="brand"></i>QtMusic</strong><button id="link" data-go="devices"><i data-i="pc"></i><span>连接电脑</span></button></header>
+<main>
+<section id="listen">
+<div id="welcome">
+<div class="lake"><div><small>Q T M U S I C</small><h1>随处听歌</h1></div></div>
+<h2>今天，在哪里听？</h2>
+<button class="option" data-go="devices"><b><i data-i="pc"></i></b><div><strong>连接电脑</strong><span>控制电脑播放，或把歌带到手机听</span></div><i data-i="right"></i></button>
+<button class="option" id="openServer"><b><i data-i="server"></i></b><div><strong>直连服务器</strong><span>浏览、在线播放和下载服务器音乐</span></div><i data-i="right"></i></button>
+<button class="option" id="openLocal"><b><i data-i="note"></i></b><div><strong>从手机选歌</strong><span>选择音频文件，离线也能播放</span></div><i data-i="right"></i></button>
+</div>
+<div id="player" hidden>
+<div id="output" class="switch"><button data-out="phone"><i data-i="phone"></i>手机听</button><button data-out="pc"><i data-i="pc"></i>电脑播</button></div>
+<div class="discwrap"><div id="disc"><div></div></div></div>
+<h1 id="track"></h1><p id="artist"></p>
+<div id="transport">
+<input id="seek" type="range" min="0" max="1000" value="0" aria-label="播放进度">
+<div class="times"><span id="at">0:00</span><span id="end">0:00</span></div>
+<div class="keys">
+<button id="mode" data-control="mode" aria-label="播放顺序"></button>
+<button data-control="prev" aria-label="上一首"><i data-i="prev"></i></button>
+<button class="primary" id="play" aria-label="播放或暂停"></button>
+<button data-control="next" aria-label="下一首"><i data-i="next"></i></button>
+<button data-go="library" aria-label="曲库"><i data-i="list"></i></button>
+</div>
+<div class="volume"><i data-i="sound"></i><input id="volume" type="range" min="0" max="100" value="100" aria-label="播放器音量"><span id="vol"></span></div>
+<div id="extraRemote" hidden><button id="mute">静音</button><button id="speed">1× 倍速</button><button id="skipBack">退 15 秒</button><button id="skipAhead">进 15 秒</button></div>
+<button id="transfer" hidden></button>
+</div>
+<button id="browse" class="primary wide" data-go="library">去曲库选歌</button>
+</div>
+</section>
+<section id="library" hidden>
+<div class="row"><button id="listBack" aria-label="返回歌单" hidden><i data-i="left"></i></button><h1 id="libraryTitle">我的曲库</h1><button id="add" aria-label="导入或刷新"><i data-i="plus"></i></button></div>
+<div class="switch" id="origin"><button data-source="phone">手机</button><button data-source="pc">电脑</button><button data-source="server">服务器</button><button data-source="lists">歌单</button></div>
+<div id="listShelf" hidden>
+  <div id="listHome">
+    <button id="newList" type="button"><span><i data-i="plus"></i></span>新建歌单</button>
+    <div id="collections"></div>
+    <p id="listIntro">歌单保存在这部手机上，可收录手机、电脑和服务器的歌曲。</p>
+  </div>
+  <div id="listDetail" hidden>
+    <div id="listHero"><span id="heroArt"></span><div><small>手机歌单</small><h2 id="listName"></h2><p id="listCount"></p></div></div>
+    <div id="listButtons"><button id="playList" class="primary"><i data-i="play"></i>播放全部</button><button class="secondary" id="pickSongs"><i data-i="plus"></i>添加歌曲</button></div>
+    <div id="entries"></div><p id="listMessage"></p><button class="wide" id="moreEntries" hidden>显示更多</button>
+  </div>
+</div>
+<div id="musicCatalog">
+<div id="catalogBanner" hidden>
+  <div><strong id="catalogName"></strong><small id="catalogHint"></small></div>
+  <i class="catalogDisc" aria-hidden="true"></i>
+</div>
+<div class="search"><i data-i="search"></i><input id="find" type="search" placeholder="搜索歌曲、歌手或专辑"></div>
+<div id="count" role="status"></div><div id="songs"></div><button id="more" hidden>显示更多</button>
+<div id="blank"><div class="brand"></div><i id="linkIcon" aria-hidden="true" hidden></i><h2 id="blurb"></h2><button id="start" class="primary"></button></div>
+</div>
+</section>
+<section id="assistant" hidden>
+<div id="chatCover">
+<div class="wave"><i data-i="wave"></i></div>
+<div><h1>小汐</h1><p id="chatSubtitle">电脑音乐助手</p></div>
+</div>
+<div id="chatIntro">
+<h2 id="chatGreeting">想让电脑做点什么？</h2>
+<p id="chatHint"></p>
+<button class="primary wide" data-go="devices" id="chatConnect">连接电脑</button>
+</div>
+<div id="chatList" role="log" aria-live="polite"></div>
+<div id="thinking" role="status" hidden><i data-i="wave"></i><span></span></div>
+<button id="examples" hidden>试试这些说法<i data-i="right"></i></button>
+<div id="prompts" hidden></div>
+</section>
+<section id="files" hidden>
+<div class="row"><h1>传输中心</h1><button id="tidy">清除记录</button></div>
+<div class="destinations">
+<article><div><i data-i="pc"></i><strong>电脑</strong></div><small id="pcStatus">未连接</small>
+<button class="wide" id="toPC">发到电脑</button><button class="wide" id="fromPC">从电脑下载</button></article>
+<article><div><i data-i="server"></i><strong>服务器</strong></div><small id="cloudStatus">未配对</small>
+<button class="wide" id="toCloud">上传音乐</button><button class="wide" id="fromCloud">从服务器下载</button></article>
+</div>
+<div class="row"><h3 id="jobTitle">传输记录</h3><button id="retryAll">重试失败项</button></div>
+<div id="batch" hidden><button id="pauseAll">全部暂停</button><button id="resumeAll">继续可用任务</button></div>
+<div id="jobs"></div>
+<div id="fileBlank"><i data-i="files"></i><h3>还没有传输任务</h3><p>可一次选择多首歌发送，也可以在曲库里点下载，把喜欢的音乐存到手机。</p></div>
+</section>
+<dialog id="confirmForget"><h3>移除服务器后，需要重新配对。正在进行的服务器传输会中断。</h3><button class="wide secondary" id="remove">断开并移除</button><button class="wide" id="stay">取消</button></dialog>
+<dialog id="sendSheet"><h3 id="sendTitle">发送音乐</h3><button id="sendPC" class="wide secondary">发到电脑</button><button id="sendCloud" class="wide secondary">上传到服务器</button><button id="closeSend" class="wide">取消</button></dialog>
+<section id="devices" hidden>
+<h1>设备联动</h1>
+<div class="switch" id="targets"><button id="pcTarget" class="on"><i data-i="pc"></i>电脑</button><button id="cloudTarget"><i data-i="server"></i>服务器</button></div>
+<div id="pcPanel">
+<div class="banner"><i data-i="pc"></i><div><strong id="pcname">连接电脑</strong><span id="pcdetail">在同一 Wi-Fi 下发现 QtMusic</span></div></div>
+<div id="unpaired">
+<p class="step">在电脑的「手机联动」里点击「开启联动」，然后在这里选择电脑。</p>
+<div class="row"><h3>附近的电脑</h3><button id="scan">重新查找</button></div>
+<div id="near"></div>
+<form id="manual"><label for="ip">手动连接</label><div class="row"><input id="ip" type="text" autocomplete="off" placeholder="电脑显示的 IP 地址" maxlength="15"><button class="primary">连接</button></div></form>
+</div>
+<div id="approval" hidden><p>请核对电脑和手机上的数字</p><strong id="digits">······</strong><p>号码一致后，在电脑上按需授权小汐和接收音乐，再允许连接</p></div>
+<div id="linked" hidden><button data-go="library" class="primary wide">打开电脑曲库</button><button data-out="pc" class="wide">遥控电脑播放</button></div>
+<button id="disconnect" hidden>断开连接</button>
+</div>
+<div id="directPanel" hidden>
+<div class="banner"><i data-i="server"></i><div><strong id="serverName">直连音乐服务器</strong><span id="serverHint">独立连接，无需打开电脑播放器</span></div></div>
+<form id="probe" class="network">
+<label for="address">局域网服务器地址</label>
+<div class="row"><input id="address" autocomplete="off" maxlength="30" placeholder="192.168.1.10:9001"><button class="primary">检查</button></div>
+<p>请输入运行 QtMusicServer 的设备地址，默认端口为 9001。</p></form>
+<form id="pairServer" class="network" hidden>
+<h3>核对服务器指纹</h3><code id="fingerprint"></code>
+<p>与服务端显示的 SHA-256 指纹一致后，再填写服务器的六位配对码。</p>
+<div class="row"><input id="pairCode" type="text" inputmode="numeric" maxlength="6" placeholder="服务器配对码" autocomplete="off"><button class="primary">配对</button></div>
+<button type="button" id="recheck" class="wide">更换地址</button></form>
+<div id="online" hidden>
+<button class="primary wide" id="serverLibrary">打开服务器曲库</button>
+<form id="signIn" class="network">
+<h3>登录后可上传</h3><p>设备配对后可听歌和下载，上传需登录。</p>
+<input autocomplete="off" id="username" placeholder="用户名" maxlength="128">
+<input autocomplete="off" type="password" id="password" placeholder="密码" maxlength="1024">
+<button class="wide secondary">登录服务器</button>
+</form>
+<div id="signedIn" class="row" hidden><strong id="who"></strong><button id="logout">退出账户</button></div>
+<button class="wide" id="forget">断开并移除此服务器</button>
+</div>
+</div>
+<div class="settings"><span><i data-i="moon"></i>深色外观</span><button id="theme" role="switch" aria-label="深色外观" aria-checked="false"></button></div>
+</section>
+</main>
+<form id="composer" hidden>
+<div class="row">
+<button type="button" id="mic" aria-label="语音输入"><i data-i="mic"></i></button>
+<textarea rows="1" id="draft" maxlength="1000" placeholder="告诉小汐，想听什么…" enterkeyhint="send" aria-label="发给电脑端小汐"></textarea>
+<button id="ask" class="primary" aria-label="发送"><i data-i="send"></i></button>
+<button type="button" id="cancelChat" aria-label="停止回复" hidden><i data-i="stop"></i></button>
+</div>
+<small>消息由电脑端模型处理 · 断开后清除本次对话</small>
+</form>
+<nav><button data-go="listen" class="active"><i data-i="record"></i>播放</button><button data-go="library"><i data-i="note"></i>曲库</button><button data-go="assistant"><i data-i="wave"></i>小汐</button><button data-go="files"><i data-i="files"></i>传输</button><button data-go="devices"><i data-i="devices"></i>设备</button></nav>
+<dialog class="sheet" id="chooseList" aria-labelledby="chooseTitle">
+  <h3 id="chooseTitle">加入歌单</h3><p id="chooseTrack"></p>
+  <button id="newFromSong" class="wide secondary"><i data-i="plus"></i>新建歌单</button>
+  <div id="listChoices" class="sheetScroll"></div><button class="wide" data-close>取消</button>
+</dialog>
+<dialog class="sheet" id="nameSheet" aria-labelledby="nameTitle">
+  <form id="nameForm">
+    <h3 id="nameTitle">新建歌单</h3>
+    <input id="collectionName" autocomplete="off" maxlength="80" placeholder="歌单名称" aria-label="歌单名称" enterkeyhint="done">
+    <p id="nameError" role="status"></p>
+    <div class="pairButtons"><button type="button" data-close>取消</button><button class="primary" id="confirmName" type="submit">创建</button></div>
+  </form>
+</dialog>
+<dialog class="sheet" id="listMenu" aria-labelledby="menuTitle">
+  <h3 id="menuTitle"></h3><button class="wide secondary" id="renameList">重命名</button>
+  <button class="wide danger" id="deleteList">删除歌单</button><button class="wide" data-close>取消</button>
+</dialog>
+<dialog class="sheet" id="confirmList" aria-labelledby="confirmTitle">
+  <h3 id="confirmTitle"></h3><p id="confirmMessage"></p>
+  <div class="pairButtons"><button data-close>取消</button><button class="danger secondary" id="confirmAction">确认</button></div>
+</dialog>
+<dialog class="sheet" id="songSheet" aria-labelledby="pickTitle">
+  <h3 id="pickTitle">添加歌曲</h3>
+  <div class="switch"><button data-pick="phone">手机</button><button data-pick="pc">电脑</button><button data-pick="server">服务器</button></div>
+  <div class="search"><i data-i="search"></i><input type="search" id="pickQuery" placeholder="筛选已加载的歌曲"></div>
+  <div id="pickRows" class="sheetScroll"></div>
+  <div class="pairButtons"><button data-close>取消</button><button class="primary" id="saveSongs" disabled>添加</button></div>
+</dialog>
+<aside role="status" id="toast" hidden></aside><script src="playlists.js"></script><script src="app.js"></script>
+</body></html>

@@ -1,5 +1,29 @@
 # Whale Girl animation artwork
 
+## Grounded idle · active animation set
+
+The source character artwork is credited to **ZipZipPipe** below. The
+corresponding MIT license is included with this plugin. This cut uses the
+project's existing full-body animation footage from batches 2, 3 and 6,
+including the alternate jump and the early, full-body part of a peek.
+The idle drawing also supplies the two side peeks. The walking motion
+comes from the original walk with a new mouth cycle and ground alignment.
+The hands-on-hips reaction after a drop is a separate cut of take 17.
+The six portrait stickers are slices of a transparent expression sheet
+generated with OpenAI image generation using the project's character
+as reference. The sheet and its prompt are in `tools/pet_motion/art/`.
+
+The action cuts and their timing are recorded in `tools/pet_motion/timeline.mjs`.
+The source-frame key for a film cut is 1000 times the take number plus
+the zero-based frame index. The framing and restored forelock on the jump
+are authored in `film.mjs`. The face corrections and resting eyelids are
+in `expressions.mjs`. These combine hand-drawn curves with clean details
+from neighbouring drawings of the same take. Each frame is exported with
+transparency. The idle blink and its matching transition frames use lossless
+WebP. The offline joint animation in `idle-rig.mjs` moves the head, ear
+fins, sleeves, wrists and tail. The widget adds breathing and places the
+contact shadow at the painted soles rather than the transparent frame edge.
+
 ## Original set with one touch override (2026-10-28)
 
 The user chose to retain the complete original set and use their 2026-10-27

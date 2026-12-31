@@ -135,6 +135,7 @@ private slots:
     void workingDirectoryDoesNotChangeDataRoot();
     void commandLineEnablesPortableMode();
     void portableFlagEnablesPortableMode();
+    void portableModeIgnoresOtherWorkingDatabases();
     void unavailableDataRootIsFatal();
     void cleansOnlyInterruptedFiles();
     void rejectsConcurrentOwner();
@@ -159,6 +160,13 @@ void UserDataBootstrapTest::installedModeUsesStandardRoot()
     QCOMPARE(result.status, UserDataBootstrapStatus::Ready);
     QCOMPARE(result.paths.root, QDir::cleanPath(options.standardDataRoot));
     QVERIFY(!result.paths.portable);
+    const auto playlist = QStringLiteral("playlist_module.db");
+    const QStringList candidates{
+        QDir(result.paths.databaseDirectory).filePath(playlist),
+        QDir(options.applicationDirectory).filePath(playlist),
+        QDir(options.workingDirectory).filePath(playlist)
+    };
+    QCOMPARE(result.paths.legacyDatabaseCandidates(playlist), candidates);
     QCOMPARE(result.paths.databaseDirectory,
              QDir(result.paths.root).filePath(QStringLiteral("database")));
     QCOMPARE(result.paths.backupDirectory,
@@ -205,6 +213,7 @@ void UserDataBootstrapTest::commandLineEnablesPortableMode()
 
     QCOMPARE(result.status, UserDataBootstrapStatus::Ready);
     QVERIFY(result.paths.portable);
+    QCOMPARE(result.paths.legacyDirectories, QStringList{options.applicationDirectory});
     QCOMPARE(result.paths.root,
              QDir(options.applicationDirectory).filePath(QStringLiteral("data")));
 }
@@ -282,6 +291,29 @@ void UserDataBootstrapTest::rejectsConcurrentOwner()
 
     UserDataBootstrap second;
     QCOMPARE(second.prepare(options).status, UserDataBootstrapStatus::InUse);
+}
+
+void UserDataBootstrapTest::portableModeIgnoresOtherWorkingDatabases()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    auto options = optionsFor(temporary);
+    options.arguments << QStringLiteral("--portable");
+    const auto name = QStringLiteral("QtMusic.db");
+    const auto local = QDir(options.applicationDirectory).filePath(name);
+    QVERIFY(executeSql(local, {QStringLiteral("CREATE TABLE local(id INTEGER)")}));
+    QFile other(QDir(options.workingDirectory).filePath(name));
+    QVERIFY(other.open(QIODevice::WriteOnly));
+    QVERIFY(other.write("unrelated database") > 0);
+    other.close();
+
+    UserDataBootstrap bootstrap;
+    const auto result = bootstrap.prepare(options);
+    QCOMPARE(result.status, UserDataBootstrapStatus::Ready);
+    QCOMPARE(completeSnapshotCount(result.paths.backupDirectory), 1);
+    QCOMPARE(recoveryBundleCount(result.paths.recoveryDirectory), 0);
+    const QStringList allowed{QDir(result.paths.databaseDirectory).filePath(name), local};
+    QCOMPARE(result.paths.legacyDatabaseCandidates(name), allowed);
 }
 
 void UserDataBootstrapTest::deduplicatesApplicationAndWorkingDirectory()

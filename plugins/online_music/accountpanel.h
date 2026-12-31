@@ -3,7 +3,7 @@
 
 #include "interface/AccountSyncTypes.h"
 
-#include <QWidget>
+#include <QFrame>
 
 class QCheckBox;
 class QDialog;
@@ -12,14 +12,14 @@ class QLineEdit;
 class QPushButton;
 class QStackedWidget;
 
-class AccountPanel final : public QWidget
+class AccountPanel final : public QFrame
 {
     Q_OBJECT
 
 public:
     explicit AccountPanel(QWidget* parent = nullptr);
 
-    void setServerId(const QString& serverId);
+    void setServerId(const QString& serverId, const QString& name = {});
     void setRegistrationAvailable(bool available);
     void openRegistration();
     void render(const AccountSessionSnapshot& account,
@@ -56,6 +56,7 @@ private:
     QLabel* m_registrationStatus = nullptr;
     QLabel* m_registrationServer = nullptr;
     QPushButton* m_registrationSubmit = nullptr;
+    QPushButton* m_connectionButton = nullptr;
     QPushButton* m_registrationButton = nullptr;
     QStackedWidget* m_stack;
     QLabel* m_serverLabel;

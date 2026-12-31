@@ -1,4 +1,5 @@
 #include "userdatabootstrap.h"
+#include "applicationpaths.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -207,8 +208,7 @@ bool removeInterruptedFiles(const QString& root, UserDataBootstrapResult* result
 UserDataPaths resolvePaths(const UserDataBootstrapOptions& options)
 {
     const QString applicationDirectory = normalizedAbsolutePath(options.applicationDirectory);
-    const bool portable = options.arguments.contains(QStringLiteral("--portable"))
-        || QFileInfo(QDir(applicationDirectory).filePath(QStringLiteral("portable.flag"))).isFile();
+    const bool portable = QtMusicPaths::isPortable(applicationDirectory, options.arguments);
 
     QString root = portable
         ? QDir(applicationDirectory).filePath(QStringLiteral("data"))
@@ -227,24 +227,23 @@ UserDataPaths resolvePaths(const UserDataBootstrapOptions& options)
     paths.recoveryDirectory = QDir(root).filePath(QStringLiteral("recovery"));
     paths.lockFilePath = QDir(root).filePath(QStringLiteral("bootstrap.lock"));
     paths.portable = portable;
+    paths.legacyDirectories.append(applicationDirectory);
+    if (!portable && !options.workingDirectory.isEmpty())
+        paths.legacyDirectories.append(normalizedAbsolutePath(options.workingDirectory));
+    paths.legacyDirectories.removeDuplicates();
     return paths;
 }
 
-QStringList discoverLegacyDatabases(const UserDataBootstrapOptions& options)
+QStringList discoverLegacyDatabases(const UserDataPaths& paths)
 {
     const QStringList names = {
         QStringLiteral("QtMusic.db"),
         QStringLiteral("favorites.db"),
         QStringLiteral("playlist_module.db")
     };
-    const QStringList roots = {
-        normalizedAbsolutePath(options.applicationDirectory),
-        normalizedAbsolutePath(options.workingDirectory)
-    };
-
     QStringList result;
     QSet<QString> seen;
-    for (const QString& root : roots)
+    for (const QString& root : paths.legacyDirectories)
     {
         for (const QString& name : names)
         {
@@ -602,6 +601,15 @@ bool inspectLegacyDatabase(const QString& sourcePath,
 }
 }
 
+QStringList UserDataPaths::legacyDatabaseCandidates(const QString& fileName) const
+{
+    QStringList candidates{QDir(databaseDirectory).filePath(fileName)};
+    for (const auto& dir : legacyDirectories)
+        candidates.append(QDir(dir).filePath(fileName));
+    candidates.removeDuplicates();
+    return candidates;
+}
+
 UserDataBootstrap::UserDataBootstrap() = default;
 
 UserDataBootstrap::~UserDataBootstrap() = default;
@@ -650,7 +658,7 @@ UserDataBootstrapResult UserDataBootstrap::prepare(const UserDataBootstrapOption
     }
 
     bool readOnlyRecovery = false;
-    const QStringList legacyDatabases = discoverLegacyDatabases(options);
+    const QStringList legacyDatabases = discoverLegacyDatabases(result.paths);
     for (const QString& databasePath : legacyDatabases)
     {
         if (!inspectLegacyDatabase(databasePath, result.paths, &result))

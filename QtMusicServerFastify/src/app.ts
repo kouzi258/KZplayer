@@ -1,3 +1,4 @@
+import { isLocalRequest } from './admin/adminAccess.js';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import Fastify from 'fastify';
@@ -127,6 +128,9 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   if (!initialCatalog) {
     app.log.warn({ status: catalog.status() }, 'initial media catalog scan failed; serving last snapshot');
   }
+  const refreshTimer = setInterval(() => void catalog.refreshIfStale(), config.catalogRescanSeconds*1000);
+  refreshTimer.unref();
+  app.addHook('onClose', async () => clearInterval(refreshTimer));
   const tagRepository = store instanceof MySqlStore
     ? new MySqlTagRepository(store.connectionPool())
     : new LegacyTagRepository(store);
@@ -181,6 +185,13 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
     await catalog.close();
     await devices.close();
   });
+  app.addHook('onRequest',async (req,reply)=>{
+    const route=req.routeOptions.url ?? '';
+    const adminOnly = route.startsWith('/v1/admin/') || route==='/v1/bootstrap/owner'
+      || (req.method==='POST' && route==='/tags') || route==='/media/:musicId/tags/:tagKey';
+    if (adminOnly && !isLocalRequest(req))
+      return reply.code(403).send({code:403,message:'local administration required',payload:{}});
+  });
   await app.register(cors, { origin: true });
   // Let the intake meter observe the first byte beyond the policy limit so it
   // can persist a precise upload_failed result instead of accepting truncation.
@@ -208,7 +219,7 @@ export async function buildApp(overrides: { transcodeAdapter?: TranscodeAdapter 
   await app.register(playlistRoutes);
 
   return {
-    app, config, identity, devices, pairing, representations, accounts, sessions,
+    app, config, identity, devices, pairing, representations, accounts, sessions, catalog,
     userSync, uploadIntake, uploadModeration, inbox, tagCatalog, trackTags,
     tagProposals, bootstrap
   };

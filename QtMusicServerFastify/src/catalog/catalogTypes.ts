@@ -54,3 +54,18 @@ export interface CatalogReconcileResult {
   removed: number;
   available: number;
 }
+
+export interface ScanProgress { inspected: number; hashed: number; reused: number; }
+export interface CatalogDelta {
+  observations: CatalogObservation[];
+  removed: string[];
+  stamps: Map<string,string>;
+}
+export interface CatalogStats {
+  revision: number;
+  total: number;
+  bytes: number;
+  artists: number;
+  albums: number;
+  formats: Array<{ quality: string; count: number; bytes: number }>;
+}

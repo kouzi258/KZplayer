@@ -29,10 +29,11 @@ private:
     }
     void updateInsets()
     {
-        const int edge = m_page->width() < 800 ? 20 : 36;
+        const bool compact = m_page->width() < 800;
+        const int edge = compact ? 18 : 32;
         const int horizontal = m_measure ? qMax(edge, (m_page->width() - m_measure) / 2) : edge;
-        m_page->layout()->setContentsMargins(horizontal, 28, horizontal, 24);
-        m_page->layout()->setSpacing(18);
+        m_page->layout()->setContentsMargins(horizontal, compact ? 12 : 16, horizontal, compact ? 14 : 20);
+        m_page->layout()->setSpacing(compact ? 12 : 16);
     }
     QWidget* m_page;
     int m_measure;

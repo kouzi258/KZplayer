@@ -331,6 +331,10 @@ void LanConnectionIntegrationTest::verifiesTrustedLanVerticalSlice()
     LanServerProcess server(m_nodeExecutable, m_serverRoot);
     QString error;
     QVERIFY2(server.start(dataRoot, &error), qPrintable(error));
+    int unsignedStatus = 0;
+    const auto anonymous = getUrl(server.adminUrl(), &unsignedStatus);
+    QCOMPARE(unsignedStatus, 403);
+    QVERIFY(!anonymous.contains("const csrf="));
 
     auto store = std::make_unique<EphemeralLanCredentialStore>();
     EphemeralLanCredentialStore* storeView = store.get();
@@ -350,12 +354,17 @@ void LanConnectionIntegrationTest::verifiesTrustedLanVerticalSlice()
     QVERIFY2(server.issuePairingCode(&pairingCode, &error),
              qPrintable(error));
     connections.pair(serverId, pairingCode, true);
+    connections.pair(serverId, pairingCode, true);
+    QCOMPARE(connections.pendingOperationCount(), 1);
     QVERIFY2(waitForState(connections, serverId,
                           LanConnectionState::Online),
              qPrintable(connections.statusMessage(serverId)));
     const LanRequestContext context =
         connections.requestContext(serverId);
     QVERIFY(context.isValid());
+    connections.addManualAddress(server.serverUrl().toString());
+    QCOMPARE(connections.candidates().size(), 1);
+    QCOMPARE(connections.state(serverId), LanConnectionState::Online);
 
     LanCatalogClient catalog(&connections);
     QSignalSpy snapshotSpy(&catalog,

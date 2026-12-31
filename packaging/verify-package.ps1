@@ -9,10 +9,10 @@ if ($manifest.schema -ne 1 -or $manifest.product -ne 'QtMusic' -or
     $manifest.configuration -ne 'Release' -or $manifest.architecture -ne 'x64') { throw 'Unsupported package manifest' }
 $kind = if ($manifest.PSObject.Properties.Name -contains 'packageKind') { $manifest.packageKind } else { 'full' }
 if ($kind -notin @('full', 'core', 'plugin')) { throw 'Unsupported package kind' }
-$knownPlugins = @('MusicAssistant', 'LanLibrary', 'Playlist', 'ThemeSwitcher', 'OnlineMusic', 'Upload', 'Mailbox', 'DesktopPet', 'Visualizer', 'Admin', 'DeepSeekVoice', 'MvPlayer') |
+$knownPlugins = @('MusicAssistant', 'LanLibrary', 'Playlist', 'ThemeSwitcher', 'OnlineMusic', 'Upload', 'Mailbox', 'DesktopPet', 'Visualizer', 'Admin', 'DeepSeekVoice', 'MvPlayer', 'PlaybackSpeed', 'SleepTimer', 'VolumeControl', 'PhoneLink', 'BoardLink') |
     ForEach-Object { "QtMusic${_}Plugin" }
 $declared = @($manifest.businessPlugins)
-$missingBasePlugins = @($knownPlugins | Where-Object { $_ -ne 'QtMusicDeepSeekVoicePlugin' -and $_ -notin $declared })
+$missingBasePlugins = @($knownPlugins | Where-Object { $_ -notin @('QtMusicDeepSeekVoicePlugin', 'QtMusicPlaybackSpeedPlugin', 'QtMusicSleepTimerPlugin', 'QtMusicVolumeControlPlugin', 'QtMusicPhoneLinkPlugin', 'QtMusicBoardLinkPlugin') -and $_ -notin $declared })
 if (@($declared | Where-Object { $_ -notin $knownPlugins }).Count -or
     @($declared | Select-Object -Unique).Count -ne $declared.Count) { throw 'Invalid businessPlugins declaration' }
 if (($kind -eq 'core' -and $declared.Count -ne 0) -or
@@ -44,8 +44,18 @@ $required = @('README.md', 'verify-package.ps1')
 if ($kind -ne 'plugin') {
 $required += @('QtMusic.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Network.dll', 'Qt6Sql.dll',
     'platforms/qwindows.dll', 'sqldrivers/qsqlite.dll', 'tls/qschannelbackend.dll', 'libvlc.dll', 'libvlccore.dll',
-    'mylog.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'ACCEPTANCE.md', 'config.example.ini')
-$required += @('imageformats/qgif.dll', 'imageformats/qwebp.dll')
+    'mylog.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'config.example.ini')
+if ($manifest.PSObject.Properties.Name -contains 'channel') {
+    if ($manifest.channel -eq 'Test') {
+        $required += @('ACCEPTANCE.md', 'portable.flag')
+    } elseif ($manifest.channel -ne 'Release' -or $seen['ACCEPTANCE.md'] -or $seen['portable.flag']) {
+        throw 'Invalid release contents or channel'
+    }
+}
+$required += @('imageformats/qgif.dll', 'imageformats/qwebp.dll', 'imageformats/qico.dll')
+if ('QtMusicBoardLinkPlugin' -in $declared) {
+    $required += @('Qt6SerialPort.dll', 'Qt6Multimedia.dll', 'docs/lingxi.md')
+}
 }
 foreach ($name in $declared) { $required += "app_plugins/$name.dll" }
 if ('QtMusicDesktopPetPlugin' -in $declared) {

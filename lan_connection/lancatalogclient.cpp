@@ -11,6 +11,7 @@
 #include <QNetworkRequest>
 #include <QPointer>
 #include <QUrlQuery>
+#include <utility>
 
 namespace
 {
@@ -62,9 +63,9 @@ bool integerValue(
         }
         return false;
     }
-    const double number = raw.toDouble();
-    const qint64 integer = static_cast<qint64>(number);
-    if (number != static_cast<double>(integer) || integer < minimum)
+    // Avoid rounding integer revisions through a double before paging.
+    const qint64 integer = raw.toInteger(-1);
+    if (integer < minimum)
     {
         if (errorMessage)
         {
@@ -95,11 +96,9 @@ bool decodeEntry(
     entry->coverUrl = object.value(QStringLiteral("cover_url")).toString();
     entry->lyricUrl = object.value(QStringLiteral("lyric_url")).toString();
     entry->quality = object.value(QStringLiteral("quality")).toString();
-    entry->durationMs = static_cast<qint64>(
-        object.value(QStringLiteral("duration_ms")).toDouble(
-            object.value(QStringLiteral("duration")).toDouble()));
-    entry->fileSize = static_cast<qint64>(
-        object.value(QStringLiteral("file_size")).toDouble(-1));
+    entry->durationMs = object.value(QStringLiteral("duration_ms")).toInteger(
+        object.value(QStringLiteral("duration")).toInteger());
+    entry->fileSize = object.value(QStringLiteral("file_size")).toInteger(-1);
     entry->contentType = object.value(QStringLiteral("content_type")).toString();
     entry->etag = object.value(QStringLiteral("etag")).toString();
     entry->lastModified = object.value(QStringLiteral("last_modified")).toString();
@@ -158,26 +157,25 @@ bool entriesStayOnServer(
 }
 }
 
-struct LanCatalogClient::SnapshotOperation
+struct LanCatalogClient::CatalogOperation
 {
     QString serverId;
     QString displayName;
     QUrl baseUrl;
     LanRequestContext context;
     int pageSize = 500;
+};
+
+struct LanCatalogClient::SnapshotOperation : CatalogOperation
+{
     qint64 offset = 0;
     qint64 revision = -1;
     qint64 total = -1;
     QList<RemoteCatalogEntry> entries;
 };
 
-struct LanCatalogClient::ChangesOperation
+struct LanCatalogClient::ChangesOperation : CatalogOperation
 {
-    QString serverId;
-    QString displayName;
-    QUrl baseUrl;
-    LanRequestContext context;
-    int pageSize = 500;
     qint64 baseRevision = 0;
     qint64 cursor = 0;
     QList<RemoteCatalogChange> changes;
@@ -192,6 +190,7 @@ LanCatalogClient::LanCatalogClient(
     , m_network(new QNetworkAccessManager(this))
     , m_protocolVersion(qMax(1, protocolVersion))
 {
+    m_network->setTransferTimeout(15000);
     qRegisterMetaType<RemoteCatalogSnapshot>();
     qRegisterMetaType<RemoteCatalogRevision>();
 }
@@ -251,12 +250,14 @@ int LanCatalogClient::pendingOperationCount() const
     return m_replies.size();
 }
 
-void LanCatalogClient::cancelPendingOperations()
+void LanCatalogClient::cancelPendingOperations(const QString& serverId)
 {
     if (m_cancelling) return;
     m_cancelling = true;
     QList<QPointer<QNetworkReply>> replies;
-    for (auto* reply : m_replies) {
+    for (auto it = m_replies.cbegin(); it != m_replies.cend(); ++it) {
+        if (!serverId.isEmpty() && it.value() != serverId) continue;
+        auto* reply = it.key();
         reply->setProperty("qtmusicCatalogCancelled", true);
         replies.append(reply);
     }
@@ -266,26 +267,65 @@ void LanCatalogClient::cancelPendingOperations()
     m_cancelling = false;
 }
 
+bool LanCatalogClient::prepareOperation(
+    CatalogOperation& operation, const QString& serverId, int pageSize)
+{
+    operation.serverId = serverId.trimmed();
+    operation.pageSize = qBound(1, pageSize, 5000);
+    QString error;
+    if (!resolveServer(operation.serverId, &operation.baseUrl, &operation.displayName, &error))
+    {
+        emit failed(operation.serverId, error);
+        return false;
+    }
+    operation.context = m_connectionService->requestContext(operation.serverId);
+    if (!operation.context.isValid() || operation.context.serverId != operation.serverId)
+    {
+        emit failed(operation.serverId, QStringLiteral("LAN 服务器尚未可信上线"));
+        return false;
+    }
+    return true;
+}
+
+void LanCatalogClient::requestPage(
+    const CatalogOperation& operation,
+    const QUrl& url,
+    std::function<void(const QByteArray&)> onPage)
+{
+    QNetworkRequest request(url);
+    PinnedRequestPolicy::applyHeaders(request, operation.context);
+    QNetworkReply* reply = m_network->get(request);
+    m_replies.insert(reply, operation.serverId);
+    PinnedRequestPolicy::attachTlsGuard(
+        reply, operation.context, this,
+        [reply](const QString& message) {
+            reply->setProperty("qtmusicTlsFailure", message);
+        });
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, serverId = operation.serverId, onPage = std::move(onPage)]() {
+        m_replies.remove(reply);
+        reply->deleteLater();
+        if (reply->property("qtmusicCatalogCancelled").toBool())
+        {
+            emit failed(serverId, tr("Catalog request cancelled."));
+            return;
+        }
+        const QString tlsFailure = reply->property("qtmusicTlsFailure").toString();
+        if (!tlsFailure.isEmpty() || reply->error() != QNetworkReply::NoError)
+        {
+            emit failed(serverId, tlsFailure.isEmpty() ? reply->errorString() : tlsFailure);
+            return;
+        }
+        onPage(reply->readAll());
+    });
+}
+
 void LanCatalogClient::fetchSnapshot(const QString& serverId, int pageSize)
 {
     if (m_cancelling) return;
     auto operation = QSharedPointer<SnapshotOperation>::create();
-    operation->serverId = serverId.trimmed();
-    operation->pageSize = qBound(1, pageSize, 5000);
-    QString error;
-    if (!resolveServer(operation->serverId, &operation->baseUrl,
-                       &operation->displayName, &error))
-    {
-        emit failed(operation->serverId, error);
+    if (!prepareOperation(*operation, serverId, pageSize))
         return;
-    }
-    operation->context = m_connectionService->requestContext(operation->serverId);
-    if (!operation->context.isValid()
-        || operation->context.serverId != operation->serverId)
-    {
-        emit failed(operation->serverId, QStringLiteral("LAN 服务器尚未可信上线"));
-        return;
-    }
     requestSnapshotPage(operation);
 }
 
@@ -297,41 +337,14 @@ void LanCatalogClient::requestSnapshotPage(
     query.addQueryItem(QStringLiteral("limit"), QString::number(operation->pageSize));
     query.addQueryItem(QStringLiteral("offset"), QString::number(operation->offset));
     url.setQuery(query);
-    QNetworkRequest request(url);
-    PinnedRequestPolicy::applyHeaders(request, operation->context);
-    QNetworkReply* reply = m_network->get(request);
-    m_replies.insert(reply);
-    PinnedRequestPolicy::attachTlsGuard(
-        reply, operation->context, this,
-        [reply](const QString& message) {
-            reply->setProperty("qtmusicTlsFailure", message);
-        });
-    connect(reply, &QNetworkReply::finished, this,
-            [this, reply, operation]() {
-        m_replies.remove(reply);
-        if (reply->property("qtmusicCatalogCancelled").toBool()) {
-            reply->deleteLater();
-            emit failed(operation->serverId, tr("Catalog request cancelled."));
-            return;
-        }
-        const QString tlsFailure = reply->property("qtmusicTlsFailure").toString();
-        if (!tlsFailure.isEmpty()
-            || reply->error() != QNetworkReply::NoError)
-        {
-            emit failed(operation->serverId,
-                        tlsFailure.isEmpty() ? reply->errorString() : tlsFailure);
-            reply->deleteLater();
-            return;
-        }
+    requestPage(*operation, url, [this, operation](const QByteArray& body) {
         LanCatalogSnapshotPage page;
         QString error;
-        if (!decodeSnapshotPage(reply->readAll(), &page, &error))
+        if (!decodeSnapshotPage(body, &page, &error))
         {
             emit failed(operation->serverId, error);
-            reply->deleteLater();
             return;
         }
-        reply->deleteLater();
         if (!entriesStayOnServer(page.entries, operation->baseUrl))
         {
             emit failed(operation->serverId,
@@ -386,24 +399,10 @@ void LanCatalogClient::fetchChanges(
         return;
     }
     auto operation = QSharedPointer<ChangesOperation>::create();
-    operation->serverId = serverId.trimmed();
-    operation->pageSize = qBound(1, pageSize, 5000);
+    if (!prepareOperation(*operation, serverId, pageSize))
+        return;
     operation->baseRevision = sinceRevision;
     operation->cursor = sinceRevision;
-    QString error;
-    if (!resolveServer(operation->serverId, &operation->baseUrl,
-                       &operation->displayName, &error))
-    {
-        emit failed(operation->serverId, error);
-        return;
-    }
-    operation->context = m_connectionService->requestContext(operation->serverId);
-    if (!operation->context.isValid()
-        || operation->context.serverId != operation->serverId)
-    {
-        emit failed(operation->serverId, QStringLiteral("LAN 服务器尚未可信上线"));
-        return;
-    }
     requestChangesPage(operation);
 }
 
@@ -415,41 +414,14 @@ void LanCatalogClient::requestChangesPage(
     query.addQueryItem(QStringLiteral("since"), QString::number(operation->cursor));
     query.addQueryItem(QStringLiteral("limit"), QString::number(operation->pageSize));
     url.setQuery(query);
-    QNetworkRequest request(url);
-    PinnedRequestPolicy::applyHeaders(request, operation->context);
-    QNetworkReply* reply = m_network->get(request);
-    m_replies.insert(reply);
-    PinnedRequestPolicy::attachTlsGuard(
-        reply, operation->context, this,
-        [reply](const QString& message) {
-            reply->setProperty("qtmusicTlsFailure", message);
-        });
-    connect(reply, &QNetworkReply::finished, this,
-            [this, reply, operation]() {
-        m_replies.remove(reply);
-        if (reply->property("qtmusicCatalogCancelled").toBool()) {
-            reply->deleteLater();
-            emit failed(operation->serverId, tr("Catalog request cancelled."));
-            return;
-        }
-        const QString tlsFailure = reply->property("qtmusicTlsFailure").toString();
-        if (!tlsFailure.isEmpty()
-            || reply->error() != QNetworkReply::NoError)
-        {
-            emit failed(operation->serverId,
-                        tlsFailure.isEmpty() ? reply->errorString() : tlsFailure);
-            reply->deleteLater();
-            return;
-        }
+    requestPage(*operation, url, [this, operation](const QByteArray& body) {
         LanCatalogChangesPage page;
         QString error;
-        if (!decodeChangesPage(reply->readAll(), &page, &error))
+        if (!decodeChangesPage(body, &page, &error))
         {
             emit failed(operation->serverId, error);
-            reply->deleteLater();
             return;
         }
-        reply->deleteLater();
         if (page.fromRevision != operation->cursor
             || page.toRevision < page.fromRevision
             || page.currentRevision < page.toRevision

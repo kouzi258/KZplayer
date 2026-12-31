@@ -26,7 +26,7 @@ ScrollView {
         width: Math.min(page.availableWidth, 640)
         x: (page.availableWidth - width) / 2
         spacing: 18
-        Label { text: "连接你的音乐"; font.pixelSize: 28; Layout.fillWidth: true; wrapMode: Text.Wrap }
+        PageHeading { text: "音乐服务器"; Layout.fillWidth: true; wrapMode: Text.Wrap }
         Label {
             text: "添加自己的音乐服务器，绑定这台设备后即可注册或登录账户。"
             color: page.colors.textSecondary

@@ -1,75 +1,119 @@
 #include "musiccommandcatalog.h"
+#include <QFile>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QSet>
+#include <cmath>
 
-namespace {
-QJsonObject textField(int maximum = 256) { return {{"type", "string"}, {"minLength", 1}, {"maxLength", maximum}}; }
-QJsonObject integerField(int minimum, int maximum) { return {{"type", "integer"}, {"minimum", minimum}, {"maximum", maximum}}; }
+QJsonArray readToolDefinitions(QByteArray text)
+{
+    if (text.size() > 256 * 1024) return {};
+    text.replace("\r\n", "\n");
+    const QByteArray marker = "```qtmusic-tools\n";
+    const auto begin = text.indexOf(marker);
+    if (begin < 0 || (begin && text[begin - 1] != '\n')) return {};
+    const auto end = text.indexOf("\n```", begin + marker.size());
+    if (end < 0) return {};
+    return QJsonDocument::fromJson(text.mid(begin + marker.size(), end - begin - marker.size())).array();
 }
+
+bool validPluginToolSchema(const QJsonObject& schema)
+{
+    if (schema.value("type") != "object" || !schema.value("properties").isObject()
+        || schema.value("additionalProperties") != false || !schema.value("required").isArray()) return false;
+    const auto properties = schema.value("properties").toObject();
+    for (const auto& key : schema.value("required").toArray())
+        if (!key.isString() || !properties.contains(key.toString())) return false;
+    for (const auto& value : properties) {
+        const auto rule = value.toObject();
+        const auto type = rule.value("type").toString();
+        if (type != "string" && type != "boolean" && type != "integer" && type != "number") return false;
+    }
+    return true;
+}
+
+// Check both static arguments and captured fields when a plugin is registered.
+// Dynamic values are checked again against the full schema at invocation.
+bool validPluginToolRules(const QJsonObject& tool)
+{
+    const auto schema = tool.value("parameters").toObject();
+    const auto properties = schema.value("properties").toObject();
+    const auto name = tool.value("name").toString();
+    const auto prefix = tool.value("localPrefix").toString();
+    if (tool.contains("localPrefix") && (!tool.value("localPrefix").isString()
+        || !QRegularExpression(prefix).isValid() || QRegularExpression(prefix).captureCount() != 0))
+        return false;
+    for (const auto key : {"intents", "direct"}) {
+        if (!tool.contains(key)) continue;
+        const auto rules = tool.value(key).toArray();
+        if (rules.isEmpty() || rules.size() > 128) return false;
+        for (const auto& value : rules) {
+            const auto rule = value.toObject();
+            const auto pattern = rule.value("match").toString();
+            if (pattern.isEmpty() || pattern.size() + prefix.size() > 480) return false;
+            const QRegularExpression re(pattern);
+            if (!re.isValid() || re.match(QString()).hasMatch()) return false;
+            if (rule.contains("arguments") && !rule.value("arguments").isObject()) return false;
+            const auto constants = rule.value("arguments").toObject();
+            QSet<QString> captured;
+            for (const auto field : {"integer", "duration", "clock", "text", "title"}) {
+                if (!rule.contains(field)) continue;
+                const auto target = rule.value(field).toString();
+                const auto type = properties.value(target).toObject().value("type").toString();
+                const bool title = qstrcmp(field, "title") == 0;
+                const bool text = title || qstrcmp(field, "text") == 0;
+                if (target.isEmpty() || constants.contains(target) || captured.contains(target)
+                    || type != (text ? "string" : "integer") || re.captureCount() < (title ? 2 : 1)
+                    || (!title && !captured.isEmpty())
+                    || (title && !rule.contains("duration") && !rule.contains("clock"))) return false;
+                captured.insert(target);
+            }
+            if (rule.contains("negative") && (!rule.value("negative").isBool()
+                || (!rule.contains("integer") && !rule.contains("duration")))) return false;
+            if (qstrcmp(key, "intents") == 0 && (rule.contains("clock") || rule.contains("duration"))
+                && !tool.value("localOnly").toBool()) return false;
+            QJsonArray required;
+            for (const auto& field : schema.value("required").toArray())
+                if (!captured.contains(field.toString())) required.append(field);
+            auto fixedSchema = schema;
+            fixedSchema.insert("required", required);
+            const QJsonObject fixed{{"name", name}, {"parameters", fixedSchema}};
+            if (!validateMusicCommand(name, constants, {fixed}).isEmpty()) return false;
+        }
+    }
+    return true;
+}
+
+static QJsonArray bundledDefinitions(const QString& resource)
+{
+    Q_INIT_RESOURCE(toolreadmes);
+    QFile file(resource);
+    return file.open(QIODevice::ReadOnly) ? readToolDefinitions(file.readAll()) : QJsonArray{};
+}
+
 QJsonArray musicCommandCatalog(bool includeTools, bool includeVideo)
 {
+    static const auto host = bundledDefinitions(QStringLiteral(":/qtmusic/tools/host"));
+    static const auto bindings = bundledDefinitions(QStringLiteral(":/qtmusic/tools/volume"));
+    static const auto video = bundledDefinitions(QStringLiteral(":/qtmusic/tools/video"));
     QJsonArray commands;
-    const auto add = [&](QString name, QString description, QJsonObject properties = {},
-                         QJsonArray required = {}, bool readOnly = true) {
-        commands.append(QJsonObject{{"name",name}, {"description",description}, {"readOnly",readOnly},
-            {"parameters",QJsonObject{{"type","object"},{"properties",properties},
-                {"required",required},{"additionalProperties",false}}}});
-    };
-    add("help", QStringLiteral("列出当前可用命令"));
-    add("status", QStringLiteral("读取播放器当前状态"));
-    if (includeVideo) {
-        add("video.status", QStringLiteral("读取 MV 视频播放器的实际状态，与音乐播放器状态独立；不返回文件路径或播放链接。"));
-        add("video.play", QStringLiteral("播放用户本轮明确提供的视频直链或本地文件路径；原样使用 source，不能猜测地址或按视频标题搜索。没提供路径/链接时询问用户，或按用户要求用 video.open 选本地文件。"),
-            {{"source", textField(4096)}}, {"source"}, false);
-        add("video.open", QStringLiteral("打开 MV 播放器的本地视频文件选择框，等待用户选文件。返回打开选择框并不代表视频已播放。"), {}, {}, false);
-        add("video.pause", QStringLiteral("暂停当前视频，不操作音乐播放队列。"), {}, {}, false);
-        add("video.resume", QStringLiteral("继续当前视频；没有已打开视频时需要用户提供来源。"), {}, {}, false);
-        add("video.stop", QStringLiteral("停止当前视频，不操作音乐播放队列。"), {}, {}, false);
+    for (const auto& item : host) {
+        const auto name = item.toObject().value("name").toString();
+        if (includeTools || name == "help" || name == "status") commands.append(item);
     }
-    if (!includeTools) return commands;
-    const QJsonObject source{{"type","string"},{"enum",QJsonArray{"local","server"}}};
-    const QJsonObject server{{"type","string"},{"enum",QJsonArray{"server"}}};
-    add("search", QStringLiteral("按标题、作者、专辑搜索本地或已配对音乐馆"),
-        {{"source",source},{"query",textField()},{"limit",integerField(1,50)},{"offset",integerField(0,10000)}}, {"source","query"});
-    add("tags.search", QStringLiteral("查询音乐馆已审核标准标签"),
-        {{"source",server},{"query",textField()},{"limit",integerField(1,50)},{"offset",integerField(0,10000)}}, {"query"});
-    add("tags.tracks", QStringLiteral("按一个真实标签检索音乐馆歌曲"),
-        {{"source",server},{"tagRef",textField()},{"limit",integerField(1,50)},{"offset",integerField(0,10000)}}, {"tagRef"});
-    add("track.get", QStringLiteral("读取已返回歌曲的元数据"), {{"trackRef",textField()}}, {"trackRef"});
-    add("tracks.select", QStringLiteral("收集一个标签、专辑或歌手的全部歌曲，宿主自动分页并按字段精确匹配，返回 selectionRef 和数量，不播放。最多1000首；专辑可用 artist 限定同名专辑。标签仅支持 server，先 tags.search 取得 tagRef。"),
-        {{"source",source},{"kind",QJsonObject{{"type","string"},{"enum",QJsonArray{"tag","album","artist"}}}},
-         {"query",textField()},{"tagRef",textField()},{"artist",textField()}}, {"source","kind"});
-    add("play", QStringLiteral("播放 trackRef 或 playlistRef，必须且只能指定一个"),
-        {{"trackRef",textField()},{"playlistRef",textField()}}, {}, false);
-    add("pause", QStringLiteral("暂停播放"), {}, {}, false);
-    add("resume", QStringLiteral("继续播放"), {}, {}, false);
-    add("stop", QStringLiteral("停止播放"), {}, {}, false);
-    add("next", QStringLiteral("切换到当前队列的下一首，并等待播放器确认开始播放。"), {}, {}, false);
-    add("previous", QStringLiteral("切换到当前队列的上一首，并等待播放器确认开始播放。"), {}, {}, false);
-    add("volume.set", QStringLiteral("将音乐音量设为 0 到 100；用户说调大或调小时先用 status 读取当前音量，再小幅调整。返回实际音量，不控制视频音量。"),
-        {{"value", integerField(0, 100)}}, {"value"}, false);
-    add("mute.set", QStringLiteral("设置音乐静音；muted=true 静音，false 恢复声音。"),
-        {{"muted", QJsonObject{{"type", "boolean"}}}}, {"muted"}, false);
-    add("mode.set", QStringLiteral("设置播放顺序：loop 列表循环、random 随机播放、repeat-one 单曲循环。"),
-        {{"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"loop", "random", "repeat-one"}}}}}, {"mode"}, false);
-    add("app.open", QStringLiteral("打开软件页面：settings 总设置，server 服务器，assistant 音乐助手，downloads 下载管理，plugins 插件管理。页面不可用时报告失败，不开启插件或更改连接。"),
-        {{"page", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"settings", "server", "assistant", "downloads", "plugins"}}}}}, {"page"}, false);
-    add("server.status", QStringLiteral("读取音乐馆连接状态、同步状态和曲目数量，不返回地址、凭据或证书。"));
-    add("playlist.list", QStringLiteral("列出当前账户可访问的歌单"),
-        {{"limit",integerField(1,50)},{"offset",integerField(0,10000)}});
-    add("playlist.get", QStringLiteral("查询歌单内容"),
-        {{"playlistRef",textField()},{"limit",integerField(1,50)},{"offset",integerField(0,10000)}}, {"playlistRef"});
-    add("playlist.create", QStringLiteral("创建命名歌单；可传 selectionRef 在同一事务中加入整批歌曲。默认封面为内置 bg.png，无需传封面。持久化请求去重，不播放。"),
-        {{"name",textField(128)},{"description",QJsonObject{{"type","string"},{"maxLength",1024}}},
-         {"selectionRef",textField()}}, {"name"}, false);
-    add("playlist.addselection", QStringLiteral("把 tracks.select 返回的全部歌曲一次加入已有歌单，自动去重，返回 added/skipped/failed 数量，不改变名称或封面，不播放。"),
-        {{"playlistRef",textField()},{"selectionRef",textField()}}, {"playlistRef","selectionRef"}, false);
-    add("playlist.add", QStringLiteral("批量加歌并逐项报告 added/skipped/failed"),
-        {{"playlistRef",textField()},{"trackRefs",QJsonObject{{"type","array"},{"minItems",1},{"maxItems",50},{"items",textField()}}}}, {"playlistRef","trackRefs"}, false);
+    if (includeTools) for (const auto& item : bindings) commands.append(item);
+    if (includeVideo) for (const auto& item : video) commands.append(item);
     return commands;
 }
+
 QString validateMusicCommand(const QString& command, const QJsonObject& arguments)
 {
+    return validateMusicCommand(command, arguments, musicCommandCatalog(true, true));
+}
+QString validateMusicCommand(const QString& command, const QJsonObject& arguments, const QJsonArray& catalog)
+{
     QJsonObject schema;
-    for (const auto& value : musicCommandCatalog(true, true))
+    for (const auto& value : catalog)
         if (value.toObject().value("name").toString() == command) schema = value.toObject().value("parameters").toObject();
     if (schema.isEmpty()) return "UNKNOWN_COMMAND";
     const auto properties = schema.value("properties").toObject();
@@ -79,11 +123,14 @@ QString validateMusicCommand(const QString& command, const QJsonObject& argument
         if (!properties.contains(it.key())) return "INVALID_ARGUMENTS";
         const auto rule = properties.value(it.key()).toObject();
         const auto type = rule.value("type").toString();
+        if (type == "number" && (!it->isDouble() || !std::isfinite(it->toDouble())
+            || (rule.contains("minimum") && it->toDouble() < rule.value("minimum").toDouble())
+            || (rule.contains("maximum") && it->toDouble() > rule.value("maximum").toDouble()))) return "INVALID_ARGUMENTS";
         if (type == "string" && (!it->isString() || it->toString().size() > rule.value("maxLength").toInt(256)
             || it->toString().trimmed().size() < rule.value("minLength").toInt())) return "INVALID_ARGUMENTS";
         if (rule.contains("enum") && !rule.value("enum").toArray().contains(*it)) return "INVALID_ARGUMENTS";
         if (type == "integer" && (!it->isDouble() || it->toDouble() != it->toInt(-1)
-            || it->toInt() < rule.value("minimum").toInt() || it->toInt() > rule.value("maximum").toInt())) return "INVALID_ARGUMENTS";
+            || (rule.contains("minimum") && it->toInt() < rule.value("minimum").toInt()) || (rule.contains("maximum") && it->toInt() > rule.value("maximum").toInt()))) return "INVALID_ARGUMENTS";
         if (type == "boolean" && !it->isBool()) return "INVALID_ARGUMENTS";
         if (type == "array") {
             if (!it->isArray() || it->toArray().size() < 1 || it->toArray().size() > 50) return "INVALID_ARGUMENTS";
@@ -91,7 +138,8 @@ QString validateMusicCommand(const QString& command, const QJsonObject& argument
                 if (!item.isString() || item.toString().trimmed().isEmpty() || item.toString().size() > 256) return "INVALID_ARGUMENTS";
         }
     }
-    if (command == "play" && arguments.contains("trackRef") == arguments.contains("playlistRef")) return "INVALID_ARGUMENTS";
+    if (command == "play" && arguments.size() != 1) return "INVALID_ARGUMENTS";
+    if (command == "seek" && arguments.size() != 1) return "INVALID_ARGUMENTS";
     if (command == "tracks.select") {
         const bool tag = arguments.value("kind") == "tag";
         if (tag && (arguments.value("source") != "server" || !arguments.contains("tagRef") || arguments.contains("query") || arguments.contains("artist"))) return "INVALID_ARGUMENTS";
@@ -102,6 +150,28 @@ QString validateMusicCommand(const QString& command, const QJsonObject& argument
 }
 QString musicCommandErrorText(const QString& code)
 {
+    if (code == "THEME_UNAVAILABLE") return QStringLiteral("未能切换到指定主题，请先查看可用主题。");
+    if (code == "NO_BOUND_VIDEO") return QStringLiteral("没有找到这首歌可播放的 MV，请先在 MV 页面检查绑定。");
+    if (code == "TIMER_PLAYLIST_UNRESOLVED") return QStringLiteral("没有匹配到唯一的歌单，请核对歌单名。原定时保持不变。");
+    if (code == "TIMER_BUSY") return QStringLiteral("正在处理另一个定时任务，请稍后重试。");
+    if (code == "SEEK_OUT_OF_RANGE") return QStringLiteral("这个时间超出了歌曲长度，进度没有改变。");
+    if (code == "SEEK_UNAVAILABLE") return QStringLiteral("当前音源还不能跳转，请稍后再试。");
+    if (code == "QUEUE_OUT_OF_RANGE") return QStringLiteral("播放队列中没有这个序号。可以先说“看看播放队列”。");
+    if (code == "FAVORITE_FAILED") return QStringLiteral("收藏状态未保存，请检查歌曲是否已入库，或稍后再试。");
+    if (code == "BOARD_OFFLINE") return QStringLiteral("灵犀音箱未连接。请检查 USB2 串口和板子电源。");
+    if (code == "BOARD_TIMEOUT" || code == "BOARD_BUSY") return QStringLiteral("还没有收到音箱确认，请先查一下灵犀音箱状态。");
+    if (code == "BOARD_MISSING") return QStringLiteral("另一端没有这首本地歌曲，已保留原端播放。请先同步歌单。");
+    if (code == "BOARD_NO_SONG") return QStringLiteral("请先在电脑上播放一首已同步到音箱的本地歌曲。");
+    if (code == "BOARD_SONG_MISSING") return QStringLiteral("音箱当前曲库没有匹配的歌。可以问我“音箱里有哪些歌”。");
+    if (code == "BOARD_AMBIGUOUS") return QStringLiteral("音箱里有多首匹配的歌曲。请再说一次完整歌名，或指定第几首。");
+    if (code == "BOARD_READING") return QStringLiteral("音箱还在读取曲库，等曲目加载完再按歌名点播。");
+    if (code == "BOARD_CHANGED") return QStringLiteral("电脑已经切歌，本次接力已取消。");
+    if (code == "BOARD_NO_MEDIA") return QStringLiteral("此音源没有可播放的歌单，请检查 TF 卡或切回板载曲库。");
+    if (code == "BOARD_LOCAL_ONLY") return QStringLiteral("请先把灵犀音箱切回独立播放模式。");
+    if (code == "BOARD_RANGE") return QStringLiteral("这个数值超出范围，请检查歌曲编号、进度或音量。");
+    if (code.startsWith("BOARD_")) return QStringLiteral("灵犀音箱没有完成操作，请检查设备状态。");
+    if (code == "PLUGIN_TOOL_UNAVAILABLE") return QStringLiteral("插件工具已停用或已更新，请重新发起请求。");
+    if (code == "RATE_UNAVAILABLE") return QStringLiteral("当前音源无法修改播放速度。");
     if (code == "PAGE_UNAVAILABLE") return QStringLiteral("该页面暂不可用，请打开设置或插件管理检查对应功能。");
     if (code == "USER_INTENT_REQUIRED") return QStringLiteral("本轮没有明确授权这项操作，请直接说明要执行的控制。");
     if (code == "CONTROL_ARGUMENT_NOT_AUTHORIZED") return QStringLiteral("命令参数与本轮要求不符。请明确目标页面、音量数值、静音或循环模式；小幅调整音量需先查询当前状态。");

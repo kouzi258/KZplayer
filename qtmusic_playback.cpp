@@ -23,7 +23,7 @@
 #include <QImage>
 #include <QPixmap>
 #include <QPoint>
-#include <QMessageBox>
+#include "widgets/musicfeedback.h"
 #include <QUrl>
 #include <QVariant>
 
@@ -33,6 +33,13 @@ using namespace QtMusicInternal;
 
 namespace
 {
+double activePlaybackRate(PlaybackCoordinator* coordinator)
+{
+    const auto* rate = coordinator
+        ? qobject_cast<IPlaybackRate*>(coordinator->playbackBackend()) : nullptr;
+    return rate ? rate->playbackRate() : 1.;
+}
+
 QString playbackTimeText(qint64 milliseconds)
 {
     const qint64 normalized = qMax<qint64>(0, milliseconds);
@@ -72,15 +79,7 @@ void QtMusic::initPlayer()
                 &AudioOutputController::audioOutputAttentionRequired,
                 this,
                 [this](const QString& message) {
-            auto* prompt = new QMessageBox(
-                QMessageBox::Warning,
-                QStringLiteral("音频输出设备已断开"),
-                message,
-                QMessageBox::Ok,
-                this);
-            prompt->setAttribute(Qt::WA_DeleteOnClose);
-            prompt->setModal(false);
-            prompt->show();
+            MusicFeedback::notify(this, tr("音频输出设备已断开"), message, MusicFeedback::Tone::Warning);
         });
         volumeTool->setAudioOutputService(audioOutputController);
         audioOutputController->initialize();
@@ -135,7 +134,7 @@ void QtMusic::initPlayer()
         if (dialog.exec() != QDialog::Accepted) return;
         QString error;
         if (!playbackSessionRuntime->setPreferences(dialog.preferences(), &error))
-            QMessageBox::warning(this, QStringLiteral("无法保存播放偏好"), error);
+            MusicFeedback::warning(this, QStringLiteral("无法保存播放偏好"), error);
     });
     connect(audioAnalysisRuntime->bus(),
             &AudioAnalysis::AudioAnalysisBus::frameReady,
@@ -193,6 +192,10 @@ void QtMusic::initImmersivePlaybackPage()
             playbackCoordinator,
             &PlaybackCoordinator::seekTo);
     connect(immersivePlaybackPage,
+            &ImmersivePlaybackPage::timedLineReached,
+            this,
+            &QtMusic::updateImmersiveLyrics);
+    connect(immersivePlaybackPage,
             &ImmersivePlaybackPage::seekPreviewRequested,
             playbackCoordinator,
             &PlaybackCoordinator::previewSeekRatio);
@@ -221,7 +224,7 @@ void QtMusic::showImmersivePlaybackPage()
 
     const PlaybackSnapshot snapshot =
         playbackCoordinator->snapshot();
-    immersivePlaybackPage->renderPlayback(snapshot);
+    immersivePlaybackPage->renderPlayback(snapshot, activePlaybackRate(playbackCoordinator));
     immersivePlaybackPage->renderQueue(
         playbackCoordinator->queueSnapshot());
     updateImmersiveLyrics(snapshot.positionMs);
@@ -261,16 +264,23 @@ void QtMusic::updateImmersiveLyrics(qint64 positionMs)
     if (lyrics.hasLyrics)
     {
         lyrics.currentTimeMs = lyricsTimeline.timeAt(currentIndex);
-        lyrics.previousLines = {lyricsTimeline.lineAt(currentIndex - 2),
+        lyrics.previousLines = {lyricsTimeline.lineAt(currentIndex - 3),
+                                lyricsTimeline.lineAt(currentIndex - 2),
                                 lyricsTimeline.lineAt(currentIndex - 1)};
         lyrics.currentLine = lyricsTimeline.lineAt(currentIndex);
+        lyrics.words = lyricsTimeline.wordsAt(currentIndex);
+        lyrics.hasWordTiming = lyricsTimeline.hasWordTiming();
+        lyrics.nextTimed = !lyricsTimeline.wordsAt(currentIndex + 1).isEmpty();
         lyrics.nextLines = {lyricsTimeline.lineAt(currentIndex + 1),
-                            lyricsTimeline.lineAt(currentIndex + 2)};
-        lyrics.lineTimes = {lyricsTimeline.timeAt(currentIndex - 2),
+                            lyricsTimeline.lineAt(currentIndex + 2),
+                            lyricsTimeline.lineAt(currentIndex + 3)};
+        lyrics.lineTimes = {lyricsTimeline.timeAt(currentIndex - 3),
+                            lyricsTimeline.timeAt(currentIndex - 2),
                             lyricsTimeline.timeAt(currentIndex - 1),
                             lyricsTimeline.timeAt(currentIndex),
                             lyricsTimeline.timeAt(currentIndex + 1),
-                            lyricsTimeline.timeAt(currentIndex + 2)};
+                            lyricsTimeline.timeAt(currentIndex + 2),
+                            lyricsTimeline.timeAt(currentIndex + 3)};
     }
     immersivePlaybackPage->renderLyrics(lyrics);
 }
@@ -435,7 +445,7 @@ void QtMusic::onPlaylistPlayRequested(const QList<PlaylistSong>& songs, int inde
     {
         PlaybackQueueItem item = PlaybackQueueMapper::fromPlaylistSong(song);
         const QUrl songUrl = QUrl::fromEncoded(song.sourceUrl.toUtf8());
-        for (Music& localMusic : musicList)
+        for (const Music& localMusic : musicList)
         {
             if ((!song.musicId.isEmpty()
                  && localMusic.getMusicId() == song.musicId)
@@ -492,7 +502,7 @@ void QtMusic::onPlaybackSnapshotChanged(
     }
     if (immersivePlaybackPage)
     {
-        immersivePlaybackPage->renderPlayback(snapshot);
+        immersivePlaybackPage->renderPlayback(snapshot, activePlaybackRate(playbackCoordinator));
     }
 
     ui->play->setIconStem(
@@ -564,24 +574,21 @@ void QtMusic::onPlaybackCurrentItemChanged(
     lyricsTimeline.clear();
 
     const QString fallbackCover = QStringLiteral(":/images/rec/001.png");
-    QPixmap cover(fallbackCover);
+    QPixmap albumArt;
     if (!item.coverUrl.isEmpty())
     {
         const QUrl coverUrl(item.coverUrl);
         const QString coverPath = coverUrl.isLocalFile()
             ? coverUrl.toLocalFile()
             : item.coverUrl;
-        const QPixmap providedCover(coverPath);
-        if (!providedCover.isNull())
-        {
-            cover = providedCover;
-        }
+        if (coverPath != fallbackCover) albumArt.load(coverPath);
     }
+    const QPixmap cover = albumArt.isNull() ? QPixmap(fallbackCover) : albumArt;
     ui->musicCover->setPixmap(cover);
     ui->musicCover->setScaledContents(true);
     if (immersivePlaybackPage)
     {
-        immersivePlaybackPage->setCoverPixmap(cover);
+        immersivePlaybackPage->setCoverPixmap(albumArt);
     }
     if (currentPage)
     {
@@ -634,10 +641,9 @@ void QtMusic::onPlaybackCurrentItemChanged(
                                ui->recentPage);
     }
 
-    const QString lrcPath = LyricsTimeline::findLocalFile(
+    lyricsTimeline.loadForTrack(
         item.url.isLocalFile() ? item.url.toLocalFile() : QString(),
         item.lyricUrl, item.title, item.artist);
-    if (!lrcPath.isEmpty()) lyricsTimeline.parseFile(lrcPath);
     updateImmersiveLyrics(0);
 }
 

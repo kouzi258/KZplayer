@@ -5,7 +5,10 @@
 
 #include <QIcon>
 
+class HomeButtonMotion;
 class QEnterEvent;
+class QFocusEvent;
+class QHideEvent;
 class QMouseEvent;
 class QPaintEvent;
 class QPropertyAnimation;
@@ -49,6 +52,9 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    void focusInEvent(QFocusEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
 
 private:
@@ -56,8 +62,10 @@ private:
 
 private:
     QIcon m_icon;
+    bool m_hasReactionIcons = false;
     QString m_iconStem;
     QString m_text;
+    HomeButtonMotion* m_motion;
     QPropertyAnimation* m_hoverAnimation;
     QPropertyAnimation* m_activeAnimation;
     int m_pageId = -1;

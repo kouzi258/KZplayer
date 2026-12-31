@@ -6,7 +6,8 @@ export interface RepresentationRepository {
   artifact(key: string): RepresentationArtifact | null;
   saveArtifact(artifact: RepresentationArtifact): void;
   touchArtifact(key: string, now: number): void;
-  listArtifacts(): RepresentationArtifact[];
+  summary(): {count:number; bytes:number; pinned:number};
+  listArtifacts(limit?:number,offset?:number): RepresentationArtifact[];
   removeArtifact(key: string): void;
   setPinned(key: string, pinned: boolean): boolean;
   job(key: string): RepresentationJob | null;

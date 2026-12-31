@@ -1,6 +1,7 @@
 #pragma once
 
 #include "interface/IBasePlugin.h"
+#include "interface/IPluginMusicTools.h"
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
 #include "interface/IPluginLifecycleParticipant.h"
@@ -9,12 +10,12 @@
 class QLabel;
 class VisualizerWidget;
 
-class VisualizerPlugin final : public QObject, public IBasePlugin, public IPluginWidget,
+class VisualizerPlugin final : public QObject, public IBasePlugin, public IPluginWidget, public IPluginMusicTools,
                                public IPluginWidgetPresentation, public IPluginLifecycleParticipant
 {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID IBASEPLUGIN_IID FILE "visualizerplugin.json")
-    Q_INTERFACES(IBasePlugin IPluginWidget IPluginWidgetPresentation IPluginLifecycleParticipant)
+    Q_INTERFACES(IBasePlugin IPluginWidget IPluginWidgetPresentation IPluginLifecycleParticipant IPluginMusicTools)
 public:
     explicit VisualizerPlugin(QObject* parent = nullptr);
     ~VisualizerPlugin() override;
@@ -35,10 +36,12 @@ public:
     bool startPlugin() override;
     bool stopPlugin() override;
     void cleanup() override;
+    QByteArray toolReadme() const override;
+    QJsonObject invokeTool(const QString&, const QJsonObject&, QString*) override;
     QWidget* widget() const override;
     QString widgetTitle() const override { return name(); }
     QIcon widgetIcon() const override;
-    QString widgetIconStem() const override { return QStringLiteral("music"); }
+    QString widgetIconStem() const override { return QStringLiteral("spectrum"); }
     bool canHotReload() const override { return true; }
     bool beginQuiesce(const QDeadlineTimer&) override;
     int pendingOperationCount() const override { return 0; }

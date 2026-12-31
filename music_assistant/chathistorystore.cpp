@@ -9,9 +9,10 @@
 
 ChatHistoryStore::ChatHistoryStore(const QString &path, bool writable) : m_writable(writable)
 {
-    if (path.isEmpty() || !QFileInfo(path).isAbsolute())
+    const bool inMemory = writable && path == QStringLiteral(":memory:");
+    if (!inMemory && (path.isEmpty() || !QFileInfo(path).isAbsolute()))
         return;
-    if (writable && !QDir().mkpath(QFileInfo(path).absolutePath()))
+    if (writable && !inMemory && !QDir().mkpath(QFileInfo(path).absolutePath()))
         return;
     m_connection = QUuid::createUuid().toString();
     m_database = QSqlDatabase::addDatabase("QSQLITE", m_connection);

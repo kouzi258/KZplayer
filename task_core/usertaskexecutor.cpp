@@ -1,76 +1,62 @@
 #include "usertaskexecutor.h"
 
 #include "library_core/librarycore.h"
+#include "library_core/audioformats.h"
+#include "library_core/lyricsidecar.h"
 #include "task_core/usertaskstore.h"
 
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QSet>
 
 namespace
 {
-bool isAudioFile(const QString& path)
-{
-    static const QSet<QString> extensions = {
-        QStringLiteral("mp3"), QStringLiteral("flac"), QStringLiteral("wav"),
-        QStringLiteral("m4a"), QStringLiteral("ogg"), QStringLiteral("aac"),
-        QStringLiteral("wma"), QStringLiteral("mpga")
-    };
-    return extensions.contains(QFileInfo(path).suffix().toLower());
-}
-
-QStringList collectAudioFiles(const QJsonArray& roots)
+QStringList collectAudioFiles(const QJsonArray& roots, const UserTaskExecutor::Cancelled& cancelled)
 {
     QSet<QString> seen;
     QStringList files;
-    for (const QJsonValue& value : roots)
-    {
-        const QFileInfo info(value.toString());
-        if (info.isDir())
-        {
-            QDirIterator iterator(info.absoluteFilePath(), QDir::Files, QDirIterator::Subdirectories);
-            while (iterator.hasNext())
-            {
-                const QFileInfo child(iterator.next());
-                const QString path = child.canonicalFilePath().isEmpty()
-                    ? child.absoluteFilePath() : child.canonicalFilePath();
-                if (isAudioFile(path) && !seen.contains(path))
-                {
-                    seen.insert(path);
-                    files.append(path);
-                }
-            }
+    auto collect = [&](const QFileInfo& file) {
+        if (!AudioFormats::supports(file))
+            return;
+        auto path = file.canonicalFilePath();
+        if (path.isEmpty())
+            path = file.absoluteFilePath();
+        if (!seen.contains(path) && (!file.isSymLink() || AudioFormats::supports(QFileInfo(path)))) {
+            seen.insert(path);
+            files.append(path);
         }
-        else if (info.isFile() && isAudioFile(info.absoluteFilePath()))
-        {
-            const QString path = info.canonicalFilePath().isEmpty()
-                ? info.absoluteFilePath() : info.canonicalFilePath();
-            if (!seen.contains(path))
-            {
-                seen.insert(path);
-                files.append(path);
+    };
+    for (const QJsonValue& value : roots) {
+        if (cancelled()) return {};
+        const QFileInfo info(value.toString());
+        if (info.isDir()) {
+            QDirIterator iterator(info.absoluteFilePath(), QDir::Files, QDirIterator::Subdirectories);
+            while (iterator.hasNext()) {
+                if (cancelled()) return {};
+                collect(iterator.nextFileInfo());
             }
+        } else if (info.isFile()) {
+            collect(info);
         }
     }
     files.sort(Qt::CaseInsensitive);
     return files;
 }
 
-QJsonObject reservationMap(const QJsonObject& checkpoint)
-{
-    return checkpoint.value(QStringLiteral("reservations")).toObject();
-}
-
-bool sameFileContent(const QString& first, const QString& second)
+bool sameFileContent(const QString& first, const QString& second, const UserTaskExecutor::Cancelled& cancelled)
 {
     const QFileInfo firstInfo(first);
     const QFileInfo secondInfo(second);
     if (!firstInfo.isFile() || !secondInfo.isFile())
         return false;
-    if (firstInfo.canonicalFilePath() == secondInfo.canonicalFilePath())
+    const QString canonical = firstInfo.canonicalFilePath();
+    if (!canonical.isEmpty() && canonical == secondInfo.canonicalFilePath())
         return true;
     if (firstInfo.size() != secondInfo.size())
         return false;
@@ -82,29 +68,21 @@ bool sameFileContent(const QString& first, const QString& second)
         return false;
     while (!input.atEnd())
     {
-        if (input.read(1024 * 1024)
-            != existing.read(1024 * 1024))
+        const auto block = input.read(1024 * 1024);
+        if (cancelled() || block.isEmpty() || block != existing.read(block.size()))
             return false;
     }
     return existing.atEnd();
 }
 
-QString reserveDestination(const QString& source,
-                           const QString& destinationDirectory,
-                           const QString& taskId,
-                           int index)
+QString reserveDestination(const QString& source, const QString& plain, const QString& earlierSource,
+                           const QString& taskId, int index, const UserTaskExecutor::Cancelled& cancelled)
 {
     const QFileInfo sourceInfo(source);
-    QDir destination(destinationDirectory);
-    const QString plain = destination.filePath(sourceInfo.fileName());
-    if (!QFileInfo::exists(plain))
-    {
+    const QDir destination = QFileInfo(plain).absoluteDir();
+    const auto other = earlierSource.isEmpty() ? plain : earlierSource;
+    if ((earlierSource.isEmpty() && !QFileInfo::exists(plain)) || sameFileContent(source, other, cancelled))
         return plain;
-    }
-    if (sameFileContent(source, plain))
-    {
-        return plain;
-    }
     const QString suffix = sourceInfo.suffix();
     const QString stem = sourceInfo.completeBaseName();
     const QString marker = taskId.left(8);
@@ -114,14 +92,78 @@ QString reserveDestination(const QString& source,
     return destination.filePath(fileName);
 }
 
+QJsonObject planDestinations(const UserTaskSnapshot& task, const QStringList& sources,
+                             const QString& destinationDirectory, const UserTaskExecutor::Cancelled& cancelled)
+{
+    auto reservations = task.checkpoint.value(QStringLiteral("reservations")).toObject();
+    // Reserve first, before a crash could leave an unrecorded renamed copy.
+    // Within one batch two unlike recordings may still have the same basename.
+    QHash<QString, QString> claimed;
+    auto pathKey = [](QString path) {
+#ifdef Q_OS_WIN
+        return path.toCaseFolded();
+#else
+        return path;
+#endif
+    };
+    for (auto it = reservations.constBegin(); it != reservations.constEnd(); ++it)
+        claimed.insert(pathKey(it.value().toString()), it.key());
+    for (int index = 0; index < sources.size(); ++index) {
+        if (cancelled()) return {};
+        const auto& source = sources.at(index);
+        if (!reservations.value(source).toString().isEmpty())
+            continue;
+        const QString plain = QDir(destinationDirectory).filePath(QFileInfo(source).fileName());
+        const QString destination = reserveDestination(source, plain, claimed.value(pathKey(plain)),
+                                                       task.taskId, index, cancelled);
+        reservations.insert(source, destination);
+        claimed.insert(pathKey(destination), source);
+    }
+    return reservations;
+}
+
+bool copyToStage(const QString& source, const QString& stage,
+                 const UserTaskExecutor::Cancelled& cancelled)
+{
+    constexpr qint64 blockSize = 1024 * 1024;
+    const QFileInfo before(source);
+    const qint64 size = before.size();
+    if (size <= blockSize)
+        return QFile::copy(source, stage);
+
+    // A single QFile::copy cannot observe cancellation during a large transfer.
+    QFile input(source);
+    QFile output(stage);
+    if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        return false;
+    auto cleanup = qScopeGuard([&] { output.remove(); });
+    const auto modified = before.lastModified();
+    QByteArray block(blockSize, Qt::Uninitialized);
+    qint64 remaining = size;
+    while (remaining > 0) {
+        if (cancelled()) return false;
+        const auto n = input.read(block.data(), qMin(remaining, blockSize));
+        if (n <= 0 || output.write(block.constData(), n) != n)
+            return false;
+        remaining -= n;
+    }
+    const QFileInfo after(source);
+    if (cancelled() || !output.flush() || after.size() != size || after.lastModified() != modified)
+        return false;
+    output.close();
+    output.setPermissions(input.permissions());
+    cleanup.dismiss();
+    return true;
+}
+
 bool copyAtomically(const QString& source,
                     const QString& destination,
                     const QString& stagingDirectory,
-                    QString* error)
+                    const UserTaskExecutor::Cancelled& cancelled, QString* error)
 {
     if (QFileInfo::exists(destination))
     {
-        if (sameFileContent(source, destination))
+        if (sameFileContent(source, destination, cancelled))
             return true;
         *error = QStringLiteral("导入目标已存在且内容不同：%1").arg(destination);
         return false;
@@ -134,12 +176,17 @@ bool copyAtomically(const QString& source,
     const QString stage = QDir(stagingDirectory).filePath(
         QFileInfo(destination).fileName() + QStringLiteral(".part"));
     QFile::remove(stage);
-    if (!QFile::copy(source, stage))
+    if (!copyToStage(source, stage, cancelled))
     {
-        *error = QStringLiteral("复制到暂存区失败：%1").arg(source);
+        if (!cancelled())
+            *error = QStringLiteral("文件已变化或复制到暂存区失败：%1").arg(source);
         return false;
     }
     QFile staged(stage);
+    if (cancelled()) {
+        staged.remove();
+        return false;
+    }
     if (!staged.rename(destination))
     {
         *error = QStringLiteral("无法原子提交文件：%1").arg(destination);
@@ -147,6 +194,22 @@ bool copyAtomically(const QString& source,
         return false;
     }
     return true;
+}
+
+void copyLyrics(const QString& source, const QString& destination, const QString& stagingDirectory,
+                const UserTaskExecutor::Cancelled& cancelled, QStringList& errors)
+{
+    const QFileInfo sourceInfo(source);
+    const QFileInfo destinationInfo(destination);
+    for (const auto& extension : {QStringLiteral(".lrc"), QStringLiteral(".yrc")}) {
+        const auto lyric = LyricSidecar::path(sourceInfo, extension);
+        if (cancelled() || !QFileInfo(lyric).isFile())
+            continue;
+        const auto target = LyricSidecar::path(destinationInfo, extension);
+        QString error;
+        if (!copyAtomically(lyric, target, stagingDirectory, cancelled, &error))
+            errors.append(error);
+    }
 }
 
 UserTaskExecutionResult executeReconcile(const UserTaskExecutor::Cancelled& cancelled,
@@ -160,12 +223,15 @@ UserTaskExecutionResult executeReconcile(const UserTaskExecutor::Cancelled& canc
         return result;
     }
     QString rootsError;
-    const QList<LibraryRoot> roots = libraryCore->roots(&rootsError);
+    auto roots = libraryCore->roots(&rootsError);
     if (!rootsError.isEmpty())
     {
         result.error = rootsError;
         return result;
     }
+    // Remote availability belongs to catalog sync. A lan:// URI is never
+    // a missing local directory, including while the server is disconnected.
+    roots.removeIf([](const LibraryRoot& root) { return root.kind == LibraryRootKind::Remote; });
     QJsonArray summaries;
     QStringList errors;
     for (int index = 0; index < roots.size(); ++index)
@@ -177,6 +243,10 @@ UserTaskExecutionResult executeReconcile(const UserTaskExecutor::Cancelled& canc
         }
         const LibraryReconcileResult scan = libraryCore->reconcileRoot(
             roots.at(index).rootId, cancelled);
+        if (scan.cancelled || cancelled()) {
+            result.cancelled = true;
+            return result;
+        }
         QJsonObject summary{
             {QStringLiteral("rootId"), scan.rootId},
             {QStringLiteral("discovered"), scan.discovered},
@@ -205,7 +275,12 @@ UserTaskExecutionResult executeImport(const UserTaskSnapshot& task,
     const QString destinationDirectory =
         task.payload.value(QStringLiteral("destinationDirectory")).toString();
     const QStringList sources = collectAudioFiles(
-        task.payload.value(QStringLiteral("sourcePaths")).toArray());
+        task.payload.value(QStringLiteral("sourcePaths")).toArray(), cancelled);
+    result.checkpoint = task.checkpoint;
+    if (cancelled()) {
+        result.cancelled = true;
+        return result;
+    }
     if (destinationDirectory.isEmpty())
     {
         result.error = QStringLiteral("导入目标目录为空");
@@ -218,7 +293,11 @@ UserTaskExecutionResult executeImport(const UserTaskSnapshot& task,
     }
 
     QJsonObject checkpoint = task.checkpoint;
-    QJsonObject reservations = reservationMap(checkpoint);
+    const auto reservations = planDestinations(task, sources, destinationDirectory, cancelled);
+    if (cancelled()) {
+        result.cancelled = true;
+        return result;
+    }
     QSet<QString> completed;
     for (const QJsonValue& value : checkpoint.value(QStringLiteral("completed")).toArray())
     {
@@ -233,62 +312,63 @@ UserTaskExecutionResult executeImport(const UserTaskSnapshot& task,
         return result;
     }
 
+    checkpoint.insert(QStringLiteral("reservations"), reservations);
     QJsonArray imported;
+    int startIndex = 0;
+    while (startIndex < sources.size() && completed.contains(sources.at(startIndex))) {
+        const auto destination = reservations.value(sources.at(startIndex)).toString();
+        if (!QFileInfo(destination).isFile() || cancelled())
+            break;
+        imported.append(destination);
+        ++startIndex;
+    }
+    QElapsedTimer saveClock;
+    const int batchSize = qMax(32, int(sources.size() / 64));
+    auto persist = [&](int current) {
+        checkpoint.insert(QStringLiteral("completed"), QJsonArray::fromStringList(completed.values()));
+        result.checkpoint = checkpoint;
+        if (cancelled()) {
+            result.cancelled = true;
+            return false;
+        }
+        if (!checkpointStore.updateProgress(task.taskId, current, sources.size(), checkpoint, &storeError)) {
+            result.cancelled = cancelled();
+            result.error = storeError;
+            return false;
+        }
+        progress(current, sources.size(), checkpoint);
+        saveClock.start();
+        return true;
+    };
+    if (!persist(startIndex))
+        return result;
+
     QStringList errors;
     const QString stagingDirectory = QDir(destinationDirectory).filePath(
         QStringLiteral(".qtmusic-staging/%1").arg(task.taskId));
-    for (int index = 0; index < sources.size(); ++index)
-    {
-        if (cancelled())
-        {
-            result.cancelled = true;
-            result.checkpoint = checkpoint;
-            return result;
-        }
-        const QString source = sources.at(index);
-        QString destination = reservations.value(source).toString();
-        if (destination.isEmpty())
-        {
-            destination = reserveDestination(source, destinationDirectory, task.taskId, index);
-            reservations.insert(source, destination);
-            checkpoint.insert(QStringLiteral("reservations"), reservations);
-            checkpointStore.updateProgress(task.taskId, index, sources.size(), checkpoint, nullptr);
-        }
-        if (!completed.contains(source))
-        {
+    for (int index = startIndex; index < sources.size(); ++index) {
+        const auto& source = sources.at(index);
+        const QString destination = reservations.value(source).toString();
+        if (!cancelled() && (!completed.contains(source) || !QFileInfo(destination).isFile())) {
             QString copyError;
-            if (!copyAtomically(source, destination, stagingDirectory, &copyError))
-            {
+            if (!copyAtomically(source, destination, stagingDirectory, cancelled, &copyError)) {
                 errors.append(copyError);
-                continue;
+                completed.remove(source);
+            } else {
+                copyLyrics(source, destination, stagingDirectory, cancelled, errors);
+                if (!cancelled())
+                    completed.insert(source);
             }
-            const QFileInfo sourceInfo(source);
-            const QString lyric = QDir(sourceInfo.absolutePath()).filePath(
-                sourceInfo.completeBaseName() + QStringLiteral(".lrc"));
-            if (QFileInfo::exists(lyric))
-            {
-                const QFileInfo destinationInfo(destination);
-                const QString lyricDestination = QDir(destinationInfo.absolutePath()).filePath(
-                    destinationInfo.completeBaseName() + QStringLiteral(".lrc"));
-                QString lyricError;
-                if (!copyAtomically(lyric, lyricDestination, stagingDirectory, &lyricError))
-                {
-                    errors.append(lyricError);
-                }
-            }
-            completed.insert(source);
-            QJsonArray completedArray;
-            for (const QString& path : completed)
-            {
-                completedArray.append(path);
-            }
-            checkpoint.insert(QStringLiteral("completed"), completedArray);
         }
-        imported.append(destination);
-        checkpointStore.updateProgress(task.taskId, index + 1, sources.size(), checkpoint, nullptr);
-        progress(index + 1, sources.size(), checkpoint);
+        if (completed.contains(source))
+            imported.append(destination);
+        const int current = index + 1;
+        if (current == sources.size() || current % batchSize == 0 || saveClock.elapsed() >= 250 || cancelled()) {
+            if (!persist(current))
+                return result;
+        }
     }
-    QDir(stagingDirectory).removeRecursively();
+    QDir().rmdir(stagingDirectory);
     if (libraryCore && libraryCore->isReady())
     {
         QString rootsError;
@@ -299,10 +379,16 @@ UserTaskExecutionResult executeImport(const UserTaskSnapshot& task,
         }
         for (const LibraryRoot& root : roots)
         {
+            if (root.kind == LibraryRootKind::Remote)
+                continue;
             if (QDir::cleanPath(root.path).compare(
                     QDir::cleanPath(destinationDirectory), Qt::CaseInsensitive) == 0)
             {
                 const LibraryReconcileResult scan = libraryCore->reconcileRoot(root.rootId, cancelled);
+                if (scan.cancelled || cancelled()) {
+                    result.cancelled = true;
+                    return result;
+                }
                 errors.append(scan.errors);
                 break;
             }

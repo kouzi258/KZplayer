@@ -1,4 +1,5 @@
 #include "media_cache/mediacacheconfig.h"
+#include "user_data/applicationpaths.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -15,7 +16,7 @@ constexpr qint64 kMiB = 1024LL * 1024;
 
 QString defaultCacheRoot()
 {
-    QString base = QStandardPaths::writableLocation(
+    QString base = QtMusicPaths::writableLocation(
         QStandardPaths::CacheLocation);
     if (base.trimmed().isEmpty())
     {

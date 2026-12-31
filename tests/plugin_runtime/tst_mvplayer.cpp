@@ -6,6 +6,8 @@
 #include "themediconbutton.h"
 #include "duotoneiconrenderer.h"
 
+#include <QCompleter>
+#include <QComboBox>
 #include <QDataStream>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -22,12 +24,15 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QVBoxLayout>
 #include <QTabWidget>
+#include <QTimer>
+#include <QWindow>
 
 namespace {
 
@@ -231,6 +236,235 @@ class MvPlayerTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void filteringKeepsSelectionByIdentityAndNeverOpensHiddenRows()
+    {
+        FakeMvCatalog service;
+        MvVideo a, b;
+        a.mvId = "a";
+        a.title = "Lagoon";
+        a.webUrl = QUrl("https://media.test/one.mp4");
+        b.mvId = "b";
+        b.title = "Harbor";
+        b.webUrl = QUrl("https://media.test/two.mp4");
+        b.audioAssetId = "audio";
+        service.records = {a, b};
+        MvCatalogWidget panel;
+        panel.setLibrary(&service);
+        auto* search = panel.findChild<QLineEdit*>("mvCatalogSearch");
+        auto* list = panel.findChild<QListWidget*>("mvCatalogList");
+        auto* play = panel.findChild<QPushButton*>("mvCatalogPlay");
+        auto* edit = panel.findChild<QPushButton*>("mvCatalogEdit");
+        QVERIFY(search && list && play && edit);
+        QSignalSpy selected(&panel, &MvCatalogWidget::sourceRequested);
+        search->setText("ArTiSt");
+        QVERIFY(list->item(0)->isHidden());
+        QCOMPARE(list->currentRow(), 1);
+        service.records = {b, a};
+        service.requestScan();
+        QCOMPARE(list->currentRow(), 0);
+        list->setCurrentRow(1);
+        play->click();
+        QCOMPARE(selected.size(), 0);
+        search->setText("does not exist");
+        QCOMPARE(list->currentRow(), -1);
+        QVERIFY(!play->isEnabled() && !edit->isEnabled());
+        search->setText(" lagoon  ");
+        QCOMPARE(list->currentRow(), 1);
+        QTest::keyClick(search, Qt::Key_Return);
+        QCOMPARE(selected.size(), 1);
+        QCOMPARE(selected.takeFirst().first().toUrl(), a.webUrl);
+        search->clear();
+        QCOMPARE(list->currentRow(), 1);
+        panel.setLibrary(nullptr);
+        QCOMPARE(list->count(), 0);
+        QVERIFY(!play->isEnabled());
+    }
+
+    void changeSelectionWhileResolvingDiscardsLateReplies()
+    {
+        FakeMvCatalog service;
+        MvVideo a, b;
+        a.mvId = "1";
+        a.title = "Harbor";
+        b.mvId = "2";
+        b.title = "Sunset";
+        service.records = {a, b};
+        service.deferResolution = true;
+        MvCatalogWidget panel;
+        panel.setLibrary(&service);
+        auto* search = panel.findChild<QLineEdit*>("mvCatalogSearch");
+        auto* play = panel.findChild<QPushButton*>("mvCatalogPlay");
+        auto* cancel = panel.findChild<QPushButton*>("mvCatalogCancel");
+        auto* list = panel.findChild<QListWidget*>("mvCatalogList");
+        QVERIFY(search && list && play && cancel);
+        QSignalSpy opened(&panel, &MvCatalogWidget::sourceRequested);
+        play->click();
+        QVERIFY(service.pending && cancel->isVisible());
+        const auto stale = service.pending;
+        search->setText("Sunset");
+        QVERIFY(!service.pending && play->isEnabled());
+        stale(QUrl("https://media.test/expired.mp4"), {});
+        QCOMPARE(opened.count(), 0);
+        play->click();
+        search->clear();
+        QVERIFY(service.pending);
+        list->setCurrentRow(0);
+        QVERIFY(!service.pending && !cancel->isVisible());
+        play->click();
+        cancel->click();
+        QVERIFY(!service.pending && !cancel->isVisible());
+    }
+
+    void bindingRejectsPartialSongQueriesAndPreservesTheSelectedId()
+    {
+        FakeMvCatalog service;
+        MvVideo v;
+        v.title = "Night";
+        v.mvId = "night";
+        v.audioAssetId = "audio";
+        v.webUrl = QUrl("https://media.test/night.mp4");
+        service.records.append(v);
+        MvCatalogWidget panel;
+        panel.setLibrary(&service);
+        panel.findChild<QPushButton*>("mvCatalogEdit")->click();
+        auto* audio = panel.findChild<QComboBox*>("mvBindingAudio");
+        auto* buttons = panel.findChild<QDialogButtonBox*>();
+        auto* message = panel.findChild<QLabel*>("mvBindingMessage");
+        QVERIFY(audio && buttons && audio->isEditable() && audio->completer() && message);
+        QCOMPARE(audio->currentData().toString(), QStringLiteral("audio"));
+        audio->setEditText("ArTi");
+        auto* completer = audio->completer();
+        completer->setCompletionPrefix("ArTi");
+        QCOMPARE(completer->completionCount(), 1);
+        buttons->button(QDialogButtonBox::Save)->click();
+        QCOMPARE(service.records.size(), 1);
+        QVERIFY(!message->text().isEmpty());
+        audio->setCurrentIndex(0);
+        audio->setCurrentIndex(1);
+        buttons->button(QDialogButtonBox::Save)->click();
+        QCOMPARE(service.records.size(), 2);
+        QCOMPARE(service.records.last().audioAssetId, QStringLiteral("audio"));
+    }
+
+    void editingOnlyTheTitleDoesNotDropAnUnavailableBinding()
+    {
+        FakeMvCatalog service;
+        MvVideo v;
+        v.title = "Test";
+        v.mvId = "old";
+        v.audioAssetId = "disconnected";
+        v.webUrl = QUrl("https://media.test/old.mp4");
+        service.records.append(v);
+        MvCatalogWidget panel;
+        panel.setLibrary(&service);
+        panel.findChild<QPushButton*>("mvCatalogEdit")->click();
+        auto* title = panel.findChild<QLineEdit*>("mvBindingTitle");
+        auto* buttons = panel.findChild<QDialogButtonBox*>();
+        QVERIFY(title && buttons);
+        title->setText("Changed");
+        buttons->button(QDialogButtonBox::Save)->click();
+        QCOMPARE(service.records.size(), 2);
+        QCOMPARE(service.records.last().audioAssetId, v.audioAssetId);
+        QCOMPARE(service.records.last().title, QStringLiteral("Changed"));
+    }
+
+    void posterAndAddressInputHaveSeparateActions()
+    {
+        MvPlayerPage page;
+        page.resize(840, 540);
+        page.setActive(true);
+        page.show();
+        QCoreApplication::processEvents();
+        auto* poster = page.findChild<QPushButton*>("mvPoster");
+        auto* output = page.findChild<QWidget*>("mvVideoOutput");
+        auto* address = page.findChild<QLineEdit*>("mvSourceAddress");
+        auto* open = page.findChild<QPushButton*>("mvOpenStream");
+        auto* level = page.findChild<QLabel*>("mvVolumeValue");
+        QVERIFY(poster && output && address && open && level);
+        QVERIFY(poster->isVisible() && !output->isVisible());
+        QVERIFY(!open->isEnabled());
+        page.setVolume(37);
+        QCOMPARE(level->text(), QStringLiteral("37%"));
+        page.setMuted(false);
+        address->setFocus();
+        QTest::keyClicks(address, "my mv");
+        QCOMPARE(address->text(), QStringLiteral("my mv"));
+        QVERIFY(!page.backend()->isMuted() && open->isEnabled());
+        open->click();
+        QVERIFY(poster->isVisible());
+        QVERIFY(!page.backend()->hasMedia());
+        poster->click();
+        QVERIFY(page.isFileDialogOpen());
+        page.setActive(false);
+        QVERIFY(!page.isFileDialogOpen());
+    }
+
+    void scrubPreviewsThenCommitsOnceAndCatalogPausesPlayback()
+    {
+        if (QGuiApplication::platformName() == "offscreen" || QGuiApplication::platformName() == "minimal")
+            QSKIP("Needs a native libVLC surface");
+        FakeMvCatalog catalog;
+        MvPlayerPage page;
+        QTemporaryDir directory;
+        const auto path = writeVideo(directory);
+        page.setLibrary(&catalog);
+        page.resize(920, 620);
+        page.setActive(true);
+        page.setMuted(true);
+        page.show();
+        auto* poster = page.findChild<QPushButton*>("mvPoster");
+        auto* slider = page.findChild<QSlider*>("mvPosition");
+        auto* tabs = page.findChild<QTabWidget*>("mvPlayerTabs");
+        auto* time = page.findChild<QLabel*>("mvTime");
+        auto* surface = page.findChild<QWidget*>("mvPlayerSurface");
+        auto* output = page.findChild<QWidget*>("mvVideoOutput");
+        QVERIFY(poster && slider && tabs && time && surface && output);
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        QVERIFY(page.openSource(QUrl::fromLocalFile(path)));
+        QCOMPARE(page.backend()->state(), MvVideoBackend::State::Opening);
+        QVERIFY(poster->isVisible());
+        QVERIFY(output->windowHandle());
+        QVERIFY(qAbs(output->windowHandle()->width() - poster->width()) <= 1);
+        QVERIFY(output->windowHandle()->height() > poster->height() * 3 / 4);
+        poster->click();
+        QCOMPARE(page.backend()->state(), MvVideoBackend::State::Stopped);
+        QVERIFY(poster->isVisible());
+        poster->click();
+        QTRY_COMPARE_WITH_TIMEOUT(page.backend()->state(), MvVideoBackend::State::Playing, 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(slider->isEnabled(), 8000);
+        QVERIFY(!poster->isVisible());
+        tabs->setCurrentIndex(1);
+        QTRY_COMPARE_WITH_TIMEOUT(page.backend()->state(), MvVideoBackend::State::Paused, 3000);
+        tabs->setCurrentIndex(0);
+        QVERIFY(!poster->isVisible());
+        QSignalSpy controls(&page, &MvPlayerPage::controlRequested);
+        const QPoint half = slider->rect().center();
+        QTest::mousePress(slider, Qt::LeftButton, {}, half);
+        QVERIFY(slider->isSliderDown());
+        QVERIFY(qAbs(slider->value() - 5000) < 120);
+        QVERIFY(time->text().contains("00:01"));
+        const auto further = QPoint(slider->width() * 3 / 4, half.y());
+        QTest::mouseMove(slider, further);
+        QTRY_VERIFY(time->text().contains("00:02"));
+        QCOMPARE(controls.count(), 0);
+        QTest::mouseRelease(slider, Qt::LeftButton, {}, further);
+        QCOMPARE(controls.count(), 1);
+        QVERIFY(!slider->isSliderDown());
+        QVERIFY(qAbs(page.backend()->position() - 2250) < 120);
+        surface->setFocus();
+        QTest::keyClick(surface, Qt::Key_Left);
+        QCOMPARE(controls.count(), 2);
+        QCOMPARE(page.backend()->position(), 0);
+        const bool muted = page.backend()->isMuted();
+        QTest::keyClick(surface, Qt::Key_M);
+        QCOMPARE(page.backend()->isMuted(), !muted);
+        page.stopPlayback();
+        QVERIFY(poster->isVisible());
+        poster->click();
+        QTRY_COMPARE_WITH_TIMEOUT(page.backend()->state(), MvVideoBackend::State::Playing, 6000);
+        QVERIFY(!poster->isVisible());
+    }
+
     void pendingCatalogOpenCancelsOnStopHideAndDisable()
     {
         FakeMvCatalog service; service.deferResolution = true;
@@ -406,8 +640,9 @@ private slots:
 
     void realPluginSupportsLifecycleAndHostOwnedPageDestruction()
     {
-        QPluginLoader loader(QString::fromUtf8(MV_PLAYER_PLUGIN_PATH));
+        QPluginLoader loader;
         loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        loader.setFileName(QString::fromUtf8(MV_PLAYER_PLUGIN_PATH));
         QPointer<QObject> object = loader.instance();
         ScopedPluginCleanup cleanup(loader, object.data());
         QVERIFY2(object, qPrintable(loader.errorString()));
@@ -459,8 +694,9 @@ private slots:
         QTemporaryDir directory;
         const QString path = writeVideo(directory);
         QVERIFY(!path.isEmpty());
-        QPluginLoader loader(QString::fromUtf8(MV_PLAYER_PLUGIN_PATH));
+        QPluginLoader loader;
         loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        loader.setFileName(QString::fromUtf8(MV_PLAYER_PLUGIN_PATH));
         QPointer<QObject> object = loader.instance();
         ScopedPluginCleanup cleanup(loader, object.data());
         QVERIFY2(object, qPrintable(loader.errorString()));
@@ -518,8 +754,9 @@ private slots:
         QTemporaryDir directory;
         const QString path = writeVideo(directory);
         QVERIFY(!path.isEmpty());
-        QPluginLoader loader(QString::fromUtf8(MV_PLAYER_PLUGIN_PATH));
+        QPluginLoader loader;
         loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        loader.setFileName(QString::fromUtf8(MV_PLAYER_PLUGIN_PATH));
         QPointer<QObject> object = loader.instance();
         ScopedPluginCleanup cleanup(loader, object.data());
         QVERIFY2(object, qPrintable(loader.errorString()));
@@ -603,8 +840,9 @@ private slots:
         QTemporaryDir directory;
         const QString path = writeVideo(directory);
         QVERIFY(!path.isEmpty());
-        QPluginLoader loader(QString::fromUtf8(MV_PLAYER_PLUGIN_PATH));
+        QPluginLoader loader;
         loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        loader.setFileName(QString::fromUtf8(MV_PLAYER_PLUGIN_PATH));
         QPointer<QObject> object = loader.instance();
         ScopedPluginCleanup cleanup(loader, object.data());
         QVERIFY2(object, qPrintable(loader.errorString()));
@@ -698,6 +936,9 @@ private slots:
         if (!screenshot.isEmpty()) QVERIFY(page.grab().save(screenshot));
         auto* surface = page.findChild<QWidget*>(QStringLiteral("mvPlayerSurface"));
         QVERIFY(surface);
+        auto* idleWatch = page.findChild<QTimer*>("mvFullScreenIdle");
+        auto* bar = page.findChild<QWidget*>("mvControlBar");
+        QVERIFY(bar && idleWatch && !idleWatch->isActive());
         QPointer<QWidget> originalParent(surface->parentWidget());
         QVERIFY(originalParent && page.isAncestorOf(surface));
         auto* originalLayout = originalParent->layout();
@@ -710,7 +951,9 @@ private slots:
         QVERIFY(window && surface);
         QCOMPARE(surface->parentWidget(), window);
         QTRY_COMPARE_WITH_TIMEOUT(page.backend()->state(), MvVideoBackend::State::Playing, 10000);
+        QVERIFY(idleWatch->isActive());
         window->close();
+        QVERIFY(!idleWatch->isActive() && bar->isVisible());
         QVERIFY(!page.isVideoFullScreen());
         QCOMPARE(surface->parentWidget(), originalParent.data());
         QCOMPARE(originalLayout->indexOf(surface), originalIndex);
@@ -733,6 +976,7 @@ private slots:
         page.toggleFullScreen();
         QVERIFY(page.isVideoFullScreen());
         QTRY_COMPARE_WITH_TIMEOUT(page.backend()->state(), MvVideoBackend::State::Paused, 5000);
+        QVERIFY(!idleWatch->isActive() && bar->isVisible());
         QTRY_VERIFY2_WITH_TIMEOUT(qAbs(page.backend()->position() - pausedPosition) <= 250,
             qPrintable(QStringLiteral("Entering fullscreen: actual position %1 ms, expected %2 ms (+/- 250 ms)")
                 .arg(page.backend()->position()).arg(pausedPosition)), 3000);

@@ -100,7 +100,10 @@ private slots:
     }
     void productionDllDeclaresContractsAndUnloadsCleanly()
     {
-        VoiceHost host; QPluginLoader loader(QStringLiteral(QTMUSIC_VOICE_PLUGIN_PATH));
+        VoiceHost host;
+        QPluginLoader loader;
+        loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        loader.setFileName(QStringLiteral(QTMUSIC_VOICE_PLUGIN_PATH));
         const auto metadata = loader.metaData().value("MetaData").toObject();
         QCOMPARE(metadata.value("id").toString(), QString("qt_music.deepseek_voice"));
         QVERIFY(metadata.value("defaultEnabled").toBool()); QCOMPARE(metadata.value("requires").toArray().size(), 2);

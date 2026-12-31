@@ -310,6 +310,38 @@ private slots:
                  QStringList{QStringLiteral("task-1")});
     }
 
+    void pickerAndValidationUseTheSameHostFormats()
+    {
+        MusicUploadPolicy policy;
+        policy.acceptedExtensions = { " OpUs ", ".opus", ".FLAC", "" };
+        QCOMPARE(policy.nameFilters(), QStringList({"*.opus", "*.flac"}));
+        QTemporaryDir directory;
+        QFile source(directory.filePath("song.OpUs"));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        QCOMPARE(source.write("test"), 4);
+        source.close();
+        FakeMusicUploadService service;
+        FakeUploadTagService tags;
+        UploadHost host;
+        service.uploadPolicy = policy;
+        host.service = &service;
+        host.tagService = &tags;
+        UploadPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.initialize());
+        QVERIFY(plugin.startPlugin());
+        auto* page = qobject_cast<UploadModulePage*>(plugin.widget());
+        QVERIFY(page);
+        page->setSelectedFile(source.fileName());
+        QVERIFY(page->submitSelectedFile());
+        QCOMPARE(service.enqueuedPaths.size(), 1);
+        policy.acceptedExtensions.clear();
+        page->setPolicy(policy);
+        page->setSelectedFile(source.fileName());
+        QVERIFY(!page->submitSelectedFile());
+        QCOMPARE(service.enqueuedPaths.size(), 1);
+    }
+
     void rejectsFilesLargerThanHostPolicyBeforeEnqueue()
     {
         QTemporaryDir directory;

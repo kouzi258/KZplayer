@@ -1,7 +1,8 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([string]$BuildDir = 'build', [string]$OutputZip = 'dist/QtMusic-acceptance.zip',
-      [string]$QtBinDir, [string]$VCRuntimeDir)
+param([string]$BuildDir = 'build', [string]$OutputZip,
+      [string]$QtBinDir, [string]$VCRuntimeDir,
+      [ValidateSet('Release','Test')][string]$Channel = 'Release')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path $PSScriptRoot -Parent
@@ -31,8 +32,15 @@ function AssertX64([string]$path) {
         if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "Expected Windows x64: $path" }
     } finally { $reader.Dispose() }
 }
+if (!$OutputZip) {
+    $OutputZip = if ($Channel -eq 'Test') { 'output/test/windows/QtMusic-Windows-x64-test.zip' }
+                 else { 'output/release/windows/QtMusic-Windows-x64.zip' }
+}
 $build = AbsolutePath $BuildDir
 $output = AbsolutePath $OutputZip
+$other = if ($Channel -eq 'Test') { 'release' } else { 'test' }
+$excluded = (AbsolutePath "output/$other") + [IO.Path]::DirectorySeparatorChar
+if ($output.StartsWith($excluded, [StringComparison]::OrdinalIgnoreCase)) { throw 'Wrong output channel' }
 if ([IO.Path]::GetExtension($output) -ne '.zip') { throw 'OutputZip must end in .zip' }
 foreach ($path in @($output, "$output.sha256")) {
     if (Test-Path -LiteralPath $path) { throw "Output already exists; choose a new name: $path" }
@@ -63,8 +71,12 @@ RequiredFile $deploy
 RequiredFile (Join-Path $QtBinDir 'qtpaths.exe')
 AssertX64 (Join-Path $QtBinDir 'Qt6Core.dll')
 if (!$VCRuntimeDir) {
-    if (!$cache.ContainsKey('CMAKE_GENERATOR_INSTANCE')) { throw 'Specify -VCRuntimeDir (x64 Microsoft.VC*.CRT)' }
-    $redist = Join-Path $cache['CMAKE_GENERATOR_INSTANCE'] 'VC/Redist/MSVC'
+    $vs = $cache['CMAKE_GENERATOR_INSTANCE']
+    if (!$vs -and $cache['CMAKE_CXX_COMPILER'] -match '^(.*)[\\/]VC[\\/]Tools[\\/]MSVC[\\/]') {
+        $vs = $matches[1]
+    }
+    if (!$vs) { throw 'Specify -VCRuntimeDir (x64 Microsoft.VC*.CRT)' }
+    $redist = Join-Path $vs 'VC/Redist/MSVC'
     $versions = @(Get-ChildItem -LiteralPath $redist -Directory | Where-Object Name -Match '^\d' | Sort-Object Name -Descending)
     foreach ($version in $versions) {
         $crt = @(Get-ChildItem -LiteralPath (Join-Path $version.FullName 'x64') -Directory -ErrorAction SilentlyContinue |
@@ -77,7 +89,10 @@ $VCRuntimeDir = AbsolutePath $VCRuntimeDir
 foreach ($name in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) { RequiredFile (Join-Path $VCRuntimeDir $name) }
 $pluginNames = @('QtMusicMusicAssistantPlugin', 'QtMusicLanLibraryPlugin', 'QtMusicPlaylistPlugin', 'QtMusicThemeSwitcherPlugin',
     'QtMusicOnlineMusicPlugin', 'QtMusicUploadPlugin', 'QtMusicMailboxPlugin', 'QtMusicDesktopPetPlugin', 'QtMusicVisualizerPlugin',
-    'QtMusicAdminPlugin', 'QtMusicMvPlayerPlugin')
+    'QtMusicAdminPlugin', 'QtMusicMvPlayerPlugin', 'QtMusicPlaybackSpeedPlugin', 'QtMusicSleepTimerPlugin', 'QtMusicVolumeControlPlugin', 'QtMusicPhoneLinkPlugin')
+if (Test-Path -LiteralPath (Join-Path $binaryDir 'app_plugins/QtMusicBoardLinkPlugin.dll')) {
+    $pluginNames += 'QtMusicBoardLinkPlugin'
+}
 if (Test-Path -LiteralPath (Join-Path $binaryDir 'app_plugins/QtMusicDeepSeekVoicePlugin.dll')) {
     $pluginNames += 'QtMusicDeepSeekVoicePlugin'
 }
@@ -111,13 +126,19 @@ try {
         --qtpaths (Join-Path $QtBinDir 'qtpaths.exe') --dir $stage @targets
     if ($LASTEXITCODE -ne 0) { throw "windeployqt failed: $LASTEXITCODE" }
     CopyRuntimeFile (Join-Path $repo 'config.example.ini') 'config.example.ini'
-    CopyRuntimeFile (Join-Path $repo 'README.md') 'README.md'
+    CopyRuntimeFile (Join-Path $PSScriptRoot 'windows-runtime.md') 'README.md'
+    if ($pluginNames -contains 'QtMusicBoardLinkPlugin') {
+        CopyRuntimeFile (Join-Path $repo 'firmware/lingxi/README.md') 'docs/lingxi.md'
+    }
     if ($pluginNames -contains 'QtMusicDeepSeekVoicePlugin') {
         CopyRuntimeFile (Join-Path $repo 'docs/deepseek-voice.md') 'docs/deepseek-voice.md'
     }
     CopyRuntimeFile (Join-Path $repo 'plugins/desktop_pet/assets/LICENSE-WHALE-GIRL') 'licenses/desktop_pet/LICENSE-WHALE-GIRL'
     CopyRuntimeFile (Join-Path $repo 'plugins/desktop_pet/assets/NOTICE.md') 'licenses/desktop_pet/NOTICE.md'
-    CopyRuntimeFile (Join-Path $PSScriptRoot 'ACCEPTANCE.md') 'ACCEPTANCE.md'
+    if ($Channel -eq 'Test') {
+        CopyRuntimeFile (Join-Path $PSScriptRoot 'ACCEPTANCE.md') 'ACCEPTANCE.md'
+        [IO.File]::WriteAllText((Join-Path $stage 'portable.flag'), 'QtMusic local test')
+    }
     CopyRuntimeFile (Join-Path $PSScriptRoot 'verify-package.ps1') 'verify-package.ps1'
     foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File -Filter '*.dll') { AssertX64 $file.FullName }
     $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
@@ -128,7 +149,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read Git revision' }
     $dirty = [bool](& git -C $repo status --porcelain)
     $manifest = [ordered]@{
-        schema = 1; product = 'QtMusic'; configuration = 'Release'; architecture = 'x64'
+        schema = 1; product = 'QtMusic'; configuration = 'Release'; architecture = 'x64'; channel = $Channel
         sourceRevision = $revision; sourceDirty = $dirty; createdUtc = [DateTime]::UtcNow.ToString('o')
         qtVersion = (Get-Item -LiteralPath (Join-Path $stage 'Qt6Core.dll')).VersionInfo.FileVersion
         businessPlugins = $pluginNames; files = $files

@@ -150,6 +150,18 @@ void MediaCacheWorkerContractTest::downloadAssemblyKeepsServingPlaybackRequests(
     QFile result(destination);
     QVERIFY(result.open(QIODevice::ReadOnly));
     QCOMPARE(result.readAll(), expected);
+    result.close();
+
+    // A user can create another file after the queue reserves a destination.
+    QFile other(destination);
+    QVERIFY(other.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    other.write("unrelated");
+    other.close();
+    worker.exportCompleteMedia(4, key, destination);
+    QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+    QCOMPARE(ready.size(), 1);
+    QVERIFY(other.open(QIODevice::ReadOnly));
+    QCOMPARE(other.readAll(), QByteArrayLiteral("unrelated"));
 }
 
 QTEST_GUILESS_MAIN(MediaCacheWorkerContractTest)

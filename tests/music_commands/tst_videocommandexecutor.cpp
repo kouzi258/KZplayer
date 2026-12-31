@@ -1,4 +1,5 @@
 #include "music_commands/videocommandexecutor.h"
+#include <QJsonDocument>
 #include "interface/IMvPlayerService.h"
 
 #include <QPointer>
@@ -102,6 +103,41 @@ class VideoCommandExecutorTest final : public QObject
     }
 
 private slots:
+    void boundVideoWaitsForTheCurrentSongAndDoesNotLeakItsSource()
+    {
+        FakeVideoService service;
+        QObject owner, operation;
+        VideoCommandExecutor executor([&] { return &service; });
+        VideoCommandExecutor::Resolved deliver;
+        executor.setBoundResolver([&](QObject*, VideoCommandExecutor::Resolved done) {
+            deliver = std::move(done);
+        });
+        Result result;
+        executor.execute(&owner, &operation, request("video.current", 4), result.completion());
+        QCOMPARE(service.commands, 0);
+        QVERIFY(deliver);
+        deliver("https://private.example/mv?token=secret", "山海", {});
+        QCOMPARE(service.commands, 1);
+        QCOMPARE(service.lastCommand, "video.play");
+        QCOMPARE(service.lastArguments.value("title").toString(), "山海");
+        QCOMPARE(result.calls, 0);
+        service.publish("playing");
+        QCOMPARE(result.code, "PLAYING");
+        QVERIFY(!QJsonDocument(result.data).toJson().contains("secret"));
+        QObject second;
+        Result stale;
+        executor.execute(&owner, &second, request("video.current", 5), stale.completion());
+        ++service.revision;
+        deliver("file:///sample.mp4", "", {});
+        QCOMPARE(stale.code, "SUPERSEDED");
+        QCOMPARE(service.commands, 1);
+        QObject missing;
+        Result noVideo;
+        executor.execute(&owner, &missing, request("video.current", 6), noVideo.completion());
+        deliver({}, {}, "NO_BOUND_VIDEO");
+        QCOMPARE(noVideo.code, "NO_BOUND_VIDEO");
+        QCOMPARE(service.commands, 1);
+    }
     void statusProjectsOwnedFieldsAndHasIndependentRevision()
     {
         QObject owner, operation;

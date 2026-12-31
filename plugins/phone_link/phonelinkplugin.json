@@ -1,0 +1,10 @@
+{
+  "id": "qt_music.phone_link",
+  "name": "手机联动",
+  "version": "1.0.0",
+  "description": "在同一局域网中连接安卓手机，遥控电脑或在手机上听歌。",
+  "author": "QtMusic",
+  "defaultEnabled": true,
+  "navigationPlacement": "my_music",
+  "requires": [{"capability":"host.phone-playback","version":">=1.0.0 <2.0.0"}]
+}

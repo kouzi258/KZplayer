@@ -112,7 +112,7 @@ bool UserTaskRuntime::updateExternalProgress(const QString& taskId,
                                              int total,
                                              const QJsonObject& checkpoint)
 {
-    if (taskId != m_runningTaskId
+    if (!m_exports.contains(taskId)
         || !m_store.updateProgress(taskId, current, total, checkpoint, nullptr))
     {
         return false;
@@ -126,7 +126,7 @@ bool UserTaskRuntime::completeExternalTask(const QString& taskId,
                                            const QJsonObject& result,
                                            const QString& error)
 {
-    if (taskId != m_runningTaskId)
+    if (!m_exports.contains(taskId))
     {
         return false;
     }
@@ -143,13 +143,61 @@ bool UserTaskRuntime::cancel(const QString& taskId, QString* errorMessage)
     {
         m_worker->requestInterruption();
     }
-    else if (changed && taskId == m_runningTaskId)
+    else if (changed)
     {
-        emit externalCancellationRequested(taskId);
-        m_runningTaskId.clear();
+        if (m_exports.remove(taskId)) emit externalCancellationRequested(taskId);
+        emit taskChanged(m_store.task(taskId));
         QTimer::singleShot(0, this, &UserTaskRuntime::dispatchNext);
     }
     return changed;
+}
+
+QList<UserTaskSnapshot> UserTaskRuntime::exports() const
+{
+    return m_open ? m_store.exports() : QList<UserTaskSnapshot>{};
+}
+
+void UserTaskRuntime::setExportLimit(int limit)
+{
+    m_exportLimit = qBound(1, limit, 6);
+    QTimer::singleShot(0, this, &UserTaskRuntime::dispatchNext);
+}
+
+bool UserTaskRuntime::controlExport(const QString& id, const QString& action)
+{
+    if (!m_open || m_shuttingDown) return false;
+    auto task = m_store.task(id);
+    if (task.kind != UserTaskKind::CacheExport) return false;
+    if (action == "cancel")
+    {
+        if (task.state != UserTaskState::Failed) return cancel(id);
+        task.state = UserTaskState::Cancelled;
+        task.updatedAt = nowUtc();
+        task.error.clear();
+        if (!m_store.update(task)) return false;
+        emit taskChanged(task);
+        return true;
+    }
+    if (action == "clear") return m_store.removeFinishedExport(id);
+    if (action == "pause" && (task.state == UserTaskState::Queued || task.state == UserTaskState::Running))
+    {
+        if (task.state == UserTaskState::Running) task.attemptCount = qMax(0, task.attemptCount - 1);
+        task.state = UserTaskState::Paused;
+    }
+    else if ((action == "resume" && task.state == UserTaskState::Paused)
+             || (action == "retry" && task.state == UserTaskState::Failed))
+    {
+        if (task.state == UserTaskState::Failed) task.attemptCount = 0;
+        task.state = UserTaskState::Queued;
+    }
+    else return false;
+    task.updatedAt = nowUtc();
+    task.error.clear();
+    if (!m_store.update(task)) return false;
+    if (m_exports.remove(id)) emit externalCancellationRequested(id);
+    emit taskChanged(task);
+    QTimer::singleShot(0, this, &UserTaskRuntime::dispatchNext);
+    return true;
 }
 
 void UserTaskRuntime::shutdown()
@@ -199,12 +247,14 @@ QString UserTaskRuntime::submit(UserTaskKind kind,
 
 void UserTaskRuntime::dispatchNext()
 {
-    if (m_shuttingDown || !m_open || m_worker || !m_runningTaskId.isEmpty())
+    const bool localSlot = !m_worker && m_runningTaskId.isEmpty();
+    const bool exportSlot = m_exports.size() < m_exportLimit;
+    if (m_shuttingDown || !m_open || (!localSlot && !exportSlot))
     {
         return;
     }
     QString error;
-    UserTaskSnapshot task = m_store.nextQueued(&error);
+    UserTaskSnapshot task = m_store.nextQueued(&error, exportSlot, localSlot);
     if (!error.isEmpty())
     {
         emit taskFailed({}, error);
@@ -223,12 +273,20 @@ void UserTaskRuntime::dispatchNext()
         emit taskFailed(task.taskId, error);
         return;
     }
-    emit taskChanged(task);
-    m_runningTaskId = task.taskId;
-
+    QTimer::singleShot(0, this, &UserTaskRuntime::dispatchNext);
     if (task.kind == UserTaskKind::CacheExport)
     {
-        emit cacheExportRequested(task);
+        m_exports.insert(task.taskId);
+        emit taskChanged(task);
+        if (m_exports.contains(task.taskId)) emit cacheExportRequested(task);
+        return;
+    }
+    m_runningTaskId = task.taskId;
+    emit taskChanged(task);
+    // A synchronous taskChanged handler may have canceled before a worker existed.
+    if (m_shuttingDown || m_store.task(task.taskId).state != UserTaskState::Running) {
+        m_runningTaskId.clear();
+        QTimer::singleShot(0, this, &UserTaskRuntime::dispatchNext);
         return;
     }
 
@@ -244,9 +302,13 @@ void UserTaskRuntime::dispatchNext()
                     {
                         return;
                     }
-                    m_store.updateProgress(task.taskId, current, total, checkpoint, nullptr);
-                    UserTaskSnapshot changed = m_store.task(task.taskId, nullptr);
-                    if (!changed.taskId.isEmpty())
+                    // Import checkpoints belong to the worker. A delayed GUI callback
+                    // must not overwrite a later durable reservation or completion.
+                    if (task.kind != UserTaskKind::ManagedImport &&
+                        !m_store.updateProgress(task.taskId, current, total, checkpoint))
+                        return;
+                    const auto changed = m_store.task(task.taskId);
+                    if (!changed.taskId.isEmpty() && changed.state == UserTaskState::Running)
                     {
                         emit taskChanged(changed);
                     }
@@ -326,6 +388,7 @@ void UserTaskRuntime::finishTask(const UserTaskSnapshot& original,
         }
         emit taskFailed(task.taskId, task.error);
     }
-    m_runningTaskId.clear();
+    if (task.kind == UserTaskKind::CacheExport) m_exports.remove(task.taskId);
+    else m_runningTaskId.clear();
     QTimer::singleShot(0, this, &UserTaskRuntime::dispatchNext);
 }

@@ -1,4 +1,5 @@
 #include "themehelper.h"
+#include "user_data/applicationpaths.h"
 #include "themeruntime.h"
 
 #include <QApplication>
@@ -23,7 +24,7 @@ namespace QtMusicTheme
 {
 QString themeOverrideDirectory()
 {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
+    return QDir(QtMusicPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
         .filePath(QStringLiteral("styles/themes"));
 }
 namespace
@@ -51,52 +52,22 @@ QStringList assetCandidates(const QString& relativePath, const QString& resource
     };
 
     const QDir appDir(QCoreApplication::applicationDirPath());
-    appendCandidate(QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(relativePath));
+    appendCandidate(QDir(QtMusicPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(relativePath));
     appendCandidate(appDir.filePath(relativePath));
-    appendCandidate(QDir::current().filePath(relativePath));
-
-    QDir probeDir(appDir);
-    for (int depth = 0; depth < 5; ++depth)
+    if (QtMusicPaths::portableRoot().isEmpty())
     {
-        appendCandidate(probeDir.filePath(relativePath));
-        if (!probeDir.cdUp())
-        {
-            break;
-        }
+        appendCandidate(QDir::current().filePath(relativePath));
+        QDir probeDir(appDir);
+        for (int depth = 1; depth < 5 && probeDir.cdUp(); ++depth)
+            appendCandidate(probeDir.filePath(relativePath));
     }
-
     appendCandidate(resourcePath);
     return candidates;
 }
 
 QStringList themeDirectoryCandidates()
 {
-    QStringList candidates;
-    const auto appendCandidate = [&candidates](const QString& path) {
-        const QString cleanPath = QDir::cleanPath(path);
-        if (!candidates.contains(cleanPath))
-        {
-            candidates.append(cleanPath);
-        }
-    };
-
-    const QDir appDir(QCoreApplication::applicationDirPath());
-    appendCandidate(themeOverrideDirectory());
-    appendCandidate(appDir.filePath(QStringLiteral("styles/themes")));
-    appendCandidate(QDir::current().filePath(QStringLiteral("styles/themes")));
-
-    QDir probeDir(appDir);
-    for (int depth = 0; depth < 5; ++depth)
-    {
-        appendCandidate(
-            probeDir.filePath(QStringLiteral("styles/themes")));
-        if (!probeDir.cdUp())
-        {
-            break;
-        }
-    }
-    appendCandidate(QStringLiteral(":/styles/themes"));
-    return candidates;
+    return assetCandidates(QStringLiteral("styles/themes"), QStringLiteral(":/styles/themes"));
 }
 
 QString assetPath(const QString& relativePath, const QString& resourcePath)
@@ -375,6 +346,7 @@ ThemeConfig studioLightTheme()
     ThemeConfig theme = normalizeTheme(QColor("#F7F6F2"), QColor("#A65336"));
     theme.id = QStringLiteral("studio_light");
     theme.displayName = QStringLiteral("Studio Light");
+    theme.displayFont = QStringLiteral("SimSun");
     theme.accentSecondaryColor = QColor("#63745D");
     theme.panelColor = QColor("#FFFEFB");
     theme.elevatedColor = QColor("#EFEDE7");
@@ -485,6 +457,20 @@ void saveTheme(const ThemeConfig& theme)
     settings.setValue("theme/background", theme.backgroundColor);
     settings.setValue("theme/accent", theme.accentColor);
     settings.sync();
+}
+
+bool loadReducedMotion()
+{
+    QSettings settings(themeSettingsPath(), QSettings::IniFormat);
+    return settings.value("appearance/reducedMotion", false).toBool();
+}
+
+bool saveReducedMotion(bool reduced)
+{
+    QSettings settings(themeSettingsPath(), QSettings::IniFormat);
+    settings.setValue("appearance/reducedMotion", reduced);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 void applyTheme(QApplication& application, const ThemeConfig& theme)

@@ -14,6 +14,7 @@
 #include "audio_analysis/audioframeanalyzer.h"
 #include <QCheckBox>
 #include <QComboBox>
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
@@ -32,6 +33,8 @@
 #include <cstring>
 #include <algorithm>
 
+#include "music_commands/musiccommandruntime.h"
+#include "music_assistant/assistantchatruntime.h"
 class VisualizerHost final : public IBasePlugin
 {
 public:
@@ -77,6 +80,40 @@ static double luminance(const QColor& color)
     return .2126 * channel(color.redF()) + .7152 * channel(color.greenF()) + .0722 * channel(color.blueF());
 }
 
+// Losslessly compressed analyser measurements. Keep just one fixture in memory.
+class FeatureRows final : public QBuffer
+{
+public:
+    bool load(const QString& path)
+    {
+        QFile source(path);
+        if (!source.open(QFile::ReadOnly)) return false;
+        setData(qUncompress(source.readAll()));
+        return open(QIODevice::ReadOnly) && !readLine().isEmpty() && !atEnd();
+    }
+    bool next(qreal& time, QVariantMap& frame)
+    {
+        const auto fields=readLine().trimmed().split(',');
+        if (fields.size()!=34) return false;
+        bool ok=false;
+        time=fields[0].toDouble(&ok);
+        if (!ok) return false;
+        frame=audioFrame();
+        frame[QStringLiteral("timestampMs")]=qRound64(time*1000);
+        frame[QStringLiteral("rms")]=fields[1].toDouble(&ok);
+        if (!ok) return false;
+        // Hold the display constant so the detector has to use the linear data.
+        QVariantList raw;
+        raw.reserve(32);
+        for (int i=2;i<34;++i) {
+            raw.append(fields[i].toDouble(&ok));
+            if (!ok) return false;
+        }
+        frame[QStringLiteral("spectralMagnitudes")]=raw;
+        return true;
+    }
+};
+
 class VisualizerTest : public QObject
 {
     Q_OBJECT
@@ -88,6 +125,19 @@ private slots:
             QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/msyh.ttc")));
         if (id >= 0) QApplication::setFont(QFont(QFontDatabase::applicationFontFamilies(id).first(), 10));
 #endif
+    }
+    void configOwnsPluginStringsAfterUnload()
+    {
+        BasicConfigManager config;
+        QString key = QStringLiteral("Visualizer/v1/preset");
+        QString name = QStringLiteral("Lake");
+        QChar* keyChars = key.data();
+        QChar* nameChars = name.data();
+        const auto rawName = QString::fromRawData(nameChars, name.size());
+        config.set(QString::fromRawData(keyChars, key.size()), QVariantList{rawName});
+        keyChars[0] = nameChars[0] = QLatin1Char('X');
+        QCOMPARE(config.get(QStringLiteral("Visualizer/v1/preset")).toList(),
+                 QVariantList{QStringLiteral("Lake")});
     }
     void subscriptionFollowsVisibilityPlaybackAndLifecycle()
     {
@@ -194,6 +244,26 @@ private slots:
             QVERIFY(canvas->isAnimating());
         }
     }
+    void speechChangesTheExistingControls()
+    {
+        VisualizerHost host;
+        VisualizerPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        MusicCommandRuntime runtime({});
+        runtime.setPluginTools("qt_music.visualizer", &plugin);
+        AssistantModelConfig config;
+        config.keyReader = [] { return QString(); };
+        AssistantChatRuntime chat(&runtime, ":memory:", true, {}, nullptr, config);
+        QVERIFY(chat.sendMessage("把可视化切到星环脉冲，然后动感强度调到一百二十，再关掉可视化动效"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat.chatState().value("busy").toBool(), 1200);
+        QCOMPARE(plugin.widget()->findChild<QComboBox*>()->currentIndex(), 1);
+        QCOMPARE(plugin.widget()->findChild<QSlider*>()->value(), 120);
+        QVERIFY(!plugin.widget()->findChild<QCheckBox*>()->isChecked());
+        QVERIFY(!chat.sendMessage("把动感强度调到151"));
+        runtime.setPluginTools("qt_music.visualizer", nullptr);
+        QVERIFY(!chat.sendMessage("打开可视化动效"));
+    }
     void preferencesSurviveRestartWithoutIntroLabels()
     {
         VisualizerHost host;
@@ -222,8 +292,9 @@ private slots:
     void realPluginLoadsAndUnloads()
     {
         VisualizerHost host;
-        QPluginLoader loader(QString::fromUtf8(QTMUSIC_VISUALIZER_PLUGIN_PATH));
+        QPluginLoader loader;
         loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        loader.setFileName(QString::fromUtf8(QTMUSIC_VISUALIZER_PLUGIN_PATH));
         QObject* object = loader.instance();
         QVERIFY2(object, qPrintable(loader.errorString()));
         auto* plugin = qobject_cast<IBasePlugin*>(object);
@@ -674,25 +745,16 @@ private slots:
     void realRockFeaturesProduceVisibleAccents()
     {
         QFETCH(QString,song);
-        const QString path=QFINDTESTDATA(qPrintable(QStringLiteral("data/%1-rock-accents.csv").arg(song)));
-        QFile input(path); QVERIFY(input.open(QFile::ReadOnly));
-        input.readLine();
+        FeatureRows input;
+        QVERIFY(input.load(QFINDTESTDATA(qPrintable(QStringLiteral("data/%1-rock-accents.csv.z").arg(song)))));
         VisualizerWidget canvas; canvas.setMode(2); canvas.resize(720,480); canvas.show();
         canvas.setPlayback(7,true);
         QSignalSpy hits(&canvas,&VisualizerWidget::rippleTriggered);
         qreal start=-1, lastHit=-1; int accents=0, strong=0;
         while (!input.atEnd()) {
-            const auto fields=input.readLine().trimmed().split(',');
-            QCOMPARE(fields.size(),34);
-            const qreal time=fields[0].toDouble();
+            QVariantMap frame; qreal time;
+            QVERIFY(input.next(time,frame));
             if (start<0) start=time;
-            auto frame=audioFrame();
-            frame[QStringLiteral("timestampMs")]=qRound64(time*1000);
-            frame[QStringLiteral("rms")]=fields[1].toDouble();
-            // Hold the display constant: the detector must use the linear data.
-            QVariantList raw;
-            for (int i=2;i<34;++i) raw.append(fields[i].toDouble());
-            frame[QStringLiteral("spectralMagnitudes")]=raw;
             const int before=hits.count(); canvas.setFrame(frame);
             if (time>=start+2 && hits.count()>before) {
                 ++accents;
@@ -714,21 +776,14 @@ private slots:
         QVERIFY(reference.open(QFile::ReadOnly)); reference.readLine();
         QList<qreal> expected;
         while (!reference.atEnd()) expected.append(reference.readLine().split(',')[0].toDouble());
-        QFile input(QFINDTESTDATA("data/dancin-beats.csv"));
-        QVERIFY(input.open(QFile::ReadOnly)); input.readLine();
+        FeatureRows input;
+        QVERIFY(input.load(QFINDTESTDATA("data/dancin-beats.csv.z")));
         VisualizerWidget canvas; canvas.resize(720,480); canvas.show(); canvas.setPlayback(7,true);
         QSignalSpy ripples(&canvas,&VisualizerWidget::rippleTriggered);
         QList<qreal> actual;
         while (!input.atEnd()) {
-            const auto values=input.readLine().trimmed().split(',');
-            QCOMPARE(values.size(),34);
-            const qreal time=values[0].toDouble();
-            auto frame=audioFrame();
-            frame[QStringLiteral("timestampMs")]=qRound64(time*1000);
-            frame[QStringLiteral("rms")]=values[1].toDouble();
-            QVariantList raw;
-            for (int i=2;i<34;++i) raw.append(values[i].toDouble());
-            frame[QStringLiteral("spectralMagnitudes")]=raw;
+            QVariantMap frame; qreal time;
+            QVERIFY(input.next(time,frame));
             const int count=ripples.count(); canvas.setFrame(frame);
             if (time>=64 && count!=ripples.count()) {
                 actual.append(time);

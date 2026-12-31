@@ -71,3 +71,33 @@ test('shell launcher preserves credentials and propagates Docker failures', {
     assert.equal(await readFile(join(root, '.env'), 'utf8'), customized);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('Linux can initialize before starting Docker and validate without deploying', {
+  skip: spawnSync('bash', ['--version'], { stdio: 'ignore' }).status !== 0
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qtmusic-launcher-init-'));
+  await copyFile(new URL('../deployment/start.sh', import.meta.url), join(root, 'start.sh'));
+  const run = (mode: string) => spawnSync('bash', ['-c', `
+    docker() {
+      case "$*" in
+        'compose version'|'compose --env-file .env -f compose.yaml config --quiet') return 0 ;;
+        *) echo "unexpected docker invocation" >&2; return 8 ;;
+      esac
+    }
+    export -f docker
+    bash ./start.sh "$1"
+  `, 'launcher', mode], { cwd: root, encoding: 'utf8' });
+  try {
+    assert.notEqual(run('--unknown').status, 0);
+    await assert.rejects(readFile(join(root, '.env')));
+    assert.notEqual(run('--check').status, 0);
+    await assert.rejects(readFile(join(root, '.env')));
+    const first = run('--init');
+    assert.equal(first.status, 0, first.stderr);
+    const custom = await readFile(join(root, '.env'), 'utf8') + 'SERVER_PORT=9023\n';
+    await writeFile(join(root, '.env'), custom);
+    assert.equal(run('--init').status, 0);
+    assert.equal(run('--check').status, 0);
+    assert.equal(await readFile(join(root, '.env'), 'utf8'), custom);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

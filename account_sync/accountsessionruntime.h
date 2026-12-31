@@ -46,12 +46,6 @@ public:
     bool restore(const QString& serverId, QString* errorMessage = nullptr);
 
 private:
-    struct Observer
-    {
-        QPointer<QObject> context;
-        std::function<void()> callback;
-    };
-
     QUrl baseUrl(const QString& serverId) const;
     void authenticate(const QString& serverId, const QString& username,
                       const QString& password, bool remember,
@@ -68,7 +62,7 @@ private:
     void fail(const QString& message, bool discardCredential = false);
     void tryAutomaticRestore();
     void cancelPendingRequest();
-    void notifyObservers();
+    Q_SIGNAL void snapshotChanged();
     void clearCredential();
 
     ILanConnectionService* m_connections = nullptr;
@@ -78,7 +72,6 @@ private:
     AccountSessionSnapshot m_snapshot;
     AccountCredential m_credential;
     LanRequestContext m_sessionDeviceContext;
-    QList<Observer> m_observers;
     QPointer<QNetworkReply> m_pendingReply;
     QSet<QString> m_restoreAttempts;
     quint64 m_generation = 0;

@@ -26,7 +26,8 @@ struct Profile
     double tail;
 };
 
-const Profile kIdle{0.30, 1.00, 1.00, 0.80, 1.00};
+// One small breath every five seconds. The clip articulates individual joints.
+const Profile kIdle{0.20, 0.48, 0.0, 0.0, 0.0};
 const Profile kDance{0.30, 1.00, 1.80, 0.00, 1.80};
 // The wind-down hands over from Dance, so it keeps the dance's sway and tail or
 // the overlay would drop in amplitude at the same instant the music stops. What
@@ -77,6 +78,7 @@ const Profile& profileFor(Action action)
     case Action::Feed: return kFeed;
     case Action::Play: return kPlay;
     case Action::Drag: return kDrag;
+    case Action::Protest: return kIdle;
     case Action::Sleep: return kSleep;
     case Action::Wake: return kWake;
     case Action::Welcome: return kWelcome;
@@ -161,9 +163,24 @@ void Animation::holdInteraction(double seconds)
 
 void Animation::setDragging(bool dragging)
 {
+    if (m_dragging == dragging) return;
     m_dragging = dragging;
-    m_idleTime = 0;
-    if (!dragging) interact(Action::Welcome, 1.4);
+    if (dragging) {
+        cancelInteract();
+        noteInteraction();
+    } else {
+        interact(Action::Protest, 1.6);
+    }
+    updateMotion();
+}
+
+void Animation::cancelDrag()
+{
+    // Hiding a window or cancelling input is not a drop.
+    if (!m_dragging) return;
+    m_dragging = false;
+    cancelInteract();
+    updateMotion();
 }
 
 Action Animation::action() const
@@ -196,6 +213,12 @@ void Animation::advance(double seconds)
     updateMotion();
 }
 
+void IdleSchedule::reset()
+{
+    // One spontaneous reaction at most before the two-minute nap.
+    m_remaining = 70 + m_random.bounded(41);
+}
+
 Action IdleSchedule::advance(double seconds, const Animation& animation, bool inhibited, bool allowWalking)
 {
     if (!std::isfinite(seconds) || seconds <= 0 || inhibited || animation.playing() ||
@@ -208,7 +231,7 @@ Action IdleSchedule::advance(double seconds, const Animation& animation, bool in
         return m_random.bounded(2) ? Action::WalkLeft : Action::WalkRight;
     }
     static const QList<Action> choices{Action::Nod, Action::Stretch, Action::Think,
-                                      Action::Yawn, Action::Cheer, Action::SitIdle};
+                                      Action::Yawn, Action::SitIdle};
     int selected = m_random.bounded(int(choices.size()) - (m_last >= 0 ? 1 : 0));
     if (m_last >= 0 && selected >= m_last) ++selected;
     m_last = selected;
@@ -257,6 +280,28 @@ void Animation::updateMotion()
         hop = qMax(0.0, std::sin(c)) * 0.70;
     m_motion.lift = profile.lift * amplitude * std::sin(c - LiftLag) + hop;
     m_motion.shear = profile.tail * amplitude * std::sin(c - TailLag);
+}
+
+// Manual gestures share the same six portraits as the expression menu.
+// Automatic actions and chat replies are handled separately by the caller.
+bool stickerForAction(Action action, Sticker* out)
+{
+    switch (action) {
+    case Action::Pet: case Action::Sing: case Action::WalkLeft: case Action::WalkRight:
+    case Action::Nod: case Action::Stretch: case Action::SitIdle:
+        *out = Sticker::Happy; return true;
+    case Action::Dance: case Action::Feed: case Action::Cheer:
+        *out = Sticker::Joy; return true;
+    case Action::Play: case Action::Wake: case Action::Peek: case Action::Startled: case Action::Think:
+        *out = Sticker::Surprised; return true;
+    case Action::Yawn: case Action::Sleep:
+        *out = Sticker::Sad; return true;
+    case Action::Protest: case Action::Stomp: case Action::Drag:
+        *out = Sticker::Angry; return true;
+    case Action::Tumble:
+        *out = Sticker::Cry; return true;
+    default: return false;
+    }
 }
 
 QString stickerName(Sticker sticker)
@@ -316,6 +361,7 @@ QString Animation::sheetName(Action action)
     case Action::Feed: return QStringLiteral("eat");
     case Action::Play: return QStringLiteral("play");
     case Action::Drag: return QStringLiteral("drag");
+    case Action::Protest: return QStringLiteral("protest");
     case Action::Sleep: return QStringLiteral("sleep");
     case Action::Wake: return QStringLiteral("wake");
     case Action::Welcome: return QStringLiteral("welcome");
@@ -328,12 +374,17 @@ QString Animation::clipName(Action action)
     switch (action) {
     // Dance is the other split action: the entrance is her getting into it, and
     // repeating it would restart the move from the top on every pass.
+    case Action::Idle: return QStringLiteral("idle");
+    case Action::Welcome: return QStringLiteral("welcome");
+    case Action::Wake: return QStringLiteral("wake");
+    case Action::Play: return QStringLiteral("play");
     case Action::Dance: return QStringLiteral("dance-in");
     // Not a state she sits in -- one pass, then done. See `clipPlaysOnce`.
     case Action::DanceEnd: return QStringLiteral("dance-end");
     case Action::Pet: return QStringLiteral("pet");
     case Action::Feed: return QStringLiteral("eat");
     case Action::Drag: return QStringLiteral("drag");
+    case Action::Protest: return QStringLiteral("protest");
     // Sleep is the other action that settles: the entrance shows her dozing off,
     // and repeating it would wake her up again on every pass.
     case Action::Sleep: return QStringLiteral("sleep-in");
@@ -385,16 +436,9 @@ QString Animation::clipReturnName(Action action)
 
 bool Animation::clipPlaysOnce(Action action)
 {
-    // The wind-down is a settling motion, not a loop: it walks her out of the
-    // dance and stops on a standing pose. There is nothing to repeat -- replaying
-    // it would read as dancing again -- and nothing to rewind to, because the
-    // pose it lands on is the only restful drawing in the footage and frame 0 is
-    // her mid-dance. The landing is a standing pose with her arms down and her
-    // eyes open, which is the closest a generated take gets to the idle sheet
-    // waiting underneath it.
-    // The user-selected Jimeng touch reaction has different first/last poses.
-    // Play it through once; the window holds it until the actual last frame.
-    if (action == Action::DanceEnd || action == Action::Feed || action == Action::Pet) return true;
+    // The entrance and recovery use matching neutral poses, and must play once.
+    if (action == Action::Welcome || action == Action::Wake || action == Action::Protest ||
+        action == Action::DanceEnd || action == Action::Feed || action == Action::Pet) return true;
     // Original full-body clips settle on a final drawing. The corrected side peeks
     // are a separately authored open/half/closed-eye sequence and can loop gently.
     switch (action) {
@@ -410,7 +454,7 @@ bool Animation::clipPlaysOnce(Action action)
 int Animation::frameCount(Action action)
 {
     switch (action) {
-    case Action::Drag: return 1;
+    case Action::Drag: case Action::Protest: return 1;
     case Action::Pet: case Action::Sleep: case Action::Wake: case Action::Welcome: return 2;
     default: return 3;
     }
@@ -449,9 +493,10 @@ Pose Animation::pose() const
     // cycle -- cycling that sheet's three blink drawings at frameRate() is the
     // flicker the cadence values below exist to prevent.
     if (current == Action::Idle || current == Action::Dance || current == Action::DanceEnd) {
-        // Open, then a single blink inside the 5.2 s cycle. The eyes stay shut
-        // for roughly a quarter of the half-second window.
-        const double t = (std::fmod(m_actionTime, 5.2) - 4.70) / 0.50;
+        // Match the long open gaze and short blink in the resting WebP.
+        const bool idle = current == Action::Idle;
+        const double t = idle ? (std::fmod(m_actionTime, 8.451) - 8.20) / 0.251
+                              : (std::fmod(m_actionTime, 5.2) - 4.70) / 0.50;
         if (t <= 0.0 || t >= 1.0) return {0, 0, 1.0};
         return eyeBlend(qMin(1.0, 1.55 * std::sin(Pi * t)));
     }

@@ -1,6 +1,8 @@
 #include "themediconbutton.h"
 
 #include "duotoneiconrenderer.h"
+#include "widgets/homebuttonmotion.h"
+#include "widgets/uimotion.h"
 
 #include <QApplication>
 #include <QEnterEvent>
@@ -49,6 +51,11 @@ ThemedIconButton::ThemedIconButton(QWidget* parent)
     m_hoverAnimation->setEasingCurve(QEasingCurve::OutCubic);
     m_pressAnimation->setDuration(110);
     m_pressAnimation->setEasingCurve(QEasingCurve::OutCubic);
+}
+
+void ThemedIconButton::enableHomeMotion()
+{
+    if (!m_homeMotion) m_homeMotion = new HomeButtonMotion(this);
 }
 
 void ThemedIconButton::setIconStem(const QString& stem)
@@ -118,7 +125,7 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
             const bool primaryTransport =
                 property("primaryTransport").toBool();
             const bool playlistAdd = property("playlistAddCoverButton").toBool();
-            const bool framed = (!isFlat() && !property("iconOnlyAction").toBool()) || playlistAdd;
+            const bool framed = (!m_homeMotion && !isFlat() && !property("iconOnlyAction").toBool()) || playlistAdd;
             QColor fill = mixedColor(primary, accent, m_hoverProgress);
             QColor outline = mixedColor(primary, accent, m_hoverProgress);
             if (playlistAdd)
@@ -165,6 +172,10 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
                         ? 0.62 + 0.22 * m_hoverProgress
                         : 0.18 + 0.34 * m_hoverProgress);
             }
+            if (m_homeMotion) {
+                fill.setAlphaF(0.11 * m_hoverProgress + 0.05 * m_pressProgress);
+                outline = Qt::transparent;
+            }
 
             QRectF plate = rect();
             plate.adjust(2.0, 2.0, -2.0, -2.0);
@@ -178,6 +189,7 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
                 painter.setBrush(fill);
                 painter.drawRoundedRect(plate, radius, radius);
             }
+            if (m_homeMotion) m_homeMotion->paintRipple(painter, plate, radius, primary);
 
             if (hasFocus())
             {
@@ -191,7 +203,20 @@ void ThemedIconButton::paintEvent(QPaintEvent* event)
                     qMax<qreal>(4.0, radius - 2.0));
             }
 
-            const qreal scale = qMax<qreal>(
+            if (m_homeMotion) {
+                painter.setOpacity(isEnabled() ? 1.0 : 0.42);
+                const auto center = QRectF(rect()).center();
+                const auto ink = applicationColor("qtMusicTheme.color.textSecondary",
+                                                  palette().color(QPalette::ButtonText));
+                const qreal extent = qMin<qreal>(20.0, qMin(width(), height()) - 8);
+                const QRectF bounds(center.x() - extent / 2, center.y() - extent / 2, extent, extent);
+                const qreal emphasis = m_homeMotion->keyboardFocus() ? 1.0 : m_hoverProgress;
+                m_homeMotion->transformIcon(painter, center, m_iconStem, emphasis, primary);
+                if (DuotoneIconRenderer::paintHomeSymbol(painter, bounds, m_iconStem,
+                        mixedColor(ink, primary, emphasis), m_homeMotion->phase(), emphasis)) return;
+                painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            }
+            const qreal scale = m_homeMotion ? 1.0 : qMax<qreal>(
                 0.82,
                 1.0 + 0.025 * m_hoverProgress
                     - 0.06 * m_pressProgress);
@@ -297,6 +322,17 @@ void ThemedIconButton::leaveEvent(QEvent* event)
     QPushButton::leaveEvent(event);
 }
 
+void ThemedIconButton::hideEvent(QHideEvent* event)
+{
+    if (m_homeMotion) {
+        m_hoverAnimation->stop();
+        m_pressAnimation->stop();
+        setHoverProgress(0);
+        setPressProgress(0);
+    }
+    QPushButton::hideEvent(event);
+}
+
 void ThemedIconButton::mousePressEvent(QMouseEvent* event)
 {
     if (event && event->button() == Qt::LeftButton)
@@ -320,8 +356,7 @@ void ThemedIconButton::animateTo(QPropertyAnimation* animation,
         return;
     }
     animation->stop();
-    if (!style()->styleHint(QStyle::SH_Widget_Animate, nullptr, this)
-        || (qApp && qApp->property("qtMusicReducedMotion").toBool())) {
+    if (!UiMotion::enabled(this)) {
         if (animation == m_hoverAnimation) setHoverProgress(value);
         else setPressProgress(value);
         return;

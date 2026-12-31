@@ -39,7 +39,7 @@ public:
     void hidePage();
     bool isPageVisible() const;
 
-    void renderPlayback(const PlaybackSnapshot& snapshot);
+    void renderPlayback(const PlaybackSnapshot& snapshot, double rate = 1.);
     void renderQueue(const PlaybackQueueSnapshot& snapshot);
     void renderLyrics(const ImmersiveLyricsSnapshot& snapshot);
     void setCoverPixmap(const QPixmap& cover);
@@ -58,6 +58,7 @@ signals:
     void seekPreviewRequested(qreal ratio);
     void seekRequested(qreal ratio);
     void lyricSeekRequested(qint64 positionMs);
+    void timedLineReached(qint64 positionMs);
     void volumeRequested(int volume);
     void queueIndexRequested(int index);
     void closeRequested();
@@ -71,6 +72,7 @@ protected:
 
 private:
     void updateResponsiveLayout();
+    void updateLyricMode();
     void updateQueueSelection(int index);
     QString trackSubtitle(const PlaybackQueueItem& item) const;
 
@@ -103,14 +105,20 @@ private:
     ThemedIconButton* m_previousButton;
     ThemedIconButton* m_playButton;
     ThemedIconButton* m_nextButton;
+    ThemedIconButton* m_queueButton;
     QPushButton* m_closeButton;
+    QPushButton* m_lyricMode;
     QPushButton* m_visualizerButton;
     QStackedWidget* m_visualizationStack;
     QListWidget* m_queueList;
     QSlider* m_volumeSlider;
+    QPushButton* m_volumeButton;
     PlaybackSnapshot m_playbackSnapshot;
+    ImmersiveLyricsSnapshot m_lyricSnapshot;
+    int m_queuePreference = -1; // automatic until the user toggles it
+    int m_savedVolume = 20;
     quint64 m_queueRevision = 0;
-    QVector<QString> m_queueIdentity;
+    int m_nowPlayingRow = -1;
     float m_smoothedRms = 0.0F;
     float m_smoothedPeak = 0.0F;
     float m_smoothedBeat = 0.0F;

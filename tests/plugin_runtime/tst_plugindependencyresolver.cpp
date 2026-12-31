@@ -9,6 +9,7 @@ class PluginDependencyResolverTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void blankRequirementCannotSelectAnUnrelatedProvider();
     void onlyStartedGenerationResolvesAtRuntime();
     void duplicateStageCannotRewriteStartedGeneration();
     void committedGenerationCanBeRestoredAtomically();
@@ -169,6 +170,25 @@ void stageAndCommit(PluginCapabilityRegistry* registry,
                                       {{capabilityId, version}}));
     QVERIFY(registry->commitGeneration(providerId, generation));
 }
+}
+
+void PluginDependencyResolverTest::blankRequirementCannotSelectAnUnrelatedProvider()
+{
+    PluginCapabilityRegistry registry;
+    stageAndCommit(&registry, "music.catalog", QVersionNumber(1, 1), "catalog", 1);
+    // The registry can enumerate all providers with an empty filter. A
+    // capability requirement must always refer to a specific capability.
+    QCOMPARE(registry.providers().size(), 1);
+    for (const auto& name : {QString(), QStringLiteral("  ")})
+    {
+        const PluginCapabilityRequirement requirement{name, QStringLiteral(">=1.0 <2.0"), true};
+        const auto runtime = registry.resolve(requirement);
+        const auto plan = registry.resolveForPlanning(requirement, {});
+        QCOMPARE(runtime.failure, PluginCapabilityResolutionFailure::InvalidRequirement);
+        QCOMPARE(plan.failure, runtime.failure);
+        QVERIFY(!runtime.resolved && !plan.resolved);
+        QVERIFY(runtime.compatibleProviders.isEmpty() && plan.compatibleProviders.isEmpty());
+    }
 }
 
 void PluginDependencyResolverTest::onlyStartedGenerationResolvesAtRuntime()

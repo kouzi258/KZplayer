@@ -45,6 +45,8 @@ QString stateText(UserTaskState state)
 {
     switch (state)
     {
+    case UserTaskState::Paused:
+        return QStringLiteral("paused");
     case UserTaskState::Running:
         return QStringLiteral("running");
     case UserTaskState::Succeeded:
@@ -61,6 +63,7 @@ QString stateText(UserTaskState state)
 
 UserTaskState stateFromText(const QString& value)
 {
+    if (value == QStringLiteral("paused")) return UserTaskState::Paused;
     if (value == QStringLiteral("running"))
     {
         return UserTaskState::Running;
@@ -254,7 +257,11 @@ bool UserTaskStore::updateProgress(const QString& taskId,
     query.addBindValue(taskId);
     if (query.exec())
     {
-        return true;
+        if (query.numRowsAffected() == 1)
+            return true;
+        if (errorMessage)
+            *errorMessage = QStringLiteral("任务已停止或不存在");
+        return false;
     }
     if (errorMessage)
     {
@@ -268,17 +275,11 @@ bool UserTaskStore::requestCancel(const QString& taskId, QString* errorMessage)
     QSqlQuery query(m_database);
     query.prepare(QStringLiteral(
         "UPDATE user_tasks SET state='cancelled',error_text='用户取消',updated_at=? "
-        "WHERE task_id=? AND state IN ('queued','running')"));
+        "WHERE task_id=? AND state IN ('queued','running','paused')"));
     query.addBindValue(nowUtc());
     query.addBindValue(taskId);
-    if (query.exec())
-    {
-        return true;
-    }
-    if (errorMessage)
-    {
-        *errorMessage = query.lastError().text();
-    }
+    if (query.exec()) return query.numRowsAffected() == 1;
+    if (errorMessage) *errorMessage = query.lastError().text();
     return false;
 }
 
@@ -286,18 +287,44 @@ bool UserTaskStore::hasActive(UserTaskKind kind) const
 {
     QSqlQuery query(m_database);
     query.prepare(QStringLiteral(
-        "SELECT 1 FROM user_tasks WHERE kind=? AND state IN ('queued','running') LIMIT 1"));
+        "SELECT 1 FROM user_tasks WHERE kind=? AND state IN ('queued','running','paused') LIMIT 1"));
     query.addBindValue(kindText(kind));
     return query.exec() && query.next();
 }
 
-UserTaskSnapshot UserTaskStore::nextQueued(QString* errorMessage) const
+QList<UserTaskSnapshot> UserTaskStore::exports() const
+{
+    QList<UserTaskSnapshot> rows;
+    QSqlQuery query(m_database);
+    if (query.exec(QStringLiteral(
+        "SELECT task_id,kind,state,priority,progress_current,progress_total,attempt_count,"
+        "max_attempts,payload_json,checkpoint_json,result_json,error_text,created_at,updated_at "
+        "FROM user_tasks WHERE kind='cache_export' ORDER BY created_at,rowid")))
+    {
+        while (query.next()) rows.append(fromQuery(query));
+    }
+    return rows;
+}
+
+bool UserTaskStore::removeFinishedExport(const QString& id)
+{
+    QSqlQuery query(m_database);
+    query.prepare(QStringLiteral("DELETE FROM user_tasks WHERE task_id=? AND kind='cache_export' "
+                                 "AND state IN ('succeeded','cancelled')"));
+    query.addBindValue(id);
+    return query.exec() && query.numRowsAffected() == 1;
+}
+
+UserTaskSnapshot UserTaskStore::nextQueued(QString* errorMessage,
+                                           bool allowExports, bool allowLocal) const
 {
     QSqlQuery query(m_database);
     if (!query.exec(QStringLiteral(
             "SELECT task_id,kind,state,priority,progress_current,progress_total,attempt_count,"
             "max_attempts,payload_json,checkpoint_json,result_json,error_text,created_at,updated_at "
-            "FROM user_tasks WHERE state='queued' ORDER BY priority DESC,created_at ASC LIMIT 1")))
+            "FROM user_tasks WHERE state='queued' %1 ORDER BY priority DESC,created_at,rowid LIMIT 1")
+            .arg(!allowExports ? QStringLiteral("AND kind!='cache_export'")
+                 : !allowLocal ? QStringLiteral("AND kind='cache_export'") : QString())))
     {
         if (errorMessage)
         {

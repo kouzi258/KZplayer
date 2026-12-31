@@ -1,145 +1,17 @@
 #include "music_assistant/assistantchatruntime.h"
+#include "music_assistant/spokenplan.h"
+#include "music_commands/musiccommandcatalog.h"
 #include "music_commands/musiccommandexecutor.h"
 #include "music_commands/musiccommandruntime.h"
 #include <QJsonDocument>
+#include "interface/IPluginMusicTools.h"
 #include <QSignalSpy>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
 #include <cstring>
 
-class FakeReply final : public QNetworkReply
-{
-  public:
-    FakeReply(const QNetworkRequest &request, QByteArray bytes, int status, int delay,
-              QObject *parent)
-        : QNetworkReply(parent), m_bytes(std::move(bytes))
-    {
-        setRequest(request);
-        setUrl(request.url());
-        setOperation(QNetworkAccessManager::PostOperation);
-        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
-        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
-        QTimer::singleShot(delay, this, [this] {
-            if (m_aborted)
-                return;
-            emit readyRead();
-            setFinished(true);
-            emit finished();
-        });
-    }
-    void abort() override
-    {
-        m_aborted = true;
-    }
-    qint64 bytesAvailable() const override
-    {
-        return m_bytes.size() - m_offset + QIODevice::bytesAvailable();
-    }
-
-  protected:
-    qint64 readData(char *data, qint64 maximum) override
-    {
-        const qint64 count = qMin(maximum, qint64(m_bytes.size()) - m_offset);
-        if (count <= 0)
-            return -1;
-        std::memcpy(data, m_bytes.constData() + m_offset, size_t(count));
-        m_offset += count;
-        return count;
-    }
-
-  private:
-    QByteArray m_bytes;
-    qint64 m_offset = 0;
-    bool m_aborted = false;
-};
-class FakeNetwork final : public QNetworkAccessManager
-{
-  public:
-    QList<QByteArray> replies;
-    QList<QJsonObject> requests;
-    int status = 200, delay = 0;
-
-  protected:
-    QNetworkReply *createRequest(Operation, const QNetworkRequest &request,
-                                 QIODevice *body) override
-    {
-        requests.append(QJsonDocument::fromJson(body->readAll()).object());
-        return new FakeReply(request, replies.isEmpty() ? QByteArray("{}") : replies.takeFirst(),
-                             status, delay, this);
-    }
-};
-class FakeExecutor final : public MusicCommandExecutor
-{
-  public:
-    QList<MusicCommandRequest> executed;
-    qint64 revision = 7;
-    QString playbackState = "paused";
-    QString playOutcome = "succeeded", playCode = "PLAYING";
-    bool failAtVerification = false;
-    int volume = 20;
-    bool muted = false, changeVolumeAtVerification = false;
-    QString mode = "random";
-    bool pageAvailable = true;
-    QString contextKey() const override
-    {
-        return "test";
-    }
-    qint64 controlRevision() const override
-    {
-        return revision;
-    }
-    void execute(QObject *, QObject *, const MusicCommandRequest &request,
-                 Completion completion) override
-    {
-        executed.append(request);
-        if (request.command == "app.open") {
-            completion(pageAvailable ? "succeeded" : "failed", pageAvailable ? "PAGE_OPENED" : "PAGE_UNAVAILABLE",
-                {{"page", request.arguments.value("page")}, {"opened", pageAvailable}});
-            return;
-        }
-        if (request.command == "volume.set" || request.command == "mute.set" || request.command == "mode.set") {
-            if (request.expectedControlRevision != revision) { completion("failed", "STALE_CONTEXT", {}); return; }
-            if (request.command == "volume.set") volume = request.arguments.value("value").toInt();
-            if (request.command == "mute.set") muted = request.arguments.value("muted").toBool();
-            if (request.command == "mode.set") mode = request.arguments.value("mode").toString();
-            ++revision;
-            completion("succeeded", "OK", {{"controlRevision", QString::number(revision)},
-                {"playbackSessionId", "1"}, {"state", playbackState}, {"volume", volume},
-                {"muted", muted}, {"mode", mode}});
-            return;
-        }
-        if (request.command == "play" && request.expectedControlRevision != revision)
-        {
-            completion("failed", "SUPERSEDED", {});
-            return;
-        }
-        if (request.command == "play")
-        {
-            ++revision;
-            playbackState = playOutcome == "succeeded" ? "playing" : "failed";
-            completion(playOutcome, playCode,
-                       {{"controlRevision", QString::number(revision)}, {"state", playbackState},
-                        {"playbackSessionId", "1"}, {"title", QStringLiteral("测试歌曲")}});
-        }
-        else if (request.command == "search")
-            completion("succeeded", "OK",
-                       {{"tracks", QJsonArray{QJsonObject{{"trackRef", "track-test"},
-                                                          {"title", "测试歌曲"}}}}});
-        else if (request.command == "playlist.create")
-            completion("succeeded", "OK", {{"name", request.arguments.value("name")},
-                       {"added", 0}, {"skipped", 0}, {"failed", 0}});
-        else
-        {
-            if (failAtVerification && request.command == "status") playbackState = "failed";
-            if (changeVolumeAtVerification && request.command == "status") volume = 7;
-            completion("succeeded", "OK",
-                       {{"state", playbackState}, {"controlRevision", QString::number(revision)},
-                        {"volume", volume}, {"muted", muted}, {"mode", mode},
-                        {"playbackSessionId", "1"}, {"title", QStringLiteral("测试歌曲")}});
-        }
-    }
-};
+#include "assistantfixtures.h"
 class FakeVideoExecutor final : public MusicCommandExecutor
 {
   public:
@@ -193,45 +65,239 @@ class FakeVideoExecutor final : public MusicCommandExecutor
         completion("succeeded", request.command == "video.open" ? "DIALOG_OPENED" : "OK", snapshot());
     }
 };
-static QByteArray completion(const QJsonObject &message, const QString &reason = "stop")
-{
-    return QJsonDocument(
-               QJsonObject{{"choices", QJsonArray{QJsonObject{{"message", message},
-                                                              {"finish_reason", reason}}}}})
-        .toJson();
-}
-static QByteArray answer(const QString &text = QStringLiteral("嗨～我是小汐，今天也陪你聊聊！"))
-{
-    return completion({{"role", "assistant"},
-                       {"content", QString::fromUtf8(QJsonDocument(QJsonObject{{"reply", text},
-                                                                               {"emotion", "happy"},
-                                                                               {"bubble", true}})
-                                                         .toJson(QJsonDocument::Compact))}});
-}
-static QByteArray tool(const QString &name, const QString &arguments = "{}",
-                       const QString &id = "call-test")
-{
-    return completion(
-        {{"role", "assistant"},
-         {"content", QJsonValue::Null},
-         {"tool_calls", QJsonArray{QJsonObject{
-                            {"id", id},
-                            {"type", "function"},
-                            {"function", QJsonObject{{"name", name}, {"arguments", arguments}}}}}}},
-        "tool_calls");
-}
-static AssistantModelConfig config()
-{
-    AssistantModelConfig config;
-    config.keyReader = [] { return QStringLiteral("test-secret-never-persist"); };
-    config.turnTimeoutMs = 2000;
-    return config;
-}
+
+class SpeedToolFixture : public QObject, public IPluginMusicTools {
+    Q_OBJECT
+    Q_INTERFACES(IPluginMusicTools)
+public:
+    QByteArray toolReadme() const override {
+        QFile file(QFINDTESTDATA("../../plugins/playback_speed/README.md"));
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    }
+    double rate = 1;
+    QJsonObject invokeTool(const QString& name, const QJsonObject& args, QString*) override {
+        if (name == "plugin.speed.set") rate = args.value("rate").toDouble();
+        return {{"message", QStringLiteral("已设为 %1 倍。").arg(rate)}, {"rate", rate}};
+    }
+};
 
 class AssistantChatTest : public QObject
 {
     Q_OBJECT
   private slots:
+    void everyAdvertisedToolHasAWorkingUtterance()
+    {
+        QJsonArray catalog = musicCommandCatalog(true, true);
+        const QDir plugins(QFINDTESTDATA("../../plugins"));
+        QVERIFY(plugins.exists());
+        for (const auto &folder : plugins.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            QFile file(plugins.filePath(folder + "/README.md"));
+            if (!file.open(QIODevice::ReadOnly)) continue;
+            for (const auto &item : readToolDefinitions(file.readAll())) {
+                if (catalog.contains(item)) continue; // Bundled host bindings and video.
+                auto tool = item.toObject();
+                tool.insert("provider", folder);
+                tool.insert("generation", "test");
+                QVERIFY2(validPluginToolRules(tool), qPrintable(tool.value("name").toString()));
+                catalog.append(tool);
+            }
+        }
+        for (const auto &item : catalog) {
+            const auto tool = item.toObject();
+            const auto name = tool.value("name").toString();
+            const auto examples = tool.value("examples").toArray();
+            QVERIFY2(!examples.isEmpty(), qPrintable(name));
+            for (const auto &example : examples) {
+                const auto actions = SpokenPlan::match(example.toString(), catalog);
+                bool found = false;
+                for (const auto &action : actions)
+                    if (action.toObject().value("name") == name) found = true;
+                QVERIFY2(found, qPrintable(name + " / " + example.toString()));
+            }
+        }
+    }
+    void everydayPhrasesUseTheRightControl()
+    {
+        const auto catalog = musicCommandCatalog(true, true);
+        const QList<QPair<QString,QString>> cases{
+            {"现在听的是哪首","status"}, {"告诉我这首歌是谁唱的","status"},
+            {"把正在播放的歌加入我喜欢","favorite.set"},
+            {"帮我把正在播放的这首歌加入歌单《晚安》","playlist.add"},
+            {"把声音调高二十","volume.adjust"}, {"给我关了静音","mute.set"},
+            {"先放一首，再把音量调到百分之五十","volume.set"},
+            {"开始听歌","resume"}, {"播放下一首，然后告诉我这首歌是谁唱的","status"},
+            {"我想听《别，别再说》","play"}, {"暂停，最后打开歌词","app.open"}};
+        for (const auto &[input, name] : cases) {
+            const auto plan = SpokenPlan::match(input, catalog);
+            QVERIFY2(!plan.isEmpty() && plan.last().toObject().value("name") == name, qPrintable(input));
+        }
+        for (const auto &input : QStringList{"音量调到零十","音量调到一百零","快进十百秒",
+                                              "暂停，最后打开未知设备","暂停，别继续","下一首？"})
+            QVERIFY2(SpokenPlan::match(input, catalog).isEmpty(), qPrintable(input));
+        const auto first = SpokenPlan::match("快进一百二十秒", catalog).first().toObject();
+        QCOMPARE(first.value("args").toObject().value("deltaSeconds").toInt(),120);
+    }
+    void colloquialPhrasesBindTheIntendedValues()
+    {
+        const auto catalog = musicCommandCatalog(true,true);
+        const auto first = [&](const QString &phrase) {
+            const auto plan = SpokenPlan::match(phrase,catalog);
+            return plan.isEmpty() ? QJsonObject{} : plan.first().toObject();
+        };
+        const auto singer = first("我想听周杰伦唱的晴天");
+        QCOMPARE(singer.value("artist").toString(),QStringLiteral("周杰伦"));
+        QCOMPARE(singer.value("args").toObject().value("query").toString(),QStringLiteral("晴天"));
+        for (const auto &phrase : QStringList{"放一下我的晚风歌单","把这首歌放到晚风歌单里","把这首加到《晚风》"}) {
+            const auto step = first(phrase);
+            QCOMPARE(step.value("name").toString(),"playlist.list");
+            QCOMPARE(step.value("args").toObject().value("name").toString(),QStringLiteral("晚风"));
+        }
+        for (const auto &phrase : QStringList{"给我找首周杰伦的歌","搜一下周杰伦的歌曲"})
+            QCOMPARE(first(phrase).value("args").toObject().value("query").toString(),QStringLiteral("周杰伦"));
+        QCOMPARE(first("把声音降到百分之二十").value("args").toObject().value("value").toInt(),20);
+        QCOMPARE(first("声音小一些").value("args").toObject().value("delta").toInt(),-5);
+        QCOMPARE(first("能帮我把音量调到三十吗").value("args").toObject().value("value").toInt(),30);
+        QVERIFY(first("你觉得能帮我把音量调到三十吗").isEmpty());
+        QVERIFY(first("能帮我把音量调到三十吗？").isEmpty());
+        QVERIFY(first("安静一下").isEmpty());
+        const auto choice = SpokenPlan::unresolvedRequest("安静一下",catalog);
+        QVERIFY(choice.contains("静音") && choice.contains("暂停"));
+        QCOMPARE(first("随便放一首").value("args").toObject().value("view").toString(),"sample");
+        QCOMPARE(first("来首歌试试").value("name").toString(),"library.play");
+        QCOMPARE(first("这首歌还有多久").value("name").toString(),"status");
+        QCOMPARE(first("打开《晚风》歌单").value("name").toString(),"playlist.list");
+    }
+    void unresolvedMultiStepRequestsNeverRunOnlyTheFirstPart()
+    {
+        const auto catalog = musicCommandCatalog(true,true);
+        for (const auto &text : QStringList{"先播放《山海》，再调成一倍半", "创建歌单《晚风》，然后打开未知设备",
+                                             "播放歌单《早晨》，然后把这首歌复印出来"}) {
+            QVERIFY(SpokenPlan::match(text,catalog).isEmpty());
+            QVERIFY2(!SpokenPlan::unresolvedRequest(text,catalog).isEmpty(),qPrintable(text));
+        }
+    }
+    void offlineMvCommandsNeverControlMusicInstead()
+    {
+        FakeExecutor music;
+        FakeVideoExecutor video;
+        MusicCommandRuntime commands([] { return QJsonObject{}; });
+        commands.setExecutor(&music);
+        commands.setVideoExecutor(&video);
+        AssistantModelConfig offline;
+        offline.keyReader = [] { return QString(); };
+        AssistantChatRuntime chat(&commands, ":memory:", true, {}, nullptr, offline);
+        for (const auto &[words, command] : QList<QPair<QString, QString>>{
+            {"播放这首歌的MV","video.current"},{"暂停MV","video.pause"},{"继续播放视频","video.resume"},
+            {"看看MV状态","video.status"},{"关闭视频","video.stop"},{"打开视频选择器","video.open"}}) {
+            const int prior = video.executed.size();
+            QVERIFY2(chat.sendMessage(words), qPrintable(words));
+            QTRY_VERIFY_WITH_TIMEOUT(!chat.chatState().value("busy").toBool(), 1500);
+            QCOMPARE(video.executed.size(), prior + 1);
+            QCOMPARE(video.executed.last().command, command);
+        }
+        commands.setVideoExecutor(nullptr);
+        QVERIFY(!chat.sendMessage("播放这首歌的MV"));
+        QVERIFY(music.executed.isEmpty());
+    }
+    void offlineVideoRequiresAnExplicitSource()
+    {
+        FakeVideoExecutor video;
+        MusicCommandRuntime commands([] { return QJsonObject{}; });
+        commands.setVideoExecutor(&video);
+        AssistantModelConfig offline;
+        offline.keyReader = [] { return QString(); };
+        AssistantChatRuntime chat(&commands, ":memory:", true, {}, nullptr, offline);
+        QVERIFY(!chat.sendMessage("播放视频《只有片名》"));
+        QVERIFY(!chat.sendMessage("不要播放视频《D:/Videos/Day 1.mp4》"));
+        QVERIFY(video.executed.isEmpty());
+        QVERIFY(chat.sendMessage("播放视频《D:/Videos/Day 1.mp4》"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat.chatState().value("busy").toBool(), 1200);
+        QCOMPARE(video.executed.size(), 1);
+        QCOMPARE(video.executed.first().command, "video.play");
+        QCOMPARE(video.executed.first().arguments.value("source").toString(), "D:/Videos/Day 1.mp4");
+    }
+    void aDelayedOrNegativeRequestCannotBecomeAnImmediateWrite()
+    {
+        QTemporaryDir directory;
+        FakeNetwork network;
+        FakeExecutor music;
+        MusicCommandRuntime commands([] { return QJsonObject{}; });
+        commands.setExecutor(&music);
+        auto settings = config();
+        settings.preferLocalControls = true;
+        AssistantChatRuntime chat(&commands, directory.filePath("chat.db"), true,
+                                  [&] { return music.revision; }, nullptr, settings, &network);
+        for (const auto &input : QStringList{"十分钟后暂停", "明天早上八点播放歌单《晚风》",
+                                            "如果先暂停再下一首会怎么样", "不要暂停", "“暂停”是什么意思",
+                                            "我没让你暂停", "我不是让你暂停", "暂时不暂停", "暂停一下？",
+                                            "暂停五分钟", "过一刻钟暂停", "等一下再暂停",
+                                            "先暂停，再把音乐调成一倍半", "先暂停，再快进两百小时"}) {
+            network.replies = {tool("music_pause"), answer(), answer(), answer()};
+            QString error;
+            if (chat.sendMessage(input, &error))
+                QTRY_VERIFY_WITH_TIMEOUT(!chat.chatState().value("busy").toBool(), 2000);
+            for (const auto &request : std::as_const(music.executed))
+                QVERIFY2(request.command == "status", qPrintable(input + " -> " + request.command));
+            music.executed.clear();
+        }
+    }
+    void pluginToolsFollowCurrentTurnAndGeneration() {
+        QTemporaryDir directory;
+        FakeNetwork network;
+        FakeExecutor music;
+        MusicCommandRuntime commands([] { return QJsonObject{}; });
+        commands.setExecutor(&music);
+        SpeedToolFixture speed;
+        commands.setPluginTools("speed", &speed);
+        AssistantChatRuntime chat(&commands, directory.filePath("chat.sqlite"), true,
+            [&] { return music.revision; }, nullptr, config(), &network);
+        const auto spoken = QStringLiteral("这首歌用一倍半播放");
+        const auto set = tool("music_plugin_speed_set", R"({"rate":1.5})");
+        network.replies = {set, answer()};
+        QVERIFY(chat.sendMessage(spoken));
+        QTRY_VERIFY(!chat.chatState().value("busy").toBool());
+        QCOMPARE(speed.rate, 1.5);
+        QVERIFY(chat.history().last().toObject().value("reply").toString().contains("1.5"));
+        QCOMPARE(music.executed.size(), 0);
+        const auto advertised = QJsonDocument(network.requests.first().value("tools").toArray()).toJson();
+        QVERIFY(advertised.contains("music_plugin_speed_set"));
+
+        network.replies = {set, answer()};
+        QVERIFY(chat.sendMessage(QStringLiteral("把播放速度调到 1.5 倍")));
+        QTRY_VERIFY(!chat.chatState().value("busy").toBool());
+        QCOMPARE(speed.rate, 1.5);
+        QCOMPARE(music.executed.size(), 0);
+        network.replies = {tool("music_plugin_speed_get"), answer()};
+        QVERIFY(chat.sendMessage(QStringLiteral("现在播放速度是多少")));
+        QTRY_VERIFY(!chat.chatState().value("busy").toBool());
+        QVERIFY(chat.history().last().toObject().value("reply").toString().contains("1.5"));
+        QCOMPARE(music.executed.size(), 0);
+
+        speed.rate = 1;
+        network.replies = {tool("music_plugin_speed_set", R"({"rate":2})"), answer()};
+        QVERIFY(chat.sendMessage(spoken));
+        QTRY_VERIFY(!chat.chatState().value("busy").toBool());
+        QCOMPARE(speed.rate, 1.0);
+
+        network.replies = {set, answer()};
+        QVERIFY(chat.sendMessage(spoken));
+        commands.setPluginTools("speed", nullptr);
+        commands.setPluginTools("speed", &speed);
+        QTRY_VERIFY(!chat.chatState().value("busy").toBool());
+        QCOMPARE(speed.rate, 1.0);
+        QVERIFY(chat.history().last().toObject().value("reply").toString().contains(QStringLiteral("停用")));
+
+        commands.setPluginTools("speed", nullptr);
+        network.requests.clear();
+        network.replies = {set, answer(QStringLiteral("已经加速"))};
+        QVERIFY(chat.sendMessage(spoken));
+        QTRY_VERIFY(!chat.chatState().value("busy").toBool());
+        QVERIFY(!QJsonDocument(network.requests.first().value("tools").toArray()).toJson().contains("music_plugin_speed_set"));
+        QCOMPARE(speed.rate, 1.0);
+        QCOMPARE(music.executed.size(), 0);
+        QVERIFY(chat.history().last().toObject().value("reply").toString().contains(QStringLiteral("停用")));
+    }
+
     void commonControlsRequirePositiveCurrentIntent()
     {
         for (const auto& entry : QList<QPair<QString, QString>>{
@@ -242,6 +308,8 @@ class AssistantChatTest : public QObject
             {QStringLiteral("打开软件设置"), "app.open"}, {QStringLiteral("进入服务器页面"), "app.open"}})
             QCOMPARE(AssistantChatRuntime::allowedWrites(entry.first), QSet<QString>{entry.second});
         for (const auto& text : QStringList{QStringLiteral("不要切下一首"), QStringLiteral("别调音量"),
+            QStringLiteral("不是让你下一首"), QStringLiteral("我没有叫你调音量"), QStringLiteral("下一首？"),
+            QStringLiteral("把音箱音量调到19"), QStringLiteral("灵犀音箱下一首"),
             QStringLiteral("不切换到单曲循环"), QStringLiteral("别打开设置"), QStringLiteral("如果我说下一首"),
             QStringLiteral("她说“打开设置”"), QStringLiteral("怎么取消静音"), QStringLiteral("解释音量设置"),
             QStringLiteral("请播放视频 https://media.test/movie.mp4，然后不要静音")}) {
@@ -985,6 +1053,7 @@ class AssistantChatTest : public QObject
         for (const auto &entry : cases)
             QCOMPARE(AssistantChatRuntime::allowedWrites(entry.first), QSet<QString>{entry.second});
         for (const auto &text : {QStringLiteral("不要播放视频 https://media.test/clip.mp4"),
+                                 QStringLiteral("我没让你暂停视频"), QStringLiteral("暂停视频？"),
                                  QStringLiteral("不暂停视频"), QStringLiteral("别打开本地视频"),
                                  QStringLiteral("她说“播放视频 https://media.test/clip.mp4”"),
                                  QStringLiteral("如果我说暂停视频会怎样"),

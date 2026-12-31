@@ -19,6 +19,7 @@
 void QtMusic::initApplicationSettings()
 {
     AppSettingsBindings bindings;
+    bindings.saveReducedMotion = QtMusicTheme::saveReducedMotion;
     bindings.playbackPreferences = [this] {
         return playbackSessionRuntime ? playbackSessionRuntime->preferences() : PlaybackPreferences{};
     };
@@ -29,6 +30,7 @@ void QtMusic::initApplicationSettings()
         return playbackSessionRuntime && playbackSessionRuntime->setPreferences(value, error);
     };
     bindings.commands = [this] { return musicCommandRuntime ? musicCommandRuntime->commandCatalog() : QJsonArray{}; };
+    bindings.toolReadme = [this] { return musicCommandRuntime ? musicCommandRuntime->catalogReadmePath() : QString(); };
     bindings.servers = lanLibraryService;
     bindings.audio = audioOutputController;
     bindings.themes = corePluginAdapter ? corePluginAdapter->themeManager() : nullptr;
@@ -53,7 +55,12 @@ void QtMusic::initApplicationSettings()
 
 bool QtMusic::openApplicationPage(const QString& page)
 {
-    if (page == "settings") {
+    if (page == "lyrics") {
+        if (!immersivePlaybackPage || !playbackCoordinator) return false;
+        showImmersivePlaybackPage();
+    } else if (page == "local" || page == "favorites" || page == "recent") {
+        onBtFormClick(page == "favorites" ? 3 : page == "local" ? 4 : 5);
+    } else if (page == "settings") {
         if (!settingsPage) return false;
         showModulePage(settingsPage);
     } else if (page == "plugins") {
@@ -68,10 +75,19 @@ bool QtMusic::openApplicationPage(const QString& page)
         else if (page == "assistant") pluginId = "qt_music.music_assistant";
         else if (page == "desktop-pet") pluginId = "qt_music.desktop_pet";
         else if (page == "voice") pluginId = "qt_music.deepseek_voice";
+        else if (page == "playlist") pluginId = "qt_music.playlist";
+        else if (page == "online") pluginId = "qt_music.online_music";
+        else if (page == "phone") pluginId = "qt_music.phone_link";
+        else if (page == "board") pluginId = "qt_music.board_link";
+        else if (page == "visualizer") pluginId = "qt_music.visualizer";
+        else if (page == "speed") pluginId = "qt_music.playback_speed";
+        else if (page == "mv") pluginId = "qt_music.mv_player";
+        else if (page == "upload") pluginId = "qt_music.upload";
         else if (page == "theme" && pluginSystem) pluginId = pluginSystem->pluginIdForCapability(PluginCapabilities::ThemeSelector);
         if (pluginId.isEmpty() || !pluginWidgetHost || !pluginWidgetHost->isAccessAllowed(pluginId)) return false;
         if (!showPluginWidgetPage(pluginId)) return false;
     }
+    if (page != "lyrics") hideImmersivePlaybackPage();
     if (isMinimized()) showNormal();
     else show();
     raise();
@@ -83,6 +99,7 @@ void QtMusic::configureApplicationCommands(MusicToolContext& context)
 {
     context.configurePlayback = [this](const QString& command, const QJsonObject& arguments) {
         if (command == "volume.set") setPlayerVolume(arguments.value("value").toInt());
+        else if (command == "seek") playbackCoordinator->seekTo(arguments.value("positionMs").toInteger());
         else if (command == "mute.set") setPlayerMuted(arguments.value("muted").toBool());
         else if (command == "mode.set") {
             const auto mode = arguments.value("mode").toString();

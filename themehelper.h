@@ -57,6 +57,8 @@ struct ThemeConfig
 ThemeConfig defaultTheme();
 ThemeConfig loadTheme();
 void saveTheme(const ThemeConfig& theme);
+bool loadReducedMotion();
+bool saveReducedMotion(bool reduced);
 void applyTheme(QApplication& application, const ThemeConfig& theme);
 ThemeConfig makeTheme(const QColor& backgroundColor, const QColor& accentColor);
 ThemeConfig themeById(const QString& themeId);

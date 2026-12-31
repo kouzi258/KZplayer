@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mvvideobackend.h"
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QWidget>
 
@@ -9,8 +10,12 @@ class QFileDialog;
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QSlider;
+class QStackedLayout;
 class QVBoxLayout;
+class QTimer;
+class MvTransportButton;
+class MvPoster;
+class MvSlider;
 class MvCatalogWidget;
 class QTabWidget;
 
@@ -48,12 +53,20 @@ signals:
 protected:
     bool eventFilter(QObject* object, QEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragLeaveEvent(QDragLeaveEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 private:
     void chooseFile();
     void openAddress();
     void updateControls();
+    void showPosterBeforeSwitch(bool opening);
+    void setupShortcuts();
+    void syncFullScreenControls();
+    void setControlsHidden(bool hidden);
+    void watchPointer();
+    void updateSoundControls();
+    void stepBy(qint64 milliseconds);
     void updateTime();
     void showError(const QString& message);
     void leaveFullScreen(bool resume);
@@ -65,17 +78,28 @@ private:
     QTabWidget* m_tabs;
     QVBoxLayout* m_layout;
     QWidget* m_surface;
+    QStackedLayout* m_stage;
+    MvPoster* m_poster;
+    QWidget* m_info;
+    QWidget* m_bar;
+    QTimer* m_idleWatch;
+    QElapsedTimer m_idleElapsed;
+    QPoint m_pointer;
+    bool m_controlsHidden = false;
     QWidget* m_video;
     QLineEdit* m_address;
     QLabel* m_title;
     QLabel* m_status;
     QLabel* m_time;
-    QPushButton* m_play;
-    QPushButton* m_stop;
-    QPushButton* m_mute;
-    QPushButton* m_fullScreenButton;
-    QSlider* m_position;
-    QSlider* m_volume;
+    QLabel* m_level;
+    MvTransportButton* m_play;
+    MvTransportButton* m_stop;
+    MvTransportButton* m_back;
+    MvTransportButton* m_forward;
+    MvTransportButton* m_mute;
+    MvTransportButton* m_fullScreenButton;
+    MvSlider* m_position;
+    MvSlider* m_volume;
     QPointer<QDialog> m_fullScreenWindow;
     QPointer<QFileDialog> m_fileDialog;
     bool m_active = false;

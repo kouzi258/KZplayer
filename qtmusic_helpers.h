@@ -2,6 +2,8 @@
 #define QTMUSIC_HELPERS_H
 
 #include "musiclist.h"
+#include "user_data/applicationpaths.h"
+#include "user_data/userdataruntimecontext.h"
 #include "runtimeconfig.h"
 #include "themeruntime.h"
 #include "themediconbutton.h"
@@ -114,13 +116,8 @@ inline QUrl buildMediaEndpointUrl(const QUrl& baseUrl, const QString& path)
 
 inline void scanLocalMusicFolders(MusicList& musicList)
 {
-    const QString appDir = QCoreApplication::applicationDirPath();
-    const QStringList candidates = {
-        QDir(appDir).filePath("MUSIC"),
-        QDir(appDir).filePath("musics"),
-        QDir(appDir).filePath("../MUSIC"),
-        QDir(appDir).filePath("../musics")
-    };
+    const auto candidates = QtMusicPaths::musicDirectories(
+        QCoreApplication::applicationDirPath(), UserDataRuntimeContext::paths().portable);
 
     for (const QString& folderPath : candidates)
     {

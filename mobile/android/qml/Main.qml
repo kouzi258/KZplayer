@@ -42,18 +42,37 @@ ApplicationWindow {
     }
 
     header: ToolBar {
-        padding: 16
+        leftPadding: 20
+        rightPadding: 20
+        topPadding: 16
+        bottomPadding: 8
         background: Rectangle { color: window.colors.window }
         contentItem: RowLayout {
+            spacing: 8
+            Rectangle {
+                implicitWidth: 26; implicitHeight: 26; radius: 13
+                color: window.colors.textPrimary
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 18; height: 18; radius: 9
+                    color: "transparent"
+                    border.color: window.colors.textSecondary
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 9; height: 9; radius: 5
+                        color: window.colors.accent
+                    }
+                }
+            }
             Label {
                 text: "QtMusic"
+                font.family: Qt.platform.os === "windows" ? "Georgia" : "serif"
                 font.pixelSize: 22
-                font.weight: Font.DemiBold
                 Layout.fillWidth: true
             }
             Label {
                 text: window.library.state.pending > 0 ? window.library.state.pending + " 项待同步"
-                    : window.session.account.signedIn ? window.session.account.name : "随身音乐空间"
+                    : window.session.account.signedIn ? window.session.account.name : ""
                 textFormat: Text.PlainText
                 color: window.colors.textSecondary
                 elide: Text.ElideRight
@@ -125,7 +144,7 @@ ApplicationWindow {
         implicitHeight: 52
         contentItem: Label {
             text: tab.text
-            color: tab.checked ? tab.colors.textPrimary : tab.colors.textSecondary
+            color: tab.checked ? tab.colors.accent : tab.colors.textSecondary
             font.pixelSize: 14
             font.weight: tab.checked ? Font.DemiBold : Font.Normal
             horizontalAlignment: Text.AlignHCenter
@@ -133,10 +152,18 @@ ApplicationWindow {
             elide: Text.ElideRight
         }
         background: Rectangle {
-            radius: 12
-            color: tab.checked || tab.down ? tab.colors.elevated : tab.colors.panel
+            radius: 8
+            color: tab.down ? tab.colors.elevated : tab.colors.panel
             border.width: tab.activeFocus ? 1 : 0
             border.color: tab.colors.accent
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 3
+                width: 20; height: 3; radius: 1.5
+                visible: tab.checked
+                color: tab.colors.accent
+            }
         }
     }
     PlayerSheet { id: playerSheet; colors: window.colors; player: window.player; reduceMotion: window.session.reduceMotion }

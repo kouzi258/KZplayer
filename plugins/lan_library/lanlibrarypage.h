@@ -7,6 +7,11 @@
 #include <QWidget>
 #include <QSet>
 
+class RemoteCatalog;
+class CatalogScene;
+class QPushButton;
+class QBoxLayout;
+
 namespace Ui
 {
 class LanLibraryPage;
@@ -46,6 +51,7 @@ private:
     void rebuildServers();
     void rebuildTracks();
     void renderActiveServer();
+    void updatePairButton();
     void selectServerRow(int row);
     QList<HostMediaTrack> visibleMedia() const;
 
@@ -56,7 +62,12 @@ private:
     QMetaObject::Connection m_observation;
     QWidget* m_accountPanel = nullptr;
     bool m_registrationAvailable = false;
-    QSet<QString> m_mvAssets;
+    CatalogScene* m_scene = nullptr;
+    QPushButton* m_certificate = nullptr;
+    QBoxLayout* m_tools = nullptr;
+    RemoteCatalog* m_catalog = nullptr;
+    QString m_pairingServer;
+    QString m_pairingFingerprint;
     int m_railTarget = 0;
 };
 

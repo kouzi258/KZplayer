@@ -1,12 +1,15 @@
 #pragma once
 #include "chathistorystore.h"
+#include "spokenlibrary.h"
 #include "interface/IHostAssistantChat.h"
+#include "interface/IHostAssistantSessions.h"
 #include "interface/IHostAssistantPresence.h"
 #include "interface/IHostMusicCommands.h"
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPointer>
 #include <QSet>
+#include <QMap>
 #include <QTimer>
 #include <memory>
 
@@ -17,19 +20,24 @@ struct AssistantModelConfig
     QString model = QStringLiteral("deepseek-v4.1-flash");
     std::function<QString()> keyReader;
     int turnTimeoutMs = 180000;
+    bool preferLocalControls = true;
     static QString environmentKey();
 };
 
-class AssistantChatRuntime final : public QObject, public IHostAssistantChat, public IHostAssistantPresence
+class AssistantChatRuntime final : public QObject, public IHostAssistantChat, public IHostAssistantPresence,
+                                   public IHostAssistantSessions
 {
     Q_OBJECT
-    Q_INTERFACES(IHostAssistantChat IHostAssistantPresence)
+    Q_INTERFACES(IHostAssistantChat IHostAssistantPresence IHostAssistantSessions)
   public:
     AssistantChatRuntime(QObject *commands, QString databasePath, bool writable,
                          std::function<qint64()> revisionReader, QObject *parent = nullptr,
                          AssistantModelConfig config = {},
                          QNetworkAccessManager *network = nullptr);
     ~AssistantChatRuntime() override;
+    QObject* createPrivateChat() override;
+    QStringList availableTools() const override;
+    void invalidateContext();
     QJsonArray history() const override;
     QJsonObject chatState() const override;
     bool sendMessage(const QString &text, QString *error = nullptr) override;
@@ -40,6 +48,7 @@ class AssistantChatRuntime final : public QObject, public IHostAssistantChat, pu
     static QSet<QString> allowedWrites(const QString &text);
   signals:
     void changed();
+    void contextInvalidated();
 
   private:
     bool startTurn(const QString &text, bool heartbeat, QString *error);
@@ -55,6 +64,9 @@ class AssistantChatRuntime final : public QObject, public IHostAssistantChat, pu
                 const QString &state = "error");
     QJsonArray modelTools() const;
     QString systemPrompt() const;
+    void preparePluginTools(const QString& text);
+    void prepareModelTurn(const QString& text);
+    QString pluginFeedback() const;
     void abandonNetwork();
     QPointer<QObject> m_commands;
     std::unique_ptr<ChatHistoryStore> m_history;
@@ -64,7 +76,15 @@ class AssistantChatRuntime final : public QObject, public IHostAssistantChat, pu
     std::function<qint64()> m_revisionReader;
     QTimer m_deadline;
     QJsonArray m_messages, m_tools;
+    bool m_directTurn = false;
+    QStringList m_directReplies;
+    QJsonObject m_directStep;
+    SpokenLibrary m_library;
     QSet<QString> m_allowedWrites;
+    QHash<QString, QString> m_toolGenerations;
+    QMap<QString, QJsonArray> m_pluginArguments;
+    QMap<QString, QJsonObject> m_knownPluginIntents;
+    QMap<QString, QJsonObject> m_pluginResults;
     QSet<QString> m_videoSources;
     bool m_videoTurn = false;
     bool m_videoOnlyTurn = false;

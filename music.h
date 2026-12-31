@@ -48,7 +48,7 @@ public:
     QString getFavoriteSyncState() const;
 
     QString getLrcFilePath()const;
-    void InsertMusicToDB();
+    bool InsertMusicToDB() const;
 
 private:
     void parseMediaMetaMusic();
@@ -59,7 +59,7 @@ private:
     QString musicName;
     QString musicSinger;
     QString musicAlbumn;
-    qint64 duration;
+    qint64 duration = 0;
     bool isLike;
     bool isHistory;
     QUrl musicUrl;

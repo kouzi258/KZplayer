@@ -329,7 +329,9 @@ void ServerAdministrationRuntime::observe(
     QObject* context,
     std::function<void()> observer)
 {
-    if (context && observer) m_observers.append({context, std::move(observer)});
+    // The context owns the connection. Release plugin callbacks before DLL unload.
+    if (context && observer)
+        connect(this, &ServerAdministrationRuntime::snapshotChanged, context, std::move(observer));
 }
 
 void ServerAdministrationRuntime::refreshAuthorization()
@@ -352,7 +354,7 @@ void ServerAdministrationRuntime::refreshAuthorization()
         m_snapshot.serverId = serverId;
     }
     m_snapshot.authorized = authorized;
-    notifyObservers();
+    emit snapshotChanged();
 }
 
 void ServerAdministrationRuntime::invalidateRequests()
@@ -381,7 +383,7 @@ void ServerAdministrationRuntime::request(
     if (m_snapshot.busy)
     {
         m_snapshot.errorMessage = QStringLiteral("已有管理请求正在执行，请稍候重试");
-        notifyObservers();
+        emit snapshotChanged();
         return;
     }
     LanRequestContext context = accountRequired && m_accountSession
@@ -402,7 +404,7 @@ void ServerAdministrationRuntime::request(
     const quint64 generation = m_generation;
     m_snapshot.busy = true;
     m_snapshot.errorMessage.clear();
-    notifyObservers();
+    emit snapshotChanged();
     if (generation != m_generation) return;
     QNetworkRequest networkRequest(base.resolved(QUrl(path)));
     networkRequest.setTransferTimeout(30000);
@@ -456,7 +458,7 @@ void ServerAdministrationRuntime::request(
         accept(payload);
         if (generation != m_generation) return;
         m_snapshot.errorMessage.clear();
-        notifyObservers();
+        emit snapshotChanged();
     });
 }
 
@@ -506,18 +508,5 @@ void ServerAdministrationRuntime::fail(const QString& message)
 {
     m_snapshot.busy = false;
     m_snapshot.errorMessage = message;
-    notifyObservers();
-}
-
-void ServerAdministrationRuntime::notifyObservers()
-{
-    for (auto it = m_observers.begin(); it != m_observers.end();)
-    {
-        if (!it->context) it = m_observers.erase(it);
-        else
-        {
-            it->callback();
-            ++it;
-        }
-    }
+    emit snapshotChanged();
 }

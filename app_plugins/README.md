@@ -10,6 +10,24 @@ See `docs/deepseek-voice.md` for model configuration and lifecycle behavior.
 
 Put QtMusic business plugin libraries in this directory.
 
+### Exposing a plugin to the music assistant
+
+The playback speed plugin in `plugins/playback_speed` is a working example. Implement
+`IPluginMusicTools`, declare it in `Q_INTERFACES`, and include one fenced
+`qtmusic-tools` JSON array in the plugin README. Call
+`qtmusic_embed_tool_readme(target directory)` in CMake and return the embedded
+`qtMusicToolReadme` bytes from `toolReadme()`. The DLL carries the README for the
+same build. Each tool has a unique `plugin.<module>.<action>` name, description,
+`readOnly` flag and closed object parameter schema. Write tools declare positive
+intent patterns in `intents`. An optional `arguments` object binds a matched
+phrase to the exact argument values. See the speed README for a complete example.
+
+Handle each tool in `invokeTool` on the GUI thread and return its result, including
+a user-facing `message` when appropriate. The host issues a new generation on
+activation and withdraws the tools before stopping the provider. In Settings →
+Assistant and plugins, **查看 AI 工具 README** opens the active catalog for this
+player instance. The command terminal lists the same tools through `/help`.
+
 Do not use the `plugins` directory for QtMusic business plugins. The packaged app already uses `plugins` for VLC runtime plugins.
 
 Supported library suffixes:

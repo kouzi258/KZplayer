@@ -1,4 +1,5 @@
 #include "runtimeconfig.h"
+#include "user_data/applicationpaths.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -99,13 +100,8 @@ void loadRuntimeConfig()
 {
     mutableMediaCacheConfig() =
         MediaCacheConfig::defaults();
-    const QString appDir = QCoreApplication::applicationDirPath();
-    const QString currentDir = QDir::currentPath();
-    const QStringList candidates = {
-        QDir(currentDir).filePath(QStringLiteral("config.ini")),
-        QDir(appDir).filePath(QStringLiteral("config.ini")),
-        QDir(appDir).filePath(QStringLiteral("../config.ini"))
-    };
+    loadedConfigPath().clear();
+    const auto candidates = QtMusicPaths::packageCandidates(QStringLiteral("config.ini"));
 
     for (const QString& path : candidates)
     {

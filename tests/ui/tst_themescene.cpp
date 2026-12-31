@@ -11,6 +11,8 @@
 #include <QDir>
 #include <QFontDatabase>
 #include <QTemporaryDir>
+#include "music_commands/musiccommandruntime.h"
+#include "music_assistant/assistantchatruntime.h"
 #include <QStandardPaths>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -59,6 +61,56 @@ class ThemeSceneTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void speechUsesAvailableThemesAndRespectsDisable()
+    {
+        SceneHost host;
+        ThemeSwitcherPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        const auto previous = host.currentTheme();
+        MusicCommandRuntime runtime({});
+        runtime.setPluginTools("qt_music.theme_switcher", &plugin);
+        AssistantModelConfig config;
+        config.keyReader = [] { return QString(); };
+        AssistantChatRuntime chat(&runtime, ":memory:", true, {}, nullptr, config);
+        QVERIFY(chat.sendMessage("把主题换成暖纸，然后查看当前主题"));
+        QTRY_VERIFY_WITH_TIMEOUT(!chat.chatState().value("busy").toBool(), 1200);
+        QCOMPARE(host.currentTheme(), QStringLiteral("warm_paper"));
+        QVERIFY(chat.history().last().toObject().value("reply").toString().contains("暖纸"));
+        QVERIFY(!chat.sendMessage("把主题换成任意不存在的样式"));
+        runtime.setPluginTools("qt_music.theme_switcher", nullptr);
+        QVERIFY(!chat.sendMessage("换成赛博朋克主题"));
+        if (host.availableThemes().contains(previous)) host.setTheme(previous);
+    }
+    void themePreviewsAreFilledOnlyWhenOpened()
+    {
+        SceneHost host;
+        ThemeSwitcherPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.initialize());
+        auto* page = plugin.widget();
+        const auto buttons = page->findChildren<QPushButton*>("themeChoiceButton");
+        QVERIFY(!buttons.isEmpty());
+        QHash<QString,qint64> initial;
+        for (auto* b : buttons) {
+            QVERIFY(!b->icon().isNull());
+            initial.insert(b->property("themeId").toString(), b->icon().cacheKey());
+        }
+        QVERIFY(plugin.startPlugin());
+        auto loaded = [&] {
+            int count = 0;
+            for (auto* b : page->findChildren<QPushButton*>("themeChoiceButton"))
+                if (initial.value(b->property("themeId").toString()) != b->icon().cacheKey()) ++count;
+            return count;
+        };
+        QCoreApplication::processEvents();
+        QCOMPARE(loaded(), 0);
+        page->show();
+        QTRY_COMPARE(loaded(), int(initial.size()));
+        page->hide();
+        plugin.cleanup();
+    }
+
     void sceneSwitchResizeAndThemeChoices()
     {
         QFontDatabase::addApplicationFont(QDir(qEnvironmentVariable("WINDIR")).filePath(QStringLiteral("Fonts/msyh.ttc")));

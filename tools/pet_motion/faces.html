@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小汐 · 逐帧看表情</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5fa;color:#1b2e4a;font:15px/1.55 "Microsoft YaHei",system-ui,sans-serif}
+main{width:min(1180px,100%);margin:0 auto;padding:28px 32px 48px}h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:1px}h2{font-size:17px}
+small,.mono{font:12px/1.5 Consolas,monospace;letter-spacing:.06em}.mono{font-size:14px}small{color:#6b809e}
+p,output{color:#5e7493}a{color:#335b8c;text-decoration:none}a:hover{text-decoration:underline}
+header,nav,.row,.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.row{justify-content:space-between}
+nav{gap:18px}button,select{appearance:none;background:white;border:1px solid #ccd8e7;border-radius:9px;padding:8px 13px;color:#213958;font:inherit;cursor:pointer}
+select{background:white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath fill='none' d='m1 1 5 5 5-5' stroke='%23334a64' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 12px center;padding-right:34px}
+button:hover{background:#f0f5fc}button:focus-visible,select:focus-visible{outline:3px solid #778fbc;outline-offset:2px}
+#play{background:#233f68;color:white;min-width:90px;border-color:#233f68}
+#play:hover{background:#38598b}#choice{font-weight:bold;min-width:192px}
+.board{background:white;border:1px solid #dfe6ef;box-shadow:0 6px 23px #29406407;border-radius:20px;margin:18px 0;padding:18px}
+.stage{display:grid;grid-template-columns:1fr 1.32fr;gap:12px;margin:16px 0}
+figure{position:relative;display:grid;place-items:center;margin:0;min-height:356px;overflow:hidden;border-radius:14px;background:var(--bg,#dce8f3)}
+figcaption{position:absolute;left:14px;top:12px;z-index:1;color:#203653;background:#ffffffdf;border-radius:7px;padding:3px 10px;font-size:13px}
+canvas{display:block;max-width:100%;height:auto}#detail{width:440px}
+.toolbar{justify-content:space-between}.seek{width:100%;accent-color:#355684;margin:0 0 12px;cursor:pointer}
+#timeline{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px;margin-top:16px}
+#timeline button{padding:0;overflow:hidden;border:1px solid #e1e8f2;font:13px/1.7 Consolas,monospace}
+#timeline button i{display:block;aspect-ratio:100/74;background-size:1000% auto;background-repeat:no-repeat}
+#timeline button[aria-pressed=true]{outline:2px solid #365485;outline-offset:1px;color:white;background:#365485}
+#hint{font-size:13px}#timing{font-variant-numeric:tabular-nums}a,button,select{white-space:nowrap}
+@media(max-width:850px){main{padding:20px 12px}.board{padding:12px}figure{min-height:230px}.stage{grid-template-columns:1fr 1fr}#timeline{grid-template-columns:repeat(6,1fr)}#detail{margin-top:20px}#choice{min-width:160px}}
+@media(max-width:560px){h1{font-size:21px}.stage{grid-template-columns:1fr}figure{min-height:176px}#body{width:210px}#detail{max-width:285px}#timeline{grid-template-columns:repeat(4,1fr)}.toolbar,nav{gap:6px}button,select{padding-top:6px;padding-bottom:6px}figcaption{font-size:11px;top:7px;left:7px}}
+</style>
+<main>
+<header>
+ <div><small>QTMUSIC　/　小汐</small><h1>逐帧看表情</h1></div>
+ <nav><a id="gallery" href="../../index.html">动作预览</a><a href="../index.html">全部动作</a><span id="summary"></span></nav>
+</header>
+<div class="board">
+ <div class="row">
+  <nav><select id="choice" aria-label="动作"></select><span class="mono" id="frame"></span></nav>
+  <nav><output id="timing"></output><button id="bg">切换底色</button></nav>
+ </div>
+ <section class="stage">
+  <figure><figcaption>全身</figcaption><canvas id="body" width="320" height="320"></canvas></figure>
+  <figure><figcaption>眼睛与嘴形</figcaption><canvas id="detail" width="100" height="74"></canvas></figure>
+ </section>
+ <input type="range" id="slider" class="seek" min="1" aria-label="当前帧">
+ <div class="toolbar">
+   <nav><button id="prev" title="上一帧">←</button><button id="play">播放</button><button id="next" title="下一帧">→</button>
+   <select id="rate" aria-label="播放速度"><option value="1">原速</option><option value=".5">半速</option><option value=".25">四分之一速</option></select>
+   <button id="blink">直接看眨眼</button></nav>
+   <p id="hint">方向键逐帧切换，空格播放或暂停</p>
+ </div>
+</div>
+<div class="row"><h2 id="sheetTitle">全部画面</h2><p>点击下方任一帧放大查看</p></div>
+<div id="timeline"></div>
+</main>
+<script>
+const data=/*DATA*/[]
+const el=id=>document.getElementById(id)
+const choice=el('choice'),slider=el('slider'),line=el('timeline'),play=el('play')
+const bg=['#dce8f3','#fcf3eb','#273a5b','#fff','#14191e']
+const sprite=new Image()
+const body=el('body'),detail=el('detail')
+const ctx=body.getContext('2d'),zoom=detail.getContext('2d')
+let row,frame=0,playing=false,timer=0,tint=0,ready=false
+el('summary').textContent=data.length+' 段　'+data.reduce((n,c)=>n+c.n,0).toLocaleString('zh-CN')+' 帧'
+data.forEach((clip,i)=>choice.add(new Option(String(i+1).padStart(2,'0')+'　'+clip.title,clip.name)))
+function draw(k) {
+  if(line.children[frame])line.children[frame].setAttribute('aria-pressed','false')
+  frame=(k+row.n)%row.n
+  const f=row.positions[frame],x=frame%10*row.w,y=Math.floor(frame/10)*row.h
+  slider.value=frame+1
+  if(ready){
+    ctx.clearRect(0,0,body.width,body.height);zoom.clearRect(0,0,100,74)
+    ctx.drawImage(sprite,x,y,row.w,row.h,(body.width-row.w)/2,(body.height-row.h)/2,row.w,row.h)
+    zoom.drawImage(sprite,x+f.x,y+f.y,100,74,0,0,100,74)
+  }
+  el('frame').textContent=String(frame+1).padStart(2,'0')+' / '+String(row.n).padStart(2,'0')
+  el('timing').textContent='第 '+(frame+1)+' 帧停留 '+f.ms+' 毫秒'
+  line.children[frame].setAttribute('aria-pressed','true')
+}
+function rememberFrame(){
+  const hash='#'+row.name+'/'+(frame+1)
+  if(location.hash!==hash)history.replaceState(null,'',hash)
+}
+function pause(){clearTimeout(timer);playing=false;play.textContent='播放'}
+function schedule(){
+  clearTimeout(timer)
+  if(!ready||!playing)return
+  timer=setTimeout(()=>{draw(frame+1);schedule()},row.positions[frame].ms/Number(el('rate').value))
+}
+function toggle(){
+  if(playing){pause();rememberFrame();return}
+  playing=true;play.textContent='暂停';schedule()
+}
+function seek(k){pause();draw(k);rememberFrame()}
+function openClip(name,k=0){
+  pause();ready=false
+  row=data.find(r=>r.name===name)||data[0]
+  choice.value=row.name
+  el('gallery').href='../../index.html#'+row.name
+  el('blink').hidden=!Number.isInteger(row.blink)
+  el('sheetTitle').textContent=row.title+'　·　'+(row.positions.reduce((n,p)=>n+p.ms,0)/1000).toFixed(3)+' 秒'
+  slider.max=row.n;line.replaceChildren()
+  const rows=Math.ceil(row.n/10)
+  for(let i=0;i<row.n;i++){
+    let b=document.createElement('button'),tile=document.createElement('i')
+    tile.style.backgroundImage='url("'+row.name+'.png")'
+    tile.style.backgroundPosition=(i%10*100/9)+'% '+(Math.floor(i/10)*100/Math.max(1,rows-1))+'%'
+    b.append(tile,document.createTextNode(i+1));b.onclick=()=>seek(i);b.setAttribute('aria-label','第 '+(i+1)+' 帧')
+    line.append(b)
+  }
+  sprite.onload=()=>{ready=true;draw(frame);schedule()}
+  sprite.onerror=()=>{el('timing').textContent='无法载入 '+row.name+'.png'}
+  sprite.src='../'+row.name+'.png'
+  draw(Math.max(0,Math.min(row.n-1,k)))
+  rememberFrame()
+}
+choice.onchange=()=>{openClip(choice.value);choice.blur()}
+el('prev').onclick=()=>seek(frame-1);el('next').onclick=()=>seek(frame+1)
+el('blink').onclick=()=>{seek(row.blink);toggle()}
+el('bg').onclick=()=>{document.documentElement.style.setProperty('--bg',bg[++tint%bg.length])}
+play.onclick=toggle
+slider.oninput=()=>seek(Number(slider.value)-1)
+el('rate').onchange=()=>{schedule();el('rate').blur()}
+document.addEventListener('keydown',e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||e.target.tagName==='SELECT')return
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();seek(frame+(e.key==='ArrowLeft'?-1:1))}
+ if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}
+})
+function byHash(){
+ const [name,k]=location.hash.slice(1).split('/')
+ openClip(name,Math.max(0,(parseInt(k)||1)-1))
+}
+window.addEventListener('hashchange',byHash)
+if(data.length)byHash()
+</script>
+</html>

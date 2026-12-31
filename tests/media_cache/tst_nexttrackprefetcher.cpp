@@ -2,6 +2,7 @@
 #include "media_cache/nexttrackprefetcher.h"
 
 #include <QTest>
+#include <memory>
 
 class FakePrefetchResolver final
     : public IMediaSourceResolver
@@ -36,6 +37,7 @@ class NextTrackPrefetcherTest : public QObject
 
 private slots:
     void acceptsOnlyHttpCandidates();
+    void stopsWhenGatewayIsDestroyedFirst();
 };
 
 void NextTrackPrefetcherTest::acceptsOnlyHttpCandidates()
@@ -65,6 +67,21 @@ void NextTrackPrefetcherTest::acceptsOnlyHttpCandidates()
     prefetcher.cancel();
     QVERIFY(resolver.lastCancellation
             > resolver.lastSessionId);
+}
+
+void NextTrackPrefetcherTest::stopsWhenGatewayIsDestroyedFirst()
+{
+    auto gateway = std::make_unique<MediaCacheGateway>();
+    FakePrefetchResolver resolver;
+    NextTrackPrefetcher prefetcher(&resolver, gateway.get());
+    PlaybackQueueItem remote;
+    remote.url = QUrl(QStringLiteral("https://example.invalid/media"));
+    prefetcher.schedule(1, remote);
+    QCOMPARE(resolver.resolveCount, 1);
+    gateway.reset();
+    prefetcher.schedule(2, remote);
+    QCOMPARE(resolver.resolveCount, 1);
+    QVERIFY(resolver.lastCancellation > resolver.lastSessionId);
 }
 
 QTEST_APPLESS_MAIN(NextTrackPrefetcherTest)

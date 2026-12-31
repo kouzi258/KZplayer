@@ -3,6 +3,8 @@
 
 #include "librarytypes.h"
 
+enum class FavoriteWriteResult { Saved, Busy, Failed };
+
 class LibraryUserSyncStore final
 {
 public:
@@ -50,6 +52,9 @@ public:
         const QString& accountId,
         qint64 baseRevision,
         QString* errorMessage = nullptr) const;
+    FavoriteWriteResult trySetFavorite(
+        const QString& assetId, bool liked, const QString& accountId,
+        qint64 baseRevision, QString* errorMessage = nullptr) const;
     bool setFavoriteDeviceOverride(
         const QString& assetId,
         const QString& accountId,
@@ -88,6 +93,9 @@ public:
         QString* errorMessage = nullptr) const;
 
 private:
+    FavoriteWriteResult writeFavorite(
+        const QString& assetId, bool liked, const QString& accountId,
+        qint64 baseRevision, int lockTimeoutMs, QString* errorMessage) const;
     QList<SyncedInboxMessage> inboxByArchiveState(
         const QString& accountId, bool archived, QString* errorMessage) const;
     QString m_databasePath;

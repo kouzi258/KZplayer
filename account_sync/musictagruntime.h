@@ -48,19 +48,13 @@ public:
     void observe(QObject* context, std::function<void()> observer) override;
 
 private:
-    struct Observer
-    {
-        QPointer<QObject> context;
-        std::function<void()> callback;
-    };
-
     using Accept = std::function<void(const QJsonObject&)>;
     void request(const QString& path, const QJsonObject* body, Accept accept);
     void applyProposals(const QJsonObject& payload, const QString& field,
                         QList<MusicTagProposalView>* destination);
     void refreshAuthorization();
     void fail(const QString& message);
-    void notifyObservers();
+    Q_SIGNAL void snapshotChanged();
 
     MusicTagRuntimeContext m_context;
     std::unique_ptr<QNetworkAccessManager> m_ownedNetwork;
@@ -69,7 +63,6 @@ private:
     MusicTagServiceSnapshot m_snapshot;
     QString m_accountIdentity;
     quint64 m_generation = 0;
-    QList<Observer> m_observers;
 };
 
 #endif // MUSICTAGRUNTIME_H

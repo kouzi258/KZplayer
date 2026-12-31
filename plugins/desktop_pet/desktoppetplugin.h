@@ -5,6 +5,7 @@
 #include <QTimer>
 
 class DesktopPetWindow;
+class PetPreview;
 class QCheckBox;
 class QLabel;
 class QSlider;
@@ -48,10 +49,12 @@ private:
     void updateAudioSubscription();
     void saveSettings();
     void refreshStatus();
+    void selectDance(const QString& path);
     void publishVoiceSettings();
     IBasePlugin* m_core = nullptr;
     QPointer<QWidget> m_page;
     QPointer<DesktopPetWindow> m_pet;
+    QPointer<PetPreview> m_preview;
     QPointer<QCheckBox> m_visibleBox;
     QPointer<QCheckBox> m_danceBox;
     QPointer<QCheckBox> m_voiceBox;
@@ -59,6 +62,7 @@ private:
     QPointer<QCheckBox> m_pointerBox;
     QPointer<QSlider> m_sizeSlider;
     QPointer<QLabel> m_status;
+    QPointer<QLabel> m_stageTag;
     QPointer<QLabel> m_gifLabel;
     QTimer m_saveTimer;
     bool m_running = false;

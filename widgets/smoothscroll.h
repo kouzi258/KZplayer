@@ -13,6 +13,11 @@
 class SmoothScroll final : public QObject
 {
 public:
+    ~SmoothScroll() override
+    {
+        if (qApp) qApp->removeEventFilter(this);
+    }
+
     static void to(QScrollArea* area, QWidget* target)
     {
         if (!area || !area->widget() || !target) return;

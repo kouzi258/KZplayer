@@ -2,6 +2,7 @@
 #include "library_core/remotecatalogprojection.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -140,10 +141,37 @@ class RemoteCatalogProjectionTest final : public QObject
 
 private slots:
     void snapshotIsStableAndIdempotent();
+    void largeSnapshotReusesStatements();
     void upgradesVersionOneSchemaInPlace();
     void revisionIsAtomicAndRequiresCommittedBase();
     void tombstonePreservesUserDataAndOfflineProjection();
 };
+
+void RemoteCatalogProjectionTest::largeSnapshotReusesStatements()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    LibraryOpenOptions options;
+    options.databasePath = temporary.filePath(QStringLiteral("bulk.db"));
+    LibraryCore library;
+    QVERIFY(library.open(options).isReady());
+    RemoteCatalogProjection projection(&library);
+    auto batch = snapshot(3);
+    batch.entries.clear();
+    for (int i = 0; i < 3000; ++i) {
+        auto track = entry(QString::number(i));
+        track.contentHash = QString::number(i + 1, 16).rightJustified(64, QLatin1Char('0'));
+        batch.entries.append(track);
+    }
+    QElapsedTimer clock;
+    clock.start();
+    QVERIFY(projection.applySnapshot(batch));
+    const auto elapsed = clock.restart();
+    QVERIFY(projection.applySnapshot(batch));
+    qInfo() << "3000 tracks, import/replay (ms)" << elapsed << clock.elapsed();
+    QCOMPARE(library.tracks(LibraryView::Remote).size(), 3000);
+    QCOMPARE(projection.storedRevision(batch.serverId), 3);
+}
 
 void RemoteCatalogProjectionTest::snapshotIsStableAndIdempotent()
 {
@@ -310,6 +338,21 @@ void RemoteCatalogProjectionTest::tombstonePreservesUserDataAndOfflineProjection
     QCOMPARE(offline.size(), 1);
     QVERIFY(!offline.constFirst().available);
     QCOMPARE(projection.storedRevision(QStringLiteral("server-a")), 3);
+
+    auto other = snapshot(5);
+    other.serverId = QStringLiteral("server-b");
+    QVERIFY(projection.applySnapshot(other));
+    QVERIFY(projection.markServerOffline(other.serverId));
+    RemoteCatalogRevision reconnect;
+    reconnect.serverId = removal.serverId;
+    reconnect.protocolVersion = 1;
+    reconnect.baseRevision = reconnect.targetRevision = 3;
+    QVERIFY(projection.applyRevision(reconnect));
+    const auto restored = library.tracks(LibraryView::Remote);
+    QCOMPARE(restored.size(), 3);
+    for (const auto& track : restored)
+        QCOMPARE(track.available, track.requestContextId == reconnect.serverId);
+    QCOMPARE(library.playlistItems(playlistId).size(), 1);
 }
 
 QTEST_GUILESS_MAIN(RemoteCatalogProjectionTest)

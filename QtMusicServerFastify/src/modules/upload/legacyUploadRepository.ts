@@ -32,6 +32,21 @@ function toResult(row: StoredOperation): UploadOperationResult {
 export class LegacyUploadRepository implements UploadRepository {
   constructor(private readonly store: Store) {}
 
+  async reserveIntake(record: UploadRecord, sinceIso: string, limit: number): Promise<boolean> {
+    const normalized = normalizeUploadRecord(record);
+    return this.store.update((data) => {
+      const used = data.uploads.filter((item) =>
+        item.userId === normalized.userId && item.createdAt >= sinceIso
+          && item.status !== 'upload_failed').length;
+      if (used >= limit) return false;
+      if (data.uploads.some((item) => item.uploadId === normalized.uploadId)) {
+        throw new Error('upload id already exists');
+      }
+      data.uploads.push({ ...normalized });
+      return true;
+    });
+  }
+
   async create(record: UploadRecord): Promise<UploadRecord> {
     const normalized = normalizeUploadRecord(record);
     return this.store.update((data) => {
@@ -46,6 +61,11 @@ export class LegacyUploadRepository implements UploadRepository {
   async findById(uploadId: string): Promise<UploadRecord | null> {
     const row = (await this.store.uploads()).find((item) => item.uploadId === uploadId.trim());
     return row ? normalizeStoredUpload(row) : null;
+  }
+
+  async pendingCount(): Promise<number> {
+    return (await this.store.uploads()).map(normalizeStoredUpload)
+      .filter(row=>['pending_review','publishing_failed','rejecting_failed'].includes(row.status)).length;
   }
 
   async listPending(limit: number, offset: number): Promise<UploadRecord[]> {

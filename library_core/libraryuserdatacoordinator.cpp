@@ -37,6 +37,17 @@ bool LibraryUserDataCoordinator::setFavorite(
     return m_store.setFavorite(track.mediaId, liked, m_accountId, 0, errorMessage);
 }
 
+FavoriteWriteResult LibraryUserDataCoordinator::trySetFavorite(
+    const HostMediaTrack& track, bool liked, QString* errorMessage)
+{
+    if (!m_library || !m_library->isReady())
+    {
+        if (errorMessage) *errorMessage = QStringLiteral("LibraryCore 未就绪");
+        return FavoriteWriteResult::Failed;
+    }
+    return m_store.trySetFavorite(track.mediaId, liked, m_accountId, 0, errorMessage);
+}
+
 bool LibraryUserDataCoordinator::keepFavoriteOnDevice(
     const QString& mediaId,
     QString* errorMessage)

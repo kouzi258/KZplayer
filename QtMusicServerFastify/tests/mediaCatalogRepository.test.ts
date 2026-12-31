@@ -101,3 +101,26 @@ test('changes paging preserves revision and sequence order', async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('large batched write, count invalidation, ordered lookups and transaction rollback',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'qt-bulk-'));
+  const repo=new SqliteMediaCatalogRepository(join(root,'tracks.db'));
+  await repo.initialize();
+  try{
+    const tracks=Array.from({length:1400},(_,i)=>observation('x'+i,'Disc/'+i+'.mp3'));
+    assert.equal((await repo.reconcile(tracks)).inserted,1400);
+    const ids=tracks.map(t=>t.mediaId).reverse();
+    assert.deepEqual((await repo.findMany([...ids,...ids])).map(t=>t.mediaId),ids);
+    assert.equal((await repo.search('Disc',100,0)).total,1400);
+    const duplicate=observation('z',tracks[3].relativePath);
+    await assert.rejects(repo.reconcile([...tracks,observation('y','new.mp3'),duplicate]));
+    assert.equal((await repo.snapshot(10,1250)).revision,1);
+    assert.equal(await repo.findById('y'),null);
+    await repo.reconcile(tracks.slice(0,5));
+    assert.equal((await repo.search('Disc',100,0)).total,5);
+    assert.equal(repo.stats().total,5);
+  }finally{
+    await repo.close();
+    await rm(root,{recursive:true,force:true});
+  }
+});

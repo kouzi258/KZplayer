@@ -35,6 +35,42 @@ class MusicVisualizationBridgeTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void subscriptionsOwnNamesAcrossPluginUnloads()
+    {
+        BasicEventBus events;
+        VisualizationReceiver first, second;
+        QString storage = QStringLiteral("audio");
+        QChar* raw = storage.data();
+        char slot[] = "1receive(QString,QVariantMap)";
+        events.subscribe(QString::fromRawData(raw, storage.size()), {&first, slot});
+        events.subscribe(QStringLiteral("audio"), {&second, slot});
+        events.unsubscribe(QStringLiteral("audio"), &first);
+        // Simulate the original provider's DLL storage no longer being valid.
+        raw[0] = QLatin1Char('X');
+        slot[1] = 'X';
+        QCOMPARE(events.subscriberCount(QStringLiteral("audio")), 1);
+        QVERIFY(events.publish(QStringLiteral("audio")));
+        QCOMPARE(second.calls, 1);
+        QCOMPARE(first.calls, 0);
+    }
+
+    void asynchronousDeliveryOwnsPluginData()
+    {
+        BasicEventBus events;
+        VisualizationReceiver receiver;
+        events.subscribe(QStringLiteral("audio"), {&receiver, SLOT(receive(QString,QVariantMap))});
+        QChar key[] = {QLatin1Char('k')};
+        char bytes[] = "pcm";
+        const QVariantMap payload{{QString::fromRawData(key, 1), QByteArray::fromRawData(bytes, 3)}};
+        QVERIFY(events.publish(QStringLiteral("audio"), payload, IBaseEventBus::PublishMode::Async));
+        QCOMPARE(receiver.calls, 0);
+        key[0] = QLatin1Char('X');
+        bytes[0] = 'X';
+        QCoreApplication::sendPostedEvents(&receiver, QEvent::MetaCall);
+        QCOMPARE(receiver.calls, 1);
+        QCOMPARE(receiver.last.value("k").toByteArray(), QByteArray("pcm"));
+    }
+
     void subscribesOnDemandAndReplaysSnapshot()
     {
         BasicEventBus events;

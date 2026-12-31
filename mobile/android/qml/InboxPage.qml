@@ -28,7 +28,7 @@ Item {
         anchors.margins: 20
         spacing: 14
         RowLayout {
-            Label { text: "给你的消息"; font.pixelSize: 28; font.weight: Font.DemiBold; Layout.fillWidth: true }
+            PageHeading { text: "站内信"; Layout.fillWidth: true }
             ActionButton {
                 colors: root.colors
                 text: "刷新"

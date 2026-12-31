@@ -5,6 +5,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QStringList>
 
@@ -26,13 +27,19 @@ public:
     int subscriberCount(const QString& eventType) const override;
 
 private:
+    struct Subscriber {
+        QPointer<QObject> receiver;
+        QByteArray slotName;
+        QString senderFilter;
+        QString receiverId;
+    };
+
     static QByteArray normalizedSlotName(const char* slot);
-    static bool sameSubscription(const Subscription& left, const Subscription& right);
-    void removeSubscriptionsIf(const QString& eventType, const std::function<bool(const Subscription&)>& matcher);
-    void pruneDeadSubscribers(const QString& eventType);
+    static bool sameSubscription(const Subscriber& left, const Subscription& right);
+    void removeSubscriptionsIf(const QString& eventType, const std::function<bool(const Subscriber&)>& matcher);
 
 private:
-    QHash<QString, QList<Subscription>> m_subscriptions;
+    QHash<QString, QList<Subscriber>> m_subscriptions;
     QSet<QObject*> m_trackedReceivers;
 };
 

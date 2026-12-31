@@ -70,7 +70,12 @@ void VlcPlaybackEndTest::reportsTwoConsecutiveMediaEnds()
         timer.start();
         QVERIFY(backend->open(session, media));
         qInfo() << "VLC session" << session << "open ms" << timer.elapsed();
+        if (session == 1) {
+            QVERIFY(!backend->setPlaybackRate(0.0));
+            QVERIFY(backend->setPlaybackRate(1.5));
+        }
         backend->play();
+        QCOMPARE(backend->playbackRate(), 1.5);
         qInfo() << "VLC session" << session << "play call ms" << timer.elapsed();
         QTRY_COMPARE_WITH_TIMEOUT(ended.size(), int(session), 10000);
         qInfo() << "VLC session" << session << "ended ms" << timer.elapsed();

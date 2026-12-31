@@ -112,7 +112,7 @@ bool AdminPlugin::startPlugin()
 bool AdminPlugin::stopPlugin()
 {
     m_started = false;
-    m_statusRequested = false;
+    m_requestedServer.clear();
     m_tagsRequested = false;
     if (m_page)
     {
@@ -159,14 +159,15 @@ void AdminPlugin::render()
         authorized && administration.capabilities.contains(QStringLiteral("tag-admin")));
     if (!authorized)
     {
-        m_statusRequested = false;
+        m_requestedServer.clear();
         m_tagsRequested = false;
         return;
     }
-    if (!m_statusRequested && !administration.serverId.isEmpty())
+    if (m_requestedServer != administration.serverId)
     {
-        m_statusRequested = true;
-        m_service->loadBootstrapStatus(administration.serverId);
+        m_requestedServer = administration.serverId;
+        m_tagsRequested = false;
+        if (!m_requestedServer.isEmpty()) m_service->loadBootstrapStatus(administration.serverId);
     }
     if (canManage() && !m_tagsRequested
         && m_service->snapshot().capabilities.contains(QStringLiteral("tag-admin"))

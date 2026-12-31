@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>鲸鱼娘 · 动作预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7fa;color:#223452;font:15px/1.5 "Microsoft YaHei",sans-serif}
+main{max-width:1050px;margin:auto;padding:5vh 24px}
+header,footer,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #dee3ec;padding-bottom:24px;margin-bottom:28px}
+small{font-size:12px;color:#537199;letter-spacing:1.8px;font-weight:600}
+h1{margin:6px 0 0;letter-spacing:-1px;font-size:30px}
+h2{font-size:20px;margin:0}
+section{display:grid;gap:36px;grid-template-columns:1fr 1fr}
+article{position:sticky;top:30px;align-self:start}
+#stage{height:370px;display:grid;place-items:center;background:#b4cde2;border-radius:26px;overflow:hidden;transition:background .15s}
+#actor{position:relative;max-width:100%}
+#actor.contact:before{content:"";position:absolute;left:13%;width:66%;height:7.5%;bottom:0;background:radial-gradient(ellipse closest-side,rgba(39,61,97,.26),transparent)}
+#stage img{max-width:100%;display:block;position:relative}
+button{background:white;color:inherit;padding:10px 14px;border:1px solid #dfe5ed;border-radius:12px;font:inherit;cursor:pointer;transition:background .18s}
+button:disabled{opacity:.4;cursor:default}
+button:hover{border-color:#6f90b2}
+button[aria-pressed=true],.current{color:white;background:#233c63;border-color:#233c63}
+nav{display:flex;gap:6px}
+nav button{font-size:14px}
+.bar{margin:16px 0}
+#meta{color:#687c94;font-size:13px}
+#colors button{width:27px;height:27px;border:3px solid #f6f7fa;border-radius:50%;padding:0;margin:0 4px}
+#colors .on{outline:1px solid #56708c}
+#list{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+#list h3{grid-column:1/-1;margin:10px 0 1px;font-size:13px;color:#657891}
+#list h3:first-child{margin-top:0}
+#list button{font-size:14px;padding:10px 4px}
+footer{margin-top:30px;border-top:1px solid #dee3ec;padding-top:14px;color:#627693;font-size:13px}
+a{color:#385e8a;text-underline-offset:4px}.tools{display:flex;gap:8px 19px;flex-wrap:wrap;font-size:14px}.tools a:first-child{font-weight:600}#list button{min-height:44px}a:hover{color:#0a496c}
+@media(max-width:770px){section{grid-template-columns:1fr;gap:0}article{background:#f6f7fa;top:0;z-index:2;padding:8px 0}main{padding:18px 14px}#stage{height:min(40vh,330px)}#stage img{max-height:min(40vh,320px)}.bar{margin:10px 0}}
+</style>
+<main>
+<header><div><small>QTMUSIC　/　DESKTOP PET</small><h1>鲸鱼娘 · 动作预览</h1></div>
+<nav><button id="web" aria-pressed="true">播放器 WebP</button><button id="gif" aria-pressed="false">透明 GIF</button></nav></header>
+<section><article>
+<div id="stage"><div id="actor"><img id="pet" alt="鲸鱼娘"></div></div>
+<div class="bar"><h2 id="name"></h2><div id="meta"></div></div>
+<div class="bar"><nav><button id="prev" aria-label="上一个">←</button><button id="again">重播</button><button id="next" aria-label="下一个">→</button></nav><div id="colors"></div></div>
+<div class="tools"><a href="review/faces/index.html" id="faces">逐帧看表情 ↗</a><!--CLIP_LINKS--></div></article><div id="list"></div></section>
+<footer><a href="review/index.html">全身逐帧检查 ↗</a><!--MORE_LINKS--><span>← → 切换动作</span><a id="source">打开当前动图 ↗</a></footer>
+</main>
+<script>
+const data=/*CLIPS*/[]
+const el=id=>document.getElementById(id)
+let active=0,format='web'
+function play(i){
+ active=(i+data.length)%data.length
+ const row=data[active]
+ el('actor').classList.toggle('contact',!row.id.startsWith('peek-'))
+ el('gif').disabled=!row.gif
+ if(!row.gif)format='web'
+ const url=format==='web'?'../../plugins/desktop_pet/assets/tide/'+row.path:'gif/'+row.id+'.gif'
+ el('pet').alt=row.title
+ el('pet').src=url+'?play='+Date.now()
+ el('source').href=url
+ el('faces').href='review/faces/index.html#'+row.id+'/1'
+ if(location.hash!=='#'+row.id)history.replaceState(null,'','#'+row.id)
+ el('name').textContent=row.title
+ el('meta').textContent=row.frames+' 帧　'+(row.ms/1000).toFixed(2)+' 秒　'+(row.loop?'循环':'单次')
+ for(const opt of ['web','gif'])el(opt).setAttribute('aria-pressed',format===opt)
+ document.querySelectorAll('#list button').forEach((b,k)=>b.classList.toggle('current',k===active))
+}
+for(const opt of ['web','gif'])el(opt).onclick=()=>{format=opt;play(active)}
+data.forEach((row,i)=>{
+ if(row.group){let h=document.createElement('h3');h.textContent=row.group;el('list').append(h)}
+ const b=document.createElement('button');b.textContent=row.title;b.onclick=()=>play(i);el('list').append(b)
+})
+for(const [name,color] of [['雾蓝','#b4cde2'],['白色','#fff'],['浅粉','#ffe3df'],['深蓝','#304263'],['黑色','#15171b']]){
+ const b=document.createElement('button');b.style.background=color;b.title=name;b.setAttribute('aria-label',name)
+ b.onclick=()=>{el('stage').style.background=color;el('colors').querySelector('.on')?.classList.remove('on');b.classList.add('on')}
+ el('colors').append(b);if(name==='雾蓝')b.click()
+}
+window.addEventListener('hashchange',()=>{
+ const index=data.findIndex(r=>r.id===location.hash.slice(1))
+ if(index>=0&&index!==active)play(index)
+})
+el('prev').onclick=()=>play(active-1);el('next').onclick=()=>play(active+1);el('again').onclick=()=>play(active)
+document.onkeydown=e=>{if(e.key==='ArrowLeft')play(active-1);if(e.key==='ArrowRight')play(active+1)}
+play(Math.max(0,data.findIndex(r=>r.id===location.hash.slice(1))))
+</script></html>

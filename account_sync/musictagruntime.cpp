@@ -182,7 +182,9 @@ void MusicTagRuntime::reviewProposal(const QString& proposalId,
 
 void MusicTagRuntime::observe(QObject* context, std::function<void()> observer)
 {
-    if (context && observer) m_observers.append({context, std::move(observer)});
+    // The context owns the connection. Release plugin callbacks before DLL unload.
+    if (context && observer)
+        connect(this, &MusicTagRuntime::snapshotChanged, context, std::move(observer));
 }
 
 void MusicTagRuntime::request(const QString& path, const QJsonObject* body, Accept accept)
@@ -197,7 +199,7 @@ void MusicTagRuntime::request(const QString& path, const QJsonObject* body, Acce
     const quint64 generation = m_generation;
     m_snapshot.busy = true;
     m_snapshot.errorMessage.clear();
-    notifyObservers();
+    emit snapshotChanged();
     if (generation != m_generation) return;
     QNetworkRequest request(base.resolved(QUrl(path)));
     PinnedRequestPolicy::applyHeaders(request, context);
@@ -243,7 +245,7 @@ void MusicTagRuntime::request(const QString& path, const QJsonObject* body, Acce
         accept(payload);
         if (generation != m_generation) return;
         m_snapshot.errorMessage.clear();
-        notifyObservers();
+        emit snapshotChanged();
     });
 }
 
@@ -279,21 +281,12 @@ void MusicTagRuntime::refreshAuthorization()
     }
     m_snapshot = {};
     m_snapshot.canModerate = canModerate;
-    notifyObservers();
+    emit snapshotChanged();
 }
 
 void MusicTagRuntime::fail(const QString& message)
 {
     m_snapshot.busy = false;
     m_snapshot.errorMessage = message;
-    notifyObservers();
-}
-
-void MusicTagRuntime::notifyObservers()
-{
-    for (auto it = m_observers.begin(); it != m_observers.end();)
-    {
-        if (!it->context) it = m_observers.erase(it);
-        else { it->callback(); ++it; }
-    }
+    emit snapshotChanged();
 }

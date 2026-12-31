@@ -18,7 +18,7 @@ bool MusicCommandClient::submitText(const QString& text) {
     MusicCommandRequest request;
     QString error;
     if (!available()) { emit inputRejected(musicCommandErrorText("PROVIDER_UNAVAILABLE")); return false; }
-    if (!parseCommandLine(text, &request, &error)) { emit inputRejected(error); return false; }
+    if (!parseCommandLine(text, &request, &error, service()->commandCatalog())) { emit inputRejected(error); return false; }
     request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     request.turnId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_pending.insert(request.requestId);

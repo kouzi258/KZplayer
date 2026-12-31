@@ -26,9 +26,8 @@ ScrollView {
         width: Math.min(page.availableWidth, 640)
         x: (page.availableWidth - width) / 2
         spacing: 18
-        Label {
+        PageHeading {
             text: page.profile.signedIn ? "你的账户" : page.registering ? "创建账户" : "欢迎回来"
-            font.pixelSize: 28
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }

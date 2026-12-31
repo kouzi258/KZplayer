@@ -15,9 +15,9 @@ export const mvRoutes: FastifyPluginAsync = async (app) => {
   }) } }, async (request) => {
     await catalog.refresh();
     const { limit = 500, offset = 0 } = request.query as { limit?: number; offset?: number };
-    const snapshot = catalog.snapshot();
-    return ok({ revision: snapshot.revision, total: snapshot.records.length,
-      list: snapshot.records.slice(offset, offset + limit).map((record) => catalog.payload(record)) });
+    const page = catalog.page(limit, offset);
+    return ok({ revision: page.revision, total: page.total,
+      list: page.records.map((record) => catalog.payload(record)) });
   });
   app.get('/media/:musicId/mv', async (request, reply) => {
     const { musicId } = request.params as { musicId: string };

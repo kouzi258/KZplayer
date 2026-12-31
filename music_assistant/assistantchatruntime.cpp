@@ -1,6 +1,9 @@
 #include "assistantchatruntime.h"
+#include "directpluginplan.h"
+#include "spokenplan.h"
 #include "interface/PetReplyActions.h"
 #include "music_commands/musiccommandcatalog.h"
+#include "music_commands/musiccommandruntime.h"
 #include <QFile>
 #include <QDateTime>
 #include <QJsonDocument>
@@ -67,6 +70,13 @@ bool explicitSource(const QString &source)
                                            QRegularExpression::CaseInsensitiveOption);
     return url.match(source).hasMatch() || local.match(source).hasMatch() || videoPath(source);
 }
+bool retracted(const QString &clause)
+{
+    static const QRegularExpression denial(QStringLiteral(
+        "没(?:有)?(?:让|叫|说|要求|打算|想要)|不是(?:要|想|让|叫|说)|暂时不|先不|并不想|不许|不准"));
+    return denial.match(clause).hasMatch();
+}
+
 VideoIntent videoIntent(const QString &text)
 {
     VideoIntent result;
@@ -106,16 +116,18 @@ VideoIntent videoIntent(const QString &text)
     };
     mask(quotedText(), true);
     mask(sourceToken, false);
+    const auto trimmed = masked.trimmed();
+    const bool question = trimmed.endsWith('?') || trimmed.endsWith(u'？');
     for (const QString &clause : masked.split(QRegularExpression(QStringLiteral("[，。！？；,;\\n]")))) {
         QSet<QString> sources;
         for (auto it = sourceMarkers.cbegin(); it != sourceMarkers.cend(); ++it)
             if (clause.contains(it.key())) sources.insert(it.value());
         if (!videoWord.match(clause).hasMatch() && sources.isEmpty()) {
-            result.musicText += clause + QStringLiteral("，");
+            if (!question) result.musicText += clause + QStringLiteral("，");
             continue;
         }
         result.mentioned = true;
-        if (excluded.match(clause).hasMatch()) continue;
+        if (question || retracted(clause) || excluded.match(clause).hasMatch()) continue;
         const auto matches = [&](const QString &pattern) {
             return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption)
                 .match(clause).hasMatch();
@@ -188,6 +200,9 @@ AssistantChatRuntime::AssistantChatRuntime(QObject *commandObject, QString path,
     });
     if (auto *host = commands())
         host->observeFeedback(this, [this] { drainFeedback(); });
+    if (auto *runtime = qobject_cast<MusicCommandRuntime *>(commandObject))
+        connect(runtime, &MusicCommandRuntime::catalogChanged, this,
+                &AssistantChatRuntime::changed, Qt::QueuedConnection);
     if (commandObject)
         connect(commandObject, &QObject::destroyed, this, [this] {
             if (m_busy)
@@ -206,6 +221,28 @@ IHostMusicCommands *AssistantChatRuntime::commands() const
 {
     return m_commands ? qobject_cast<IHostMusicCommands *>(m_commands.data()) : nullptr;
 }
+QObject *AssistantChatRuntime::createPrivateChat()
+{
+    if (!commands()) return nullptr;
+    auto *session = new AssistantChatRuntime(m_commands, QStringLiteral(":memory:"), true,
+                                            m_revisionReader, this, m_config, m_network);
+    connect(this, &AssistantChatRuntime::contextInvalidated, session, &AssistantChatRuntime::invalidateContext);
+    return session;
+}
+void AssistantChatRuntime::invalidateContext()
+{
+    m_library.reset();
+    cancelReply();
+    emit contextInvalidated();
+}
+QStringList AssistantChatRuntime::availableTools() const
+{
+    QStringList names;
+    if (auto *host = commands())
+        for (const auto &entry : host->commandCatalog())
+            names.append(entry.toObject().value("name").toString());
+    return names;
+}
 QJsonArray AssistantChatRuntime::history() const
 {
     // UI projection only. The persistent archive is still used by context().
@@ -218,8 +255,28 @@ QJsonArray AssistantChatRuntime::history() const
 }
 QJsonObject AssistantChatRuntime::chatState() const
 {
+    QJsonArray prompts;
+    bool localTools = false;
+    if (auto *host = commands()) {
+        QMultiMap<int, QString> ordered;
+        for (const auto &v : host->commandCatalog()) {
+            const auto tool = v.toObject();
+            if (tool.value("direct").toArray().isEmpty() && !tool.value("localIntents").toBool()) continue;
+            localTools = true;
+            const auto examples = tool.value("examples").toArray();
+            if (examples.isEmpty() || !examples.first().isString()) continue;
+            const auto sample = examples.first().toString().trimmed();
+            if (!sample.isEmpty() && sample.size() <= 64 && !sample.startsWith('/'))
+                ordered.insert(tool.value("suggest").toInt(100), sample);
+        }
+        for (const auto &sample : ordered) {
+            if (!prompts.contains(sample)) prompts.append(sample);
+            if (prompts.size() >= 14) break;
+        }
+    }
     return {{"busy", m_busy},
             {"configured", !m_config.keyReader().isEmpty()},
+            {"localTools", localTools}, {"prompts", prompts}, {"localTurn", m_directTurn},
             {"writable", m_history->writable()},
             {"status", m_status},
             {"error", m_error},
@@ -235,6 +292,7 @@ QMetaObject::Connection AssistantChatRuntime::observeChat(QObject *context,
 }
 static QString positiveControlText(QString intent)
 {
+    if (intent.trimmed().endsWith('?') || intent.trimmed().endsWith(u'？')) return {};
     // Quoted titles/names do not grant actions, but must not block the surrounding request.
     intent.replace(QRegularExpression(
                        QStringLiteral("“[^”]*”|「[^」]*」|《[^》]*》|\"[^\"]*\"|`[^`]*`|'[^']*'")),
@@ -246,14 +304,14 @@ static QString positiveControlText(QString intent)
         return {};
     static const QRegularExpression excluded(
         QStringLiteral("不要|别.{0,3}(播|放|暂停|停止|创建|创造|新建|建立|生成|制作|做|建|加歌|切|换|调|静音|打开|开启|取消)|"
-                       "不.{0,3}(播|放|创建|创造|新建|建立|生成|制作|做|建|加歌|切|换|调|静音|打开|开启|取消)|不需要|"
+                       "不.{0,3}(播|放|暂停|停止|继续|创建|创造|新建|建立|生成|制作|做|建|加歌|切|换|调|静音|打开|开启|取消)|不需要|"
                        "不用|不想|不必|别动|只是聊天|只想聊天|只聊|"
                        "怎么|如何|教程|介绍|解释|这句|讨论|她说|他说|"
                        "\\b(don't|do not|never|if|example|just chat)\\b"),
         QRegularExpression::CaseInsensitiveOption);
     QStringList positive;
     for (const auto &clause : intent.split(QRegularExpression(QStringLiteral("[，。！？；,;\\n]"))))
-        if (!excluded.match(clause).hasMatch())
+        if (!retracted(clause) && !excluded.match(clause).hasMatch())
             positive.append(clause);
     return positive.join(QStringLiteral("，"));
 }
@@ -343,6 +401,10 @@ QSet<QString> AssistantChatRuntime::allowedWrites(const QString &text)
     const auto video = videoIntent(text);
     QSet<QString> allowed = video.writes;
     const auto intent = positiveControlText(video.musicText);
+    // A disabled or absent device plugin must not redirect a device command
+    // to the desktop transport. Device plugins authorize their own arguments.
+    static const QRegularExpression device(QStringLiteral("音箱|灵犀板|板子|灵犀"));
+    if (device.match(intent).hasMatch()) return allowed;
     const auto matches = [&](const QString &pattern) {
         return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption)
             .match(intent)
@@ -395,6 +457,76 @@ QSet<QString> AssistantChatRuntime::allowedWrites(const QString &text)
         allowed.insert("playlist.addselection");
     return allowed;
 }
+void AssistantChatRuntime::preparePluginTools(const QString& text)
+{
+    m_pluginArguments.clear();
+    m_pluginResults.clear();
+    m_toolGenerations.clear();
+    auto* host = commands();
+    if (m_heartbeat || !host) return;
+    QString remaining = text;
+    const auto clauses = m_controlIntent.split(QRegularExpression(QStringLiteral("[，,]")), Qt::SkipEmptyParts);
+    for (const auto& entry : host->commandCatalog()) {
+        const auto tool = entry.toObject();
+        const auto name = tool.value("name").toString();
+        if (tool.contains("generation")) m_toolGenerations.insert(name, tool.value("generation").toString());
+        if (name.startsWith("plugin.") && !tool.value("localOnly").toBool())
+            m_knownPluginIntents.insert(name, tool);
+    }
+    // Retain prior intent descriptions only to explain unavailable tools. They
+    // cannot grant a write or enter the model catalog after the plugin retires.
+    for (auto it = m_knownPluginIntents.cbegin(); it != m_knownPluginIntents.cend(); ++it) {
+        const auto& name = it.key();
+        for (const auto& rule : it.value().value("intents").toArray()) {
+            const auto intent = rule.toObject();
+            const QRegularExpression expression(intent.value("match").toString(), QRegularExpression::CaseInsensitiveOption);
+            if (expression.pattern().isEmpty() || !expression.isValid()) continue;
+            for (const auto& clause : clauses) {
+                static const QRegularExpression nonRequest(QStringLiteral(
+                    "别|不要|不(?:要|用|调|设|想|是|以)|能不能用.+吗|什么|多少|几倍|支持|查询|查看|吗|么|[?？]"));
+                const auto match = expression.match(clause);
+                if (!match.hasMatch() || match.captured().isEmpty()) continue;
+                remaining.replace(match.captured(), QString(), Qt::CaseInsensitive);
+                if (!it.value().value("readOnly").toBool() && nonRequest.match(clause).hasMatch()) continue;
+                QJsonValue args = intent.value("arguments").isObject() ? intent.value("arguments") : QJsonValue(QJsonValue::Null);
+                const auto numberKey = intent.value("integer").toString();
+                const auto textKey = intent.value("text").toString();
+                if (!numberKey.isEmpty() || !textKey.isEmpty()) {
+                    const auto phrase = match.captured(1).trimmed();
+                    if (phrase.isEmpty()) continue;
+                    QJsonObject captured = args.toObject();
+                    if (!numberKey.isEmpty()) captured.insert(numberKey, DirectPluginPlan::number(phrase));
+                    if (!textKey.isEmpty()) captured.insert(textKey, phrase);
+                    if (!validateMusicCommand(name,captured,{it.value()}).isEmpty()) continue;
+                    args = captured;
+                }
+                auto& options = m_pluginArguments[name];
+                if (!options.contains(args)) options.append(args);
+            }
+        }
+    }
+    if (remaining != text) {
+        m_allowedWrites = allowedWrites(remaining);
+        for (auto it = m_pluginArguments.cbegin(); it != m_pluginArguments.cend(); ++it)
+            if (it.value().size() == 1 && m_toolGenerations.contains(it.key())
+                && !m_knownPluginIntents.value(it.key()).value("readOnly").toBool()) m_allowedWrites.insert(it.key());
+    }
+}
+
+QString AssistantChatRuntime::pluginFeedback() const
+{
+    QStringList rows;
+    for (auto it = m_pluginArguments.cbegin(); it != m_pluginArguments.cend(); ++it) {
+        const auto result = m_pluginResults.value(it.key());
+        if (!m_toolGenerations.contains(it.key())) rows << musicCommandErrorText("PLUGIN_TOOL_UNAVAILABLE");
+        else if (it.value().size() > 1) rows << QStringLiteral("请明确本次插件操作使用哪一个参数。");
+        else if (result.isEmpty()) rows << QStringLiteral("本次插件操作尚未执行。");
+        else if (result.value("outcome") != "succeeded") rows << musicCommandErrorText(result.value("code").toString());
+        else rows << result.value("data").toObject().value("message").toString(QStringLiteral("插件操作已完成。"));
+    }
+    return rows.join('\n');
+}
+
 QString AssistantChatRuntime::systemPrompt() const
 {
     QFile file(QStringLiteral(":/music_assistant/whale-girl.json"));
@@ -417,6 +549,9 @@ QJsonArray AssistantChatRuntime::modelTools() const
         {
             const auto command = entry.toObject();
             const auto name = command.value("name").toString();
+            if (command.value("localOnly").toBool() && !command.value("readOnly").toBool()) continue;
+            if (command.contains("generation") && command.value("generation").toString() != m_toolGenerations.value(name))
+                continue;
             if (m_videoOnlyTurn && !name.startsWith("video."))
                 continue;
             if (!command.value("readOnly").toBool(true) && !m_allowedWrites.contains(name))
@@ -446,36 +581,12 @@ void AssistantChatRuntime::cancelIdleHeartbeat()
 {
     if (m_busy && m_heartbeat) finish(QString(), "none", false, "cancelled");
 }
-bool AssistantChatRuntime::startTurn(const QString &input, bool heartbeat, QString *error)
+void AssistantChatRuntime::prepareModelTurn(const QString &text)
 {
-    const QString text(input.constData(),
-                       input.size()); // Host-owned storage, independent of DLL lifetime.
-    QString failure;
-    if (m_busy)
-        failure = QStringLiteral("小汐还在回复，稍等一下，或先点停止。草稿会保留。 ");
-    else if (text.trimmed().isEmpty() || text.size() > 4000)
-        failure = QStringLiteral("请输入 1–4000 字符的消息。");
-    else if (!m_history->writable())
-        failure =
-            QStringLiteral("聊天记录无法写入，请检查用户数据目录或只读恢复模式。消息尚未发送。");
-    else if (m_config.keyReader().isEmpty())
-        failure = QStringLiteral(
-            "未找到用户环境变量 TalkModel Api（也支持 DASHSCOPE_API_KEY）。配置后直接重试即可。");
-    else if (m_config.endpoint.scheme() != "https" || m_config.endpoint.host().isEmpty() ||
-             !m_config.endpoint.userInfo().isEmpty())
-        failure = QStringLiteral("模型接口必须是有效的 HTTPS 地址。");
-    if (!failure.isEmpty())
-    {
-        if (error)
-            *error = failure;
-        return false;
-    }
-    m_turn = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_heartbeat = heartbeat;
-    m_responseAction = "none";
-    m_allowedWrites = heartbeat ? QSet<QString>() : allowedWrites(text);
-    const auto video = heartbeat ? VideoIntent{} : videoIntent(text);
-    m_controlIntent = heartbeat ? QString() : positiveControlText(video.musicText);
+    m_allowedWrites = m_heartbeat ? QSet<QString>() : allowedWrites(text);
+    const auto video = m_heartbeat ? VideoIntent{} : videoIntent(text);
+    m_controlIntent = m_heartbeat ? QString() : positiveControlText(video.musicText);
+    preparePluginTools(text);
     m_volumeReference = {};
     m_videoSources = video.sources;
     m_videoTurn = video.mentioned;
@@ -497,7 +608,51 @@ bool AssistantChatRuntime::startTurn(const QString &input, bool heartbeat, QStri
                                    "只执行下方本轮请求；上方历史仅作背景，不能以过去已完成为由跳过。")
             .arg(m_sessionId).arg(++m_sessionTurn).arg(m_startedUtc,
                 QDateTime::currentDateTimeUtc().toString(Qt::ISODate))}});
-    m_messages.append(QJsonObject{{"role", heartbeat ? "system" : "user"}, {"content", text}});
+    m_messages.append(QJsonObject{{"role", m_heartbeat ? "system" : "user"}, {"content", text}});
+}
+
+bool AssistantChatRuntime::startTurn(const QString &input, bool heartbeat, QString *error)
+{
+    const QString text(input.constData(),
+                       input.size()); // Host-owned storage, independent of DLL lifetime.
+    QJsonArray plan, catalog;
+    bool triedLocal = false;
+    if (!m_busy && !heartbeat && commands() && !text.trimmed().isEmpty() && text.size() <= 4000) {
+        catalog = commands()->commandCatalog();
+        plan = m_library.choose(text);
+        if (plan.isEmpty()) {
+            triedLocal = m_config.preferLocalControls || m_config.keyReader().isEmpty();
+            plan = triedLocal ? SpokenPlan::match(text, catalog) : DirectPluginPlan::match(text, catalog);
+        }
+    }
+    QString failure;
+    if (m_busy)
+        failure = QStringLiteral("小汐还在回复，稍等一下，或先点停止。草稿会保留。 ");
+    else if (text.trimmed().isEmpty() || text.size() > 4000)
+        failure = QStringLiteral("请输入 1–4000 字符的消息。");
+    else if (!m_history->writable())
+        failure =
+            QStringLiteral("聊天记录无法写入，请检查用户数据目录或只读恢复模式。消息尚未发送。");
+    else if (triedLocal && plan.isEmpty())
+        failure = SpokenPlan::unresolvedRequest(text, catalog);
+    if (failure.isEmpty() && plan.isEmpty() && m_config.keyReader().isEmpty())
+        failure = triedLocal
+            ? QStringLiteral("这句话暂时没能在本机识别。请检查相关插件，或问“你能做什么”。更多对话可在电脑上配置 TalkModel Api 或 DASHSCOPE_API_KEY。")
+            : QStringLiteral("请在电脑上配置 TalkModel Api 或 DASHSCOPE_API_KEY 后重试。");
+    else if (failure.isEmpty() && plan.isEmpty() && (m_config.endpoint.scheme() != "https" || m_config.endpoint.host().isEmpty() ||
+             !m_config.endpoint.userInfo().isEmpty()))
+        failure = QStringLiteral("模型接口必须是有效的 HTTPS 地址。");
+    if (!failure.isEmpty())
+    {
+        if (error)
+            *error = failure;
+        return false;
+    }
+    m_turn = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_heartbeat = heartbeat;
+    m_responseAction = "none";
+    // A complete local plan never needs model prompts or prior dialogue.
+    if (plan.isEmpty()) prepareModelTurn(text);
     if (!m_history->beginTurn(m_turn, text, heartbeat ? "heartbeat" : "user"))
     {
         if (error)
@@ -520,7 +675,32 @@ bool AssistantChatRuntime::startTurn(const QString &input, bool heartbeat, QStri
     m_pendingRequest.clear();
     m_revision = m_revisionReader ? m_revisionReader() : -1;
     m_deadline.start(m_config.turnTimeoutMs);
-    requestCompletion();
+    m_directTurn = !plan.isEmpty();
+    if (!heartbeat) m_library.reset();
+    m_directReplies.clear();
+    if (m_directTurn) {
+        m_allowedWrites.clear();
+        m_pluginArguments.clear();
+        m_pluginResults.clear();
+        m_toolGenerations.clear();
+        m_videoSources.clear();
+        m_videoOnlyTurn = false; // Every local step has already matched one complete clause.
+        const auto prompt = m_library.clarification(plan);
+        if (!prompt.isEmpty()) {
+            m_directReplies.append(prompt);
+            plan = {};
+        }
+        m_tools = plan;
+        for (const auto &value : plan) {
+            const auto item = value.toObject();
+            const auto name = item.value("name").toString();
+            if (name == "video.play") m_videoSources = videoIntent(text).sources;
+            m_allowedWrites.insert(name);
+            m_toolGenerations.insert(name, item.value("generation").toString());
+        }
+        const auto turn = m_turn;
+        QTimer::singleShot(0,this,[this,turn]{if (m_busy && m_turn==turn)runNextTool();});
+    } else requestCompletion();
     return true;
 }
 void AssistantChatRuntime::requestCompletion()
@@ -722,12 +902,12 @@ void AssistantChatRuntime::consumeResponse(const QByteArray &bytes)
         return;
     }
     if (!m_requestedTransport.isEmpty() || !m_transportResult.isEmpty() ||
-        claimsPlayback(reply))
+        (m_pluginArguments.isEmpty() && claimsPlayback(reply)))
     {
         verifyPlayback();
         return;
     }
-    if (m_allowedWrites.contains("app.open") || !m_pageResult.isEmpty()) {
+    if (m_pluginArguments.isEmpty() && (m_allowedWrites.contains("app.open") || !m_pageResult.isEmpty())) {
         const bool opened = m_pageResult.value("outcome") == "succeeded"
             && m_pageResult.value("data").toObject().value("opened").toBool();
         const QString page = m_pageResult.value("data").toObject().value("page").toString();
@@ -738,6 +918,10 @@ void AssistantChatRuntime::consumeResponse(const QByteArray &bytes)
                       : m_pageResult.isEmpty() ? QStringLiteral("这次尚未打开页面，请重试或点击顶部设置入口。")
                       : musicCommandErrorText(m_pageResult.value("code").toString()),
                opened ? "happy" : "none", true, "complete");
+        return;
+    }
+    if (!m_pluginArguments.isEmpty()) {
+        finish(pluginFeedback(), "none", true, "complete");
         return;
     }
     QString emotion = result.value("emotion").toString();
@@ -752,53 +936,70 @@ void AssistantChatRuntime::runNextTool()
         return;
     if (m_tools.isEmpty())
     {
-        requestCompletion();
+        if (m_directTurn) finish(m_directReplies.join('\n'), "none", true, "complete");
+        else requestCompletion();
         return;
     }
     const auto call = m_tools.takeAt(0).toObject();
+    if (m_directTurn) m_directStep = call;
     ++m_toolCount;
     m_toolCallId = call.value("id").toString();
     const auto function = call.value("function").toObject();
-    const auto rawArguments = function.value("arguments").toString().toUtf8();
+    const auto rawArguments = m_directTurn
+        ? QJsonDocument(call.value("args").toObject()).toJson(QJsonDocument::Compact)
+        : function.value("arguments").toString().toUtf8();
     QJsonParseError parseError;
     const auto arguments = QJsonDocument::fromJson(rawArguments, &parseError);
     m_pendingCommand.clear();
     m_pendingDigest.clear();
     bool readOnly = true;
+    QJsonObject selected;
     if (auto *host = commands())
         for (const auto &entry : host->commandCatalog())
         {
             const auto command = entry.toObject();
-            if (functionName(command.value("name").toString()) == function.value("name").toString())
+            if (m_directTurn ? command.value("name") == call.value("name")
+                             : functionName(command.value("name").toString()) == function.value("name").toString())
             {
+                selected = command;
                 m_pendingCommand = command.value("name").toString();
                 readOnly = command.value("readOnly").toBool(true);
                 break;
             }
         }
     QString error;
-    if (m_pendingCommand.isEmpty())
-        error = "UNKNOWN_COMMAND";
+    if (m_pendingCommand.isEmpty()) {
+        for (auto it = m_toolGenerations.cbegin(); it != m_toolGenerations.cend(); ++it)
+            if (functionName(it.key()) == function.value("name").toString()) m_pendingCommand = it.key();
+        error = m_pendingCommand.isEmpty() && !m_directTurn ? "UNKNOWN_COMMAND" : "PLUGIN_TOOL_UNAVAILABLE";
+    } else if (selected.contains("generation") && selected.value("generation").toString() != m_toolGenerations.value(m_pendingCommand))
+        error = "PLUGIN_TOOL_UNAVAILABLE";
     else if (rawArguments.size() > 8192 || parseError.error != QJsonParseError::NoError ||
              !arguments.isObject())
         error = "INVALID_ARGUMENTS";
-    else if (!readOnly && !m_allowedWrites.contains(m_pendingCommand))
+    else if (!readOnly && ((!m_directTurn && selected.value("localOnly").toBool())
+                            || !m_allowedWrites.contains(m_pendingCommand)))
         error = "USER_INTENT_REQUIRED";
     else if (m_videoOnlyTurn && !m_pendingCommand.startsWith("video."))
         error = "USER_INTENT_REQUIRED";
     else
-        error = validateMusicCommand(m_pendingCommand, arguments.object());
+        error = validateMusicCommand(m_pendingCommand, arguments.object(), {selected});
+    if (error.isEmpty() && m_pluginArguments.contains(m_pendingCommand)) {
+        const auto options = m_pluginArguments.value(m_pendingCommand);
+        if (!options.contains(QJsonValue::Null) && !options.contains(arguments.object()))
+            error = "CONTROL_ARGUMENT_NOT_AUTHORIZED";
+    }
     if (error.isEmpty() && m_pendingCommand == "video.play" &&
         !m_videoSources.contains(arguments.object().value("source").toString()))
         error = "VIDEO_SOURCE_NOT_AUTHORIZED";
-    if (error.isEmpty() && !controlArgumentsMatch(m_controlIntent, m_pendingCommand, arguments.object(), m_volumeReference))
+    if (error.isEmpty() && !m_directTurn && !controlArgumentsMatch(m_controlIntent, m_pendingCommand, arguments.object(), m_volumeReference))
         error = "CONTROL_ARGUMENT_NOT_AUTHORIZED";
     if (!error.isEmpty())
     {
         appendToolResult({{"outcome", "failed"}, {"code", error}});
         return;
     }
-    if (!readOnly)
+    if (!readOnly && !m_directTurn)
     {
         m_pendingDigest =
             m_pendingCommand + QString::fromUtf8(arguments.toJson(QJsonDocument::Compact));
@@ -856,8 +1057,9 @@ void AssistantChatRuntime::drainFeedback()
                                          {"data", event.data}});
                     continue;
                 }
-                if (event.outcome == "succeeded" && isTransport(m_pendingCommand) &&
-                    !m_pendingCommand.startsWith("video.") &&
+                if (event.outcome == "succeeded" && (isTransport(m_pendingCommand) || m_directTurn) &&
+                    !m_pendingCommand.startsWith("video.") && !m_pendingCommand.startsWith("plugin.") &&
+                    m_pendingCommand != "status" &&
                     event.data.contains("controlRevision"))
                     m_revision = event.data.value("controlRevision").toVariant().toLongLong();
                 m_pendingRequest.clear();
@@ -872,6 +1074,22 @@ void AssistantChatRuntime::appendToolResult(const QJsonObject &result)
 {
     if (!m_busy)
         return;
+    if (m_pluginArguments.contains(m_pendingCommand)) m_pluginResults.insert(m_pendingCommand, result);
+    if (m_directTurn) {
+        if (result.value("outcome") != "succeeded") {
+            m_directReplies.append(musicCommandErrorText(result.value("code").toString()));
+            m_tools = {}; // Never apply volume/timer to an unrelated song after a failed handoff.
+        } else {
+            const auto data = result.value("data").toObject();
+            if (!m_library.receive(m_directStep, data, m_tools, m_directReplies))
+                m_directReplies.append(SpokenPlan::receipt(m_pendingCommand, data));
+        }
+        const auto turn = m_turn;
+        QTimer::singleShot(0, this, [this, turn] {
+            if (m_busy && m_turn == turn) runNextTool();
+        });
+        return;
+    }
     if (m_pendingCommand == "status" && result.value("outcome") == "succeeded" && m_volumeReference.isEmpty())
         m_volumeReference = result.value("data").toObject();
     if (!m_pendingDigest.isEmpty())
@@ -1036,6 +1254,7 @@ void AssistantChatRuntime::finishPlaybackReply(const QJsonObject &statusResult)
             : m_pageResult.isEmpty() ? QStringLiteral("请求的页面尚未打开。")
             : musicCommandErrorText(m_pageResult.value("code").toString()));
     }
+    if (!m_pluginArguments.isEmpty()) playlistReplies.append(pluginFeedback());
     const QString prefix = playlistReplies.isEmpty() ? QString() : playlistReplies.join('\n') + '\n';
     finish(prefix + explanation + actual, confirmed ? "happy" : "none", true, "complete");
 }
@@ -1072,6 +1291,7 @@ void AssistantChatRuntime::finish(const QString &reply, const QString &emotion, 
 }
 void AssistantChatRuntime::cancelReply()
 {
+    if (m_busy && !m_heartbeat) m_library.reset();
     finish(QStringLiteral("这次先停在这里。已提交的音乐操作可能已生效，可用 /status 查看。"),
            "none", false, "cancelled");
 }

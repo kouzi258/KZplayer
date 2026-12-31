@@ -146,7 +146,7 @@ void AccountSessionRuntime::authenticate(
     m_snapshot.state = AccountSessionState::Authenticating;
     m_snapshot.errorMessage.clear();
     const quint64 generation = m_generation;
-    notifyObservers();
+    emit snapshotChanged();
     if (generation != m_generation) return;
 
     QNetworkRequest request(serverBaseUrl.resolved(QUrl(registering
@@ -199,16 +199,14 @@ void AccountSessionRuntime::logout()
     clearCredential();
     m_remember = false;
     m_snapshot = {};
-    notifyObservers();
+    emit snapshotChanged();
 }
 
 void AccountSessionRuntime::observe(QObject* context, std::function<void()> observer)
 {
-    if (!context || !observer)
-    {
-        return;
-    }
-    m_observers.append({context, std::move(observer)});
+    // The context owns the connection. Release plugin callbacks before DLL unload.
+    if (context && observer)
+        connect(this, &AccountSessionRuntime::snapshotChanged, context, std::move(observer));
 }
 
 void AccountSessionRuntime::ensureAccessToken(bool forceRefresh)
@@ -365,7 +363,7 @@ bool AccountSessionRuntime::startRefresh()
     m_snapshot.state = AccountSessionState::Refreshing;
     m_snapshot.errorMessage.clear();
     const quint64 generation = m_generation;
-    notifyObservers();
+    emit snapshotChanged();
     if (generation != m_generation) return false;
 
     QNetworkRequest request(serverBaseUrl.resolved(QUrl(QStringLiteral("/v1/session/refresh"))));
@@ -471,7 +469,7 @@ void AccountSessionRuntime::handleSessionReply(
             m_snapshot.errorMessage = persistenceError;
         }
     }
-    notifyObservers();
+    emit snapshotChanged();
 }
 
 bool AccountSessionRuntime::adoptPayload(
@@ -532,7 +530,7 @@ void AccountSessionRuntime::fail(const QString& message, bool discardCredential)
     m_snapshot.errorMessage = message.isEmpty()
         ? QStringLiteral("账户请求失败")
         : message;
-    notifyObservers();
+    emit snapshotChanged();
 }
 
 void AccountSessionRuntime::cancelPendingRequest()
@@ -548,24 +546,6 @@ void AccountSessionRuntime::cancelPendingRequest()
     }
 }
 
-void AccountSessionRuntime::notifyObservers()
-{
-    QList<Observer> callbacks;
-    for (qsizetype index = m_observers.size(); index > 0; --index)
-    {
-        const qsizetype current = index - 1;
-        if (m_observers.at(current).context.isNull())
-        {
-            m_observers.removeAt(current);
-            continue;
-        }
-        callbacks.append(m_observers.at(current));
-    }
-    for (const auto& callback : callbacks)
-    {
-        if (callback.context) callback.callback();
-    }
-}
 
 void AccountSessionRuntime::clearCredential()
 {

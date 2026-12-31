@@ -22,7 +22,9 @@ enum class Action { Idle, Dance, DanceEnd, Pet, Feed, Play, Drag, Sleep, Wake,
                     // The side-edge peek comes in two directions for the same
                     // reason the walk does: the right one is a pixel-exact mirror
                     // of the left, so the pair costs one generation and no drift.
-                    PeekSideLeft, PeekSideRight };
+                    PeekSideLeft, PeekSideRight,
+                    // Only a completed drag plays the hands-on-hips reaction.
+                    Protest };
 
 /// Expression stickers: one bundled portrait per mood.
 ///
@@ -38,6 +40,7 @@ QString stickerName(Sticker sticker);
 QString stickerLabel(Sticker sticker);
 /// Every sticker, in the order the menu and the review sheet list them.
 QList<Sticker> allStickers();
+bool stickerForAction(Action action, Sticker* out);
 
 /// Every idle gesture. One place to enumerate them, so the asset guard, the
 /// settings page and whatever schedules them cannot drift apart -- adding a
@@ -89,6 +92,7 @@ public:
     /// be doing on its own. Used when a walking action runs out of desktop.
     void cancelInteract();
     void setDragging(bool dragging);
+    void cancelDrag();
     void advance(double seconds);
     /// Wait for a clip to finish without resetting the user's inactivity clock.
     void holdInteraction(double seconds);
@@ -158,7 +162,7 @@ class IdleSchedule
 {
 public:
     explicit IdleSchedule(quint32 seed = QRandomGenerator::global()->generate()) : m_random(seed) { reset(); }
-    void reset() { m_remaining = 18 + m_random.bounded(23); }
+    void reset();
     Action advance(double seconds, const Animation& animation, bool inhibited, bool allowWalking = false);
 private:
     QRandomGenerator m_random;
@@ -172,6 +176,7 @@ class PointerAttention
 {
 public:
     bool advance(double seconds, bool inside, bool available);
+    void consumeVisit() { m_dwell = 0; m_greeted = true; }
 private:
     double m_dwell = 0;
     double m_cooldown = 0;

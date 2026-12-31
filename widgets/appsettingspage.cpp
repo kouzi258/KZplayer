@@ -3,6 +3,7 @@
 #include "interface/IThemeManager.h"
 #include "themehelper.h"
 #include "lan_connection/manualdiscoverysource.h"
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -57,13 +58,16 @@ AppSettingsPage::AppSettingsPage(AppSettingsBindings bindings, QWidget* parent)
     header->addWidget(title);
     header->addStretch();
     root->addLayout(header);
-    m_notice = note(tr("播放、连接和助手，在这里统一管理。"), root);
+    m_notice = note({}, root);
+    m_notice->hide();
     m_notice->setObjectName("settingsNotice");
     m_tabs = new QTabWidget(this);
     m_tabs->setObjectName("settingsTabs");
     root->addWidget(m_tabs, 1);
     const auto tab = [this](const QString& name) {
         auto* body = new QWidget;
+        body->setObjectName("settingsTabBody");
+        body->setAttribute(Qt::WA_StyledBackground);
         auto* layout = new QVBoxLayout(body);
         layout->setContentsMargins(22, 22, 22, 22);
         layout->setSpacing(16);
@@ -209,9 +213,10 @@ AppSettingsPage::AppSettingsPage(AppSettingsBindings bindings, QWidget* parent)
 
     auto* assistant = tab(tr("助手与插件"));
     note(tr("助手与扩展功能"), assistant, true);
-    note(tr("桌宠聊天和命令终端共用宿主控制通道。可以说“下一首”“音量调到 30”“打开设置”。"), assistant);
+    note(tr("在桌宠聊天里可以直接说“下一首”或“打开设置”。"), assistant);
     const auto entry = [this](QVBoxLayout* layout, const QString& title, const char* name, const QString& target) {
         auto* action = button(title, name, layout);
+        action->setProperty("settingsEntry", true);
         connect(action, &QPushButton::clicked, this, [this, target] { emit navigateRequested(target); });
     };
     entry(assistant, tr("音乐助手与命令终端"), "settingsOpenAssistant", "assistant");
@@ -224,6 +229,15 @@ AppSettingsPage::AppSettingsPage(AppSettingsBindings bindings, QWidget* parent)
     m_commands->setReadOnly(true);
     m_commands->setMinimumHeight(160);
     assistant->addWidget(m_commands);
+    if (m_bindings.toolReadme) {
+        auto* openReadme = new QPushButton(tr("查看 AI 工具 README"));
+        assistant->addWidget(openReadme);
+        connect(openReadme, &QPushButton::clicked, this, [this] {
+            const auto path = m_bindings.toolReadme();
+            if (path.isEmpty() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+                showNotice(tr("无法打开当前工具说明。"));
+        });
+    }
     note(tr("插件未启用时，入口会引导到插件管理。助手服务和模型的专用配置仍由对应插件管理。"), assistant);
 
     auto* appearance = tab(tr("外观"));
@@ -241,6 +255,18 @@ AppSettingsPage::AppSettingsPage(AppSettingsBindings bindings, QWidget* parent)
         refresh();
     });
     entry(appearance, tr("主题预览与自定义背景"), "settingsOpenTheme", "theme");
+    note(tr("界面动效"), appearance, true);
+    m_reducedMotion = new QCheckBox(tr("减少界面动效"));
+    m_reducedMotion->setObjectName("settingsReducedMotion");
+    appearance->addWidget(m_reducedMotion);
+    note(tr("关闭插件入口的弹跳和涟漪，减少切页和滚动动画。"), appearance);
+    connect(m_reducedMotion, &QCheckBox::clicked, this, [this](bool reduced) {
+        QCoreApplication::instance()->setProperty("qtMusicReducedMotion", reduced);
+        if (!m_bindings.saveReducedMotion || !m_bindings.saveReducedMotion(reduced))
+            showNotice(tr("动效设置已生效，但未能保存到下次启动。"));
+        else
+            showNotice(reduced ? tr("已减少界面动效。") : tr("已恢复界面动效。"));
+    });
     appearance->addStretch();
 
     auto* data = tab(tr("数据与关于"));
@@ -268,7 +294,11 @@ AppSettingsPage::AppSettingsPage(AppSettingsBindings bindings, QWidget* parent)
     refresh();
 }
 
-void AppSettingsPage::showNotice(const QString& message) { m_notice->setText(message); }
+void AppSettingsPage::showNotice(const QString& message)
+{
+    m_notice->setText(message);
+    m_notice->setVisible(!message.isEmpty());
+}
 void AppSettingsPage::showEvent(QShowEvent* event) { QWidget::showEvent(event); refresh(); }
 void AppSettingsPage::selectSection(const QString& section)
 {
@@ -278,6 +308,7 @@ void AppSettingsPage::selectSection(const QString& section)
 }
 void AppSettingsPage::refresh()
 {
+    m_reducedMotion->setChecked(QCoreApplication::instance()->property("qtMusicReducedMotion").toBool());
     const bool writable = m_bindings.playbackWritable && m_bindings.playbackWritable();
     m_playback->setEnabled(writable);
     m_save->setEnabled(writable && m_dirty);

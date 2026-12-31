@@ -1,4 +1,5 @@
 #include "manualdiscoverysource.h"
+#include "interface/LanServerAddress.h"
 
 #include <QCryptographicHash>
 
@@ -12,32 +13,9 @@ QUrl ManualLanDiscoverySource::normalizeAddress(
     const QString& address,
     QString* errorMessage)
 {
-    QString value = address.trimmed();
-    if (!value.contains(QStringLiteral("://")))
-    {
-        value.prepend(QStringLiteral("https://"));
-    }
-    QUrl url(value, QUrl::StrictMode);
-    if (!url.isValid()
-        || url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0
-        || url.host().trimmed().isEmpty()
-        || !url.userInfo().isEmpty()
-        || !url.query().isEmpty()
-        || !url.fragment().isEmpty()
-        || (url.path() != QStringLiteral("/") && !url.path().isEmpty()))
-    {
-        if (errorMessage)
-        {
-            *errorMessage = tr("请输入不含路径、账号或查询参数的 HTTPS 地址");
-        }
-        return {};
-    }
-    url.setScheme(QStringLiteral("https"));
-    if (url.port() < 0)
-    {
-        url.setPort(9001);
-    }
-    url.setPath(QStringLiteral("/"));
+    const auto url = normalizedLanServerAddress(address);
+    if (url.isEmpty() && errorMessage)
+        *errorMessage = tr("请输入主机名或 HTTPS 地址，不含路径、账号或查询参数");
     return url;
 }
 

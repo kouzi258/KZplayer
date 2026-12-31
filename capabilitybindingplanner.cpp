@@ -1,4 +1,5 @@
 #include "capabilitybindingplanner.h"
+#include "plugincapabilityselection_p.h"
 
 #include <algorithm>
 
@@ -11,34 +12,8 @@ struct SelectedBinding
     PluginCapabilityProvider provider;
 };
 
-QString candidateKey(const PluginCapabilityProvider& provider)
-{
-    return provider.capabilityId + QLatin1Char('\x1f')
-           + provider.version.normalized().toString() + QLatin1Char('\x1f')
-           + provider.providerId + QLatin1Char('\x1f')
-           + QString::number(provider.generation);
-}
-
-bool providerLess(const PluginCapabilityProvider& left,
-                  const PluginCapabilityProvider& right)
-{
-    const int version = QVersionNumber::compare(left.version.normalized(),
-                                                right.version.normalized());
-    if (version != 0)
-    {
-        return version > 0;
-    }
-    if (left.providerId != right.providerId)
-    {
-        return left.providerId < right.providerId;
-    }
-    if (left.generation != right.generation)
-    {
-        return left.generation > right.generation;
-    }
-    return left.origin == PluginCapabilityProviderOrigin::Registry
-           && right.origin == PluginCapabilityProviderOrigin::Prospective;
-}
+using CapabilitySelection::candidateKey;
+using CapabilitySelection::providerLess;
 
 CandidateIndex buildIndex(
     const QList<PluginCapabilityProvider>& startedProviders,
@@ -87,62 +62,9 @@ PluginCapabilityResolution resolveIndexed(
     const CandidateIndex& index,
     const QSet<QString>& knownInactiveCapabilities)
 {
-    PluginCapabilityResolution result;
-    PluginVersionRange range;
-    QString error;
-    if (!PluginVersionRange::parse(requirement.versionRange, &range, &error))
-    {
-        result.failure = PluginCapabilityResolutionFailure::InvalidRequirement;
-        result.diagnostic = QStringLiteral("Invalid version range for capability '%1': %2")
-                                .arg(requirement.capabilityId, error);
-        return result;
-    }
-    const QList<PluginCapabilityProvider> candidates = index.value(
-        requirement.capabilityId);
-    for (const PluginCapabilityProvider& provider : candidates)
-    {
-        if (range.contains(provider.version))
-        {
-            result.compatibleProviders.append(provider);
-        }
-    }
-    if (result.compatibleProviders.isEmpty())
-    {
-        if (!candidates.isEmpty())
-        {
-            result.failure = PluginCapabilityResolutionFailure::Incompatible;
-            result.diagnostic = QStringLiteral(
-                "Available providers for capability '%1' are incompatible with version range '%2'")
-                                    .arg(requirement.capabilityId,
-                                         requirement.versionRange);
-        }
-        else if (knownInactiveCapabilities.contains(requirement.capabilityId))
-        {
-            result.failure = PluginCapabilityResolutionFailure::NotStarted;
-            result.diagnostic = QStringLiteral(
-                "Capability '%1' is declared, but no provider is Started or included in this load plan")
-                                    .arg(requirement.capabilityId);
-        }
-        else
-        {
-            result.failure = PluginCapabilityResolutionFailure::Missing;
-            result.diagnostic = QStringLiteral("No provider declares capability '%1'")
-                                    .arg(requirement.capabilityId);
-        }
-        return result;
-    }
-    result.resolved = true;
-    result.provider = result.compatibleProviders.first();
-    if (result.compatibleProviders.size() > 1)
-    {
-        result.diagnostic = QStringLiteral(
-            "Capability '%1' has %2 compatible providers; selected '%3' version %4")
-                                .arg(requirement.capabilityId)
-                                .arg(result.compatibleProviders.size())
-                                .arg(result.provider.providerId,
-                                     result.provider.version.toString());
-    }
-    return result;
+    return CapabilitySelection::resolveSorted(
+        requirement, index.value(requirement.capabilityId),
+        knownInactiveCapabilities.contains(requirement.capabilityId));
 }
 
 QString bindingKey(const QString& pluginId,

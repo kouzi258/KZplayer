@@ -120,8 +120,8 @@ export const mediaRoutes: FastifyPluginAsync = async (app) => {
   app.get('/media/search', {
     schema: {
       querystring: Type.Object({
-        keyword: Type.Optional(Type.String()),
-        q: Type.Optional(Type.String()),
+        keyword: Type.Optional(Type.String({ maxLength: 256 })),
+        q: Type.Optional(Type.String({ maxLength: 256 })),
         limit: Type.Optional(Type.Number({ default: 30 })),
         offset: Type.Optional(Type.Number({ default: 0 }))
       })

@@ -6,10 +6,11 @@
 #include <QSet>
 
 class QLabel;
-class QListWidget;
+class LibraryTrackView;
 class QPushButton;
 class ThemedIconButton;
 class QComboBox;
+class QFrame;
 
 enum PageType
 {
@@ -28,9 +29,10 @@ public:
     ~CommonPage();
 
     void setMusicListType(PageType pageType);
-    void setCommonPageUI(const QString& text, const QString& imagePath);
-    void addMusicToMusicPage(MusicList& musicList);
-    void reFresh(MusicList& musicList);
+    void setCommonPageUI(const QString& text, const QString& imagePath = {});
+    void reFresh(const MusicList& musicList);
+    void updateFavorite(const QString& musicId, bool liked);
+    void setFavoritePending(const QString& musicId, bool pending);
     MusicList visibleMusicList();
     void setMvAssets(const QSet<QString>& assets) { m_mvAssets = assets; }
 
@@ -40,6 +42,7 @@ public:
     QString getMusicIdByIndex(int index);
 
 signals:
+    void importRequested();
     void updataLikeMusic(bool isLike, const QString& musicId);
     void playAll(PageType);
     void playMusicByIndex(CommonPage*, int);
@@ -58,19 +61,26 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    void updateLibraryHeader();
+    void updateCoverVisibility();
     QLabel* m_titleLabel;
+    QLabel* m_trackCount = nullptr;
     QLabel* m_coverLabel;
+    QWidget* m_emptyPanel = nullptr;
+    QLabel* m_numberHeader = nullptr;
     QLabel* m_albumHeader = nullptr;
     QLabel* m_emptyState = nullptr;
+    QFrame* m_header = nullptr;
+    QFrame* m_columns = nullptr;
+    QPushButton* m_importButton = nullptr;
     ThemedIconButton* m_playAllButton;
     QPushButton* m_extractAudioButton;
-    QListWidget* m_musicListWidget;
+    LibraryTrackView* m_musicListWidget;
     QComboBox* m_favoriteFilter;
-    MusicList m_currentMusicList;
+    MusicList m_favorites;
     QSet<QString> m_mvAssets;
 
     PageType pageType;   // 保存该页面的类别说明
-    QVector<QString> musicOfPage;  // 保存pageType对应页面的歌曲ID
 };
 
 #endif // COMMONPAGE_H

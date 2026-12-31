@@ -13,6 +13,7 @@ class FeedbackTerminalPanel final : public QWidget
 public:
     explicit FeedbackTerminalPanel(QWidget* parent = nullptr);
     void appendEvent(const MusicCommandEvent& event);
+    void appendEvents(const QList<MusicCommandEvent>& events);
     void clearEvents();
 private:
     void renderEvents();

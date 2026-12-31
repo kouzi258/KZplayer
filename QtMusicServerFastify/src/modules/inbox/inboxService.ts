@@ -26,7 +26,7 @@ export class InboxService {
         expireAt: '',
         createdAt: nowIso()
       });
-    });
+    }, 'inbox');
   }
 
   async createPrivateOnce(
@@ -56,7 +56,7 @@ export class InboxService {
         expireAt: '',
         createdAt: nowIso()
       });
-    });
+    }, 'inbox');
   }
 
   async pull(userId: string, limit = Number.MAX_SAFE_INTEGER): Promise<InboxMessage[]> {

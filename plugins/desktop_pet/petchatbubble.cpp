@@ -93,11 +93,11 @@ void PetChatBubble::paintEvent(QPaintEvent *)
     painter.setRenderHint(QPainter::Antialiasing);
     const auto base = palette().color(QPalette::Window);
     const auto accent = palette().color(QPalette::Highlight);
-    const double amount = m_fromUser ? 0.24 : 0.09;
+    const double amount = m_fromUser ? 0.14 : 0.0;
     const QColor fill(qRound(base.red() * (1 - amount) + accent.red() * amount),
                       qRound(base.green() * (1 - amount) + accent.green() * amount),
                       qRound(base.blue() * (1 - amount) + accent.blue() * amount));
-    painter.setPen(QPen(palette().color(QPalette::Mid), 0.7));
+    painter.setPen(Qt::NoPen);
     painter.setBrush(fill);
     painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 14, 14);
 }

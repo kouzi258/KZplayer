@@ -34,5 +34,5 @@ try {
     Invoke-Docker compose --env-file .env -f compose.yaml up -d --build --wait --wait-timeout 300
     Invoke-Docker compose --env-file .env -f compose.yaml exec -T server node deployment/admin.mjs identity
     Write-Host 'Ready. Add https://<Docker-host-LAN-IP>:9001 in the LAN plugin (or your configured port).'
-    Write-Host 'Pairing code: docker compose exec server node deployment/admin.mjs pairing-code'
+    Write-Host 'Pairing codes are available on the registered PC. See README.md.'
 } finally { Pop-Location }

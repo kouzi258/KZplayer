@@ -7,7 +7,7 @@
 #include "plugins/online_music/accountpanel.h"
 #include "plugineventbus.h"
 #include "interface/PluginEvents.h"
-#include <QTableWidget>
+#include <QTableView>
 #include <QStackedWidget>
 #include <QLabel>
 #include <QLineEdit>
@@ -113,11 +113,13 @@ private slots:
             HostMediaTrack track; track.mediaId=QString::number(i); track.title=QString("Track %1").arg(i); tracks.append(track);
         }
         page.setTracks(tracks); page.show(); QCoreApplication::processEvents();
-        auto* table=page.findChild<QTableWidget*>("onlineMusicTable"); QVERIFY(table);
-        table->selectRow(50); table->scrollToItem(table->item(50,0));
+        auto* table=page.findChild<QTableView*>("onlineMusicTable"); QVERIFY(table);
+        table->selectRow(50); table->scrollTo(table->model()->index(50,0));
         const int position=table->verticalScrollBar()->value(); QVERIFY(position>0);
+        QSignalSpy resets(table->model(),&QAbstractItemModel::modelReset);
         page.setFavoriteIds({"50"});
-        QCOMPARE(table->currentRow(),50);
+        QCOMPARE(resets.size(),0);
+        QCOMPARE(table->currentIndex().row(),50);
         QCOMPARE(table->verticalScrollBar()->value(),position);
         for (auto& track:tracks) track.mediaId="new-"+track.mediaId;
         page.setTracks(tracks);
@@ -130,15 +132,59 @@ private slots:
         HostMediaTrack first; first.mediaId = QStringLiteral("with-mv"); first.title = QStringLiteral("Song");
         HostMediaTrack second; second.mediaId = QStringLiteral("without-mv"); second.title = QStringLiteral("Other");
         page.setTracks({first, second});
-        QCOMPARE(page.findChildren<QPushButton*>(QStringLiteral("onlineMvButton")).size(), 0);
+        page.resize(900,620); page.show();
+        auto* table = page.findChild<QTableView*>("onlineMusicTable"); QVERIFY(table);
+        QVERIFY(table->isColumnHidden(9));
         page.setMvAssets({first.mediaId});
-        const auto buttons = page.findChildren<QPushButton*>(QStringLiteral("onlineMvButton"));
-        QCOMPARE(buttons.size(), 1);
+        QCoreApplication::processEvents();
+        QVERIFY(!table->isColumnHidden(9));
         QSignalSpy requested(&page, &OnlineMusicPage::mvRequested);
-        buttons.first()->click(); QCOMPARE(requested.size(), 1);
+        auto click = [table](int row) {
+            const auto index = table->model()->index(row,9);
+            QTest::mouseClick(table->viewport(),Qt::LeftButton,{},table->visualRect(index).center());
+        };
+        click(1); QCOMPARE(requested.size(),0);
+        click(0); QCOMPARE(requested.size(),1);
         QCOMPARE(requested.first().first().toString(), first.mediaId);
         page.setMvAssets({});
-        QVERIFY(page.findChild<QTableWidget*>()->isColumnHidden(9));
+        QVERIFY(table->isColumnHidden(9));
+    }
+
+    void metadataUpdatesDoNotEndLoadingOrCreatePerTrackControls()
+    {
+        OnlineMusicPage page;
+        QList<HostMediaTrack> songs;
+        for (int i=0;i<30'000;++i) {
+            HostMediaTrack song; song.mediaId=QString::number(i); song.title="Title "+song.mediaId;
+            songs.append(song);
+        }
+        page.setTracks(songs);
+        page.resize(850,520); page.show(); QCoreApplication::processEvents();
+        auto* table = page.findChild<QTableView*>("onlineMusicTable"); QVERIFY(table);
+        QCOMPARE(table->model()->rowCount(),songs.size());
+        QVERIFY(table->viewport()->findChildren<QAbstractButton*>().size()<40);
+        page.setLoading("Syncing");
+        int changes = 0;
+        connect(table->model(), &QAbstractItemModel::dataChanged, &page, [&] { ++changes; });
+        QSet<QString> ids;
+        for (const auto& song : songs) ids.insert(song.mediaId);
+        page.setFavoriteIds(ids);
+        page.setTrackIndicators({},ids,{});
+        QCOMPARE(changes, 2);
+        page.setFavoriteIds(ids);
+        QCOMPARE(changes, 2);
+        QCOMPARE(table->model()->index(29'999,4).data().toString(), QStringLiteral("已下载"));
+        QVERIFY(!table->isEnabled());
+        for (auto& song : songs) song.quality = QStringLiteral("FLAC");
+        page.setTracks(songs);
+        QCOMPARE(changes, 3);
+        QCOMPARE(table->model()->index(0,3).data().toString(), QStringLiteral("FLAC"));
+        QVERIFY(table->isEnabled());
+        QSignalSpy play(&page,&OnlineMusicPage::playRequested);
+        table->setCurrentIndex(table->model()->index(394,0));
+        QTest::keyClick(table,Qt::Key_Return);
+        QCOMPARE(play.size(),1);
+        QCOMPARE(play.first().at(1).toInt(),394);
     }
 
     void registrationCanOpenFromServerBindingRequest()
@@ -350,15 +396,19 @@ private slots:
         QVERIFY(accountPanel);
         account.login(QStringLiteral("server-A"), {}, {}, false);
         QCOMPARE(accountPanel->findChild<QStackedWidget*>()->currentIndex(), 1);
-        auto* table = page->findChild<QTableWidget*>();
-        QCOMPARE(table->rowCount(), 1);
-        page->playRequested({track}, 0);
+        auto* table = page->findChild<QTableView*>();
+        QCOMPARE(table->model()->rowCount(), 1);
+        page->resize(900,600); page->show(); QCoreApplication::processEvents();
+        table->setCurrentIndex(table->model()->index(0,0));
+        QTest::keyClick(table,Qt::Key_Return);
         QCOMPARE(host.plays, 1);
-        page->downloadRequested(track);
+        const auto download = table->model()->index(0,8);
+        QTest::mouseClick(table->viewport(),Qt::LeftButton,{},table->visualRect(download).center());
         QCOMPARE(host.downloads, 1);
         QCOMPARE(host.lastTrack.requestContextId, QString("server-A"));
         QCOMPARE(host.lastTrack.streamUrl, track.streamUrl);
-        page->favoriteRequested(track, false);
+        const auto favorite = table->model()->index(0,6);
+        QTest::mouseClick(table->viewport(),Qt::LeftButton,{},table->visualRect(favorite).center());
         QCOMPARE(host.favoriteChanges, 1);
         QVERIFY(sync.syncCount > 0);
         page->keepFavoriteOnDeviceRequested(track);
@@ -366,12 +416,23 @@ private slots:
         QCOMPARE(sync.keepCount, 1);
         QCOMPARE(sync.hideCount, 1);
         plugin.onSearchRequested({}, {{"keyword", "absent"}});
-        QCOMPARE(table->rowCount(), 0);
+        QCOMPARE(table->model()->rowCount(), 0);
+        emit service.changed(service.value);
+        QCOMPARE(table->model()->rowCount(), 0);
+        auto* search=page->findChild<QLineEdit*>("musicHallSearch");
+        QVERIFY(search);
+        QCOMPARE(search->text(), QString("absent"));
+        search->selectAll();
+        QTest::keyClick(search,Qt::Key_Backspace);
+        QCOMPARE(table->model()->rowCount(), 1);
+        service.value.activeServerId.clear();
+        emit service.changed(service.value);
+        QCOMPARE(table->model()->rowCount(), 0);
         QVERIFY(plugin.stopPlugin());
         page->downloadRequested(track);
         QCOMPARE(host.downloads, 1);
         emit service.changed(service.value);
-        QCOMPARE(table->rowCount(), 0);
+        QCOMPARE(table->model()->rowCount(), 0);
         plugin.cleanup();
         QVERIFY(!plugin.widget());
     }

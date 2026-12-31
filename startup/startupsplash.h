@@ -2,12 +2,14 @@
 #define STARTUPSPLASH_H
 
 #include <QWidget>
+#include <QElapsedTimer>
+#include <QPixmap>
 #include <functional>
 
 class QCloseEvent;
 class QLabel;
-class QMovie;
-class QProgressBar;
+class QTimer;
+class MusicProgress;
 
 class StartupSplash final : public QWidget
 {
@@ -24,15 +26,23 @@ public:
     void complete(QWidget* mainWindow);
 
 protected:
+    void paintEvent(QPaintEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
     void updateText(const QString& status, const QString& detail);
-    QMovie* m_movie = nullptr;
+    void syncMotion();
+    void renderLandscape();
+    QTimer* m_frames = nullptr;
+    QElapsedTimer m_clock;
+    QPixmap m_landscape;
     QLabel* m_status = nullptr;
     QLabel* m_detail = nullptr;
     QLabel* m_percent = nullptr;
-    QProgressBar* m_progress = nullptr;
+    MusicProgress* m_progress = nullptr;
     int m_lastProgress = 0;
     bool m_runningTask = false;
     bool m_complete = false;

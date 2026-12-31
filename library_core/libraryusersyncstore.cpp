@@ -1,4 +1,5 @@
 #include "libraryusersyncstore.h"
+#include "librarydatabase_p.h"
 
 #include <QJsonDocument>
 #include <QDateTime>
@@ -13,15 +14,17 @@
 
 namespace
 {
+constexpr int defaultWriterTimeoutMs = 3000;
+
 class StoreDatabase final
 {
 public:
-    StoreDatabase(const QString& path, QString* errorMessage)
+    StoreDatabase(const QString& path, QString* errorMessage, int timeoutMs = defaultWriterTimeoutMs)
         : m_name(QStringLiteral("QtMusicUserSync_%1")
                      .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)))
         , m_database(QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_name))
     {
-        m_database.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=3000"));
+        m_database.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=%1").arg(timeoutMs));
         m_database.setDatabaseName(path);
         if (!m_database.open() && errorMessage)
         {
@@ -814,9 +817,35 @@ bool LibraryUserSyncStore::setFavorite(
     qint64 baseRevision,
     QString* errorMessage) const
 {
-    StoreDatabase connection(m_databasePath, errorMessage);
+    return writeFavorite(assetId, liked, accountId, baseRevision, defaultWriterTimeoutMs, errorMessage)
+        == FavoriteWriteResult::Saved;
+}
+
+FavoriteWriteResult LibraryUserSyncStore::trySetFavorite(
+    const QString& assetId, bool liked, const QString& accountId,
+    qint64 baseRevision, QString* errorMessage) const
+{
+    return writeFavorite(assetId, liked, accountId, baseRevision, 0, errorMessage);
+}
+
+FavoriteWriteResult LibraryUserSyncStore::writeFavorite(
+    const QString& assetId, bool liked, const QString& accountId,
+    qint64 baseRevision, int lockTimeoutMs, QString* errorMessage) const
+{
+    StoreDatabase connection(m_databasePath, errorMessage, lockTimeoutMs);
     QSqlDatabase& database = connection.get();
-    if (!database.transaction()) return false;
+    if (!database.isOpen()) return FavoriteWriteResult::Failed;
+    // Acquire the writer before resolving the asset. Upgrading a deferred read
+    // transaction while the scanner writes can fail without waiting at all.
+    QSqlQuery begin(database);
+    if (!begin.exec(QStringLiteral("BEGIN IMMEDIATE")))
+    {
+        setError(begin, errorMessage);
+        // The low byte is SQLite's primary result, including extended BUSY codes.
+        constexpr int sqliteBusy = 5;
+        const auto code = begin.lastError().nativeErrorCode().toInt();
+        return (code & 0xff) == sqliteBusy ? FavoriteWriteResult::Busy : FavoriteWriteResult::Failed;
+    }
     QSqlQuery resolve(database);
     resolve.prepare(QStringLiteral(
         "SELECT asset_id FROM media_assets WHERE asset_id=? OR legacy_id=? LIMIT 1"));
@@ -831,9 +860,10 @@ bool LibraryUserSyncStore::setFavorite(
                 ? QStringLiteral("收藏资产不存在")
                 : resolve.lastError().text();
         }
-        return false;
+        return FavoriteWriteResult::Failed;
     }
     const QString resolvedAssetId = resolve.value(0).toString();
+    resolve.finish();
     QSqlQuery clearOverride(database);
     clearOverride.prepare(QStringLiteral(
         "DELETE FROM local_visibility_overrides "
@@ -843,7 +873,8 @@ bool LibraryUserSyncStore::setFavorite(
     if (!clearOverride.exec())
     {
         database.rollback();
-        return setError(clearOverride, errorMessage);
+        setError(clearOverride, errorMessage);
+        return FavoriteWriteResult::Failed;
     }
     QSqlQuery projection(database);
     if (liked)
@@ -873,10 +904,12 @@ bool LibraryUserSyncStore::setFavorite(
         || !enqueueOnDatabase(database, mutation, errorMessage)
         || !database.commit())
     {
+        if (projection.lastError().isValid()) setError(projection, errorMessage);
+        else if (errorMessage && database.lastError().isValid()) *errorMessage = database.lastError().text();
         database.rollback();
-        return projection.lastError().isValid() ? setError(projection, errorMessage) : false;
+        return FavoriteWriteResult::Failed;
     }
-    return true;
+    return FavoriteWriteResult::Saved;
 }
 
 bool LibraryUserSyncStore::setFavoriteDeviceOverride(
@@ -1032,13 +1065,14 @@ bool LibraryUserSyncStore::addPlaylistItem(
     StoreDatabase connection(m_databasePath, errorMessage);
     QSqlDatabase& database = connection.get();
     if (!database.isOpen() || !database.transaction()) return false;
-    QSqlQuery resolve(database);
-    resolve.prepare(QStringLiteral(
-        "SELECT a.asset_id,e.entry_id FROM media_assets a LEFT JOIN library_entries e "
-        "ON e.asset_id=a.asset_id WHERE a.asset_id=? OR a.legacy_id=? LIMIT 1"));
-    resolve.addBindValue(item.assetId);
-    resolve.addBindValue(item.assetId);
-    if (!resolve.exec() || !resolve.next())
+    LibraryDb::EntryIdentity saved;
+    if (!LibraryDb::resolvePlaylistEntry(database, item, LibraryDb::PlaylistLookup::RequireAsset,
+                                         &saved, errorMessage))
+    {
+        database.rollback();
+        return false;
+    }
+    if (saved.assetId.isEmpty())
     {
         database.rollback();
         if (errorMessage) *errorMessage = QStringLiteral("歌单歌曲尚未进入 LibraryCore");
@@ -1048,7 +1082,7 @@ bool LibraryUserSyncStore::addPlaylistItem(
     duplicate.prepare(QStringLiteral(
         "SELECT 1 FROM playlist_items WHERE playlist_id=? AND asset_id=? LIMIT 1"));
     duplicate.addBindValue(playlistId);
-    duplicate.addBindValue(resolve.value(0));
+    duplicate.addBindValue(saved.assetId);
     if (!duplicate.exec())
     {
         database.rollback();
@@ -1078,8 +1112,8 @@ bool LibraryUserSyncStore::addPlaylistItem(
         "sync_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"));
     insert.addBindValue(itemId);
     insert.addBindValue(playlistId);
-    insert.addBindValue(resolve.value(1).toString().isEmpty() ? QVariant() : resolve.value(1));
-    insert.addBindValue(resolve.value(0));
+    insert.addBindValue(saved.entryId.isEmpty() ? QVariant() : QVariant(saved.entryId));
+    insert.addBindValue(saved.assetId);
     insert.addBindValue(position);
     insert.addBindValue(item.title);
     insert.addBindValue(item.artist);
@@ -1096,7 +1130,7 @@ bool LibraryUserSyncStore::addPlaylistItem(
     mutation.baseRevision = baseRevision;
     mutation.payload = {
         {QStringLiteral("playlistId"), playlistId},
-        {QStringLiteral("mediaId"), resolve.value(0).toString()},
+        {QStringLiteral("mediaId"), saved.assetId},
         {QStringLiteral("position"), position},
         {QStringLiteral("deleted"), false}
     };

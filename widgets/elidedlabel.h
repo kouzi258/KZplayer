@@ -7,7 +7,7 @@
 
 // Keep full text available to accessibility and tooltips while allowing the
 // layout to shrink a column without letting text overlap adjacent actions.
-class ElidedLabel final : public QLabel
+class ElidedLabel : public QLabel
 {
 public:
     explicit ElidedLabel(QWidget* parent = nullptr) : QLabel(parent)

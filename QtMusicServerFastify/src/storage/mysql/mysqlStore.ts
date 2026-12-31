@@ -1,6 +1,7 @@
+import { changedRows, insertBatch } from './mysqlBatch.js';
 import mysql, { type Pool, type PoolConnection, type RowDataPacket } from 'mysql2/promise';
 import type { MySqlConfig } from '../../core/config.js';
-import type { Store } from '../store.js';
+import type { Store, StoreScope } from '../store.js';
 import type {
   DatabaseShape,
   FavoriteRecord,
@@ -95,11 +96,11 @@ export class MySqlStore implements Store {
     }
   }
 
-  async read(): Promise<DatabaseShape> {
+  async read(scope?: StoreScope): Promise<DatabaseShape> {
     const pool = this.requirePool();
-    if (this.config.repairDanglingLinks) {
-      await this.repairDanglingLinks();
-    }
+    // Repair runs once during initialization. A scoped read never touches unrelated data.
+    const include = (group: StoreScope | undefined, sql: string) =>
+      !scope || scope === group ? pool.query<AnyRow[]>(sql) : Promise.resolve([[] as AnyRow[]] as const);
     const [
       users,
       tokens,
@@ -117,21 +118,21 @@ export class MySqlStore implements Store {
       playlists,
       playlistSongs
     ] = await Promise.all([
-      pool.query<AnyRow[]>('SELECT * FROM users'),
-      pool.query<AnyRow[]>('SELECT * FROM user_tokens'),
-      pool.query<AnyRow[]>('SELECT * FROM songs'),
-      pool.query<AnyRow[]>('SELECT * FROM user_favorites'),
-      pool.query<AnyRow[]>('SELECT * FROM inbox_messages'),
-      pool.query<AnyRow[]>('SELECT * FROM uploads'),
-      pool.query<AnyRow[]>('SELECT * FROM upload_operations'),
-      pool.query<AnyRow[]>('SELECT * FROM themes'),
-      pool.query<AnyRow[]>('SELECT * FROM music_themes'),
-      pool.query<AnyRow[]>('SELECT * FROM tags'),
-      pool.query<AnyRow[]>('SELECT * FROM song_tags'),
-      pool.query<AnyRow[]>('SELECT * FROM tag_aliases'),
-      pool.query<AnyRow[]>('SELECT * FROM tag_proposals'),
-      pool.query<AnyRow[]>('SELECT * FROM playlists'),
-      pool.query<AnyRow[]>('SELECT * FROM playlist_songs')
+      include(undefined, 'SELECT * FROM users'),
+      include(undefined, 'SELECT * FROM user_tokens'),
+      include(undefined, 'SELECT * FROM songs'),
+      include('favorites', 'SELECT * FROM user_favorites'),
+      include('inbox', 'SELECT * FROM inbox_messages'),
+      include(undefined, 'SELECT * FROM uploads'),
+      include(undefined, 'SELECT * FROM upload_operations'),
+      include('themes', 'SELECT * FROM themes'),
+      include('themes', 'SELECT * FROM music_themes'),
+      include(undefined, 'SELECT * FROM tags'),
+      include(undefined, 'SELECT * FROM song_tags'),
+      include(undefined, 'SELECT * FROM tag_aliases'),
+      include(undefined, 'SELECT * FROM tag_proposals'),
+      include('playlists', 'SELECT * FROM playlists'),
+      include('playlists', 'SELECT * FROM playlist_songs')
     ]);
 
     return this.cleanShape({
@@ -154,12 +155,87 @@ export class MySqlStore implements Store {
   }
 
   async write(data: DatabaseShape): Promise<void> {
+    return this.persist(data);
+  }
+
+  private async persist(data: DatabaseShape, before?: DatabaseShape): Promise<void> {
     const pool = this.requirePool();
     const clean = this.cleanShape(data);
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      await this.clear(connection);
+      if (!before) await this.clear(connection);
+      else {
+        clean.users = await changedRows(connection, 'users', ['userId'], before.users, clean.users);
+        clean.tokens = await changedRows(connection, 'user_tokens', ['token'], before.tokens, clean.tokens);
+        clean.music = await changedRows(connection, 'songs', ['musicId'], before.music, clean.music);
+        clean.favorites = await changedRows(
+          connection,
+          'user_favorites',
+          ['userId', 'musicId', 'scope'],
+          before.favorites,
+          clean.favorites
+        );
+        clean.inbox = await changedRows(
+          connection,
+          'inbox_messages',
+          ['messageId'],
+          before.inbox,
+          clean.inbox
+        );
+        clean.uploads = await changedRows(connection, 'uploads', ['uploadId'], before.uploads, clean.uploads);
+        clean.uploadOperations = await changedRows(
+          connection,
+          'upload_operations',
+          ['operationId'],
+          before.uploadOperations ?? [],
+          clean.uploadOperations ?? []
+        );
+        clean.themes = await changedRows(connection, 'themes', ['themeKey'], before.themes, clean.themes);
+        clean.musicThemes = await changedRows(
+          connection,
+          'music_themes',
+          ['musicId', 'themeKey'],
+          before.musicThemes,
+          clean.musicThemes
+        );
+        clean.tags = await changedRows(connection, 'tags', ['tagKey'], before.tags, clean.tags);
+        clean.musicTags = await changedRows(
+          connection,
+          'song_tags',
+          ['musicId', 'tagKey'],
+          before.musicTags,
+          clean.musicTags
+        );
+        clean.tagAliases = await changedRows(
+          connection,
+          'tag_aliases',
+          ['aliasNormalized'],
+          before.tagAliases,
+          clean.tagAliases
+        );
+        clean.tagProposals = await changedRows(
+          connection,
+          'tag_proposals',
+          ['proposalId'],
+          before.tagProposals,
+          clean.tagProposals
+        );
+        clean.playlists = await changedRows(
+          connection,
+          'playlists',
+          ['playlistId'],
+          before.playlists,
+          clean.playlists
+        );
+        clean.playlistSongs = await changedRows(
+          connection,
+          'playlist_songs',
+          ['playlistId', 'musicId'],
+          before.playlistSongs,
+          clean.playlistSongs
+        );
+      }
       await this.insertUsers(connection, clean.users);
       await this.insertTokens(connection, clean.tokens);
       await this.insertMusic(connection, clean.music);
@@ -184,29 +260,57 @@ export class MySqlStore implements Store {
     }
   }
 
-  async update<T>(mutator: (data: DatabaseShape) => T | Promise<T>): Promise<T> {
+  async update<T>(mutator: (data: DatabaseShape) => T | Promise<T>, scope?: StoreScope): Promise<T> {
     const next = this.writeQueue.then(async () => {
-      const data = await this.read();
+      const data = await this.read(scope);
+      const before = structuredClone(data);
       const result = await mutator(data);
-      await this.write(data);
+      await this.persist(data, before);
       return result;
     });
-    this.writeQueue = next.then(() => undefined, () => undefined);
+    this.writeQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
     return next;
   }
 
-  async users() { return (await this.read()).users; }
-  async tokens() { return (await this.read()).tokens; }
-  async music() { return (await this.read()).music; }
-  async favorites() { return (await this.read()).favorites; }
-  async inbox() { return (await this.read()).inbox; }
-  async uploads() { return (await this.read()).uploads; }
-  async themes() { return (await this.read()).themes; }
-  async musicThemes() { return (await this.read()).musicThemes; }
-  async tags() { return (await this.read()).tags; }
-  async musicTags() { return (await this.read()).musicTags; }
-  async playlists() { return (await this.read()).playlists; }
-  async playlistSongs() { return (await this.read()).playlistSongs; }
+  async users() {
+    return (await this.read()).users;
+  }
+  async tokens() {
+    return (await this.read()).tokens;
+  }
+  async music() {
+    return (await this.read()).music;
+  }
+  async favorites() {
+    return (await this.read('favorites')).favorites;
+  }
+  async inbox() {
+    return (await this.read('inbox')).inbox;
+  }
+  async uploads() {
+    return (await this.read()).uploads;
+  }
+  async themes() {
+    return (await this.read('themes')).themes;
+  }
+  async musicThemes() {
+    return (await this.read('themes')).musicThemes;
+  }
+  async tags() {
+    return (await this.read()).tags;
+  }
+  async musicTags() {
+    return (await this.read()).musicTags;
+  }
+  async playlists() {
+    return (await this.read('playlists')).playlists;
+  }
+  async playlistSongs() {
+    return (await this.read('playlists')).playlistSongs;
+  }
 
   private async ensureDatabase(): Promise<void> {
     if (!/^[A-Za-z0-9_$]+$/.test(this.config.database)) {
@@ -302,8 +406,7 @@ export class MySqlStore implements Store {
       tagAliases: (data.tagAliases ?? []).filter((alias) => tagKeys.has(alias.tagKey)),
       tagProposals: data.tagProposals ?? [],
       musicThemes: (data.musicThemes ?? []).filter((link) => themeKeys.has(link.themeKey)),
-      playlistSongs: (data.playlistSongs ?? []).filter((link) =>
-        playlistIds.has(link.playlistId))
+      playlistSongs: (data.playlistSongs ?? []).filter((link) => playlistIds.has(link.playlistId))
     };
   }
 
@@ -330,239 +433,276 @@ export class MySqlStore implements Store {
   }
 
   private async insertUsers(connection: PoolConnection, rows: User[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO users (user_id, username, password_hash, nickname, email, phone, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [row.userId, row.username, row.passwordHash, row.nickname, row.email, row.phone, mysqlDate(row.createdAt)]
-      );
-    }
+    await insertBatch(
+      connection,
+      `INSERT INTO users (user_id, username, password_hash, nickname, email, phone, created_at)`,
+      rows,
+      (row) => [
+        row.userId,
+        row.username,
+        row.passwordHash,
+        row.nickname,
+        row.email,
+        row.phone,
+        mysqlDate(row.createdAt)
+      ]
+    );
   }
 
   private async insertTokens(connection: PoolConnection, rows: Token[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        'INSERT INTO user_tokens (token, user_id, created_at) VALUES (?, ?, ?)',
-        [row.token, row.userId, mysqlDate(row.createdAt)]
-      );
-    }
+    await insertBatch(connection, 'INSERT INTO user_tokens (token, user_id, created_at)', rows, (row) => [
+      row.token,
+      row.userId,
+      mysqlDate(row.createdAt)
+    ]);
   }
 
   private async insertMusic(connection: PoolConnection, rows: MusicRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO songs
-         (music_id, title, artist, album, duration, file_name, stream_url, download_url, cover_url, lyric_url, quality, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          row.musicId,
-          row.title,
-          row.artist,
-          row.album,
-          row.duration,
-          row.fileName,
-          row.streamUrl,
-          row.downloadUrl,
-          row.coverUrl,
-          row.lyricUrl,
-          row.quality,
-          mysqlDate(row.createdAt)
-        ]
-      );
-    }
+    await insertBatch(
+      connection,
+      `INSERT INTO songs
+         (music_id, title, artist, album, duration, file_name, stream_url, download_url, cover_url, lyric_url, quality, created_at)`,
+      rows,
+      (row) => [
+        row.musicId,
+        row.title,
+        row.artist,
+        row.album,
+        row.duration,
+        row.fileName,
+        row.streamUrl,
+        row.downloadUrl,
+        row.coverUrl,
+        row.lyricUrl,
+        row.quality,
+        mysqlDate(row.createdAt)
+      ]
+    );
   }
 
   private async insertTags(connection: PoolConnection, rows: TagRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO tags
+    await insertBatch(
+      connection,
+      `INSERT INTO tags
          (tag_key, title, normalized_title, description, color, status,
-          created_by_account_id, merged_into_tag_key, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [row.tagKey, row.title, row.normalizedTitle ?? normalizeStoredTagTitle(row.title),
-         row.description, row.color, row.status ?? 'active',
-         row.createdByAccountId ?? '', row.mergedIntoTagKey ?? '',
-         mysqlDate(row.createdAt), mysqlDate(row.updatedAt)]
-      );
-    }
+          created_by_account_id, merged_into_tag_key, created_at, updated_at)`,
+      rows,
+      (row) => [
+        row.tagKey,
+        row.title,
+        row.normalizedTitle ?? normalizeStoredTagTitle(row.title),
+        row.description,
+        row.color,
+        row.status ?? 'active',
+        row.createdByAccountId ?? '',
+        row.mergedIntoTagKey ?? '',
+        mysqlDate(row.createdAt),
+        mysqlDate(row.updatedAt)
+      ]
+    );
   }
 
-  private async insertTagAliases(
-    connection: PoolConnection,
-    rows: TagAliasRecord[]
-  ): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO tag_aliases
-         (alias_normalized, tag_key, display_title, created_by_account_id, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
-        [row.aliasNormalized, row.tagKey, row.displayTitle,
-         row.createdByAccountId, mysqlDate(row.createdAt)]
-      );
-    }
+  private async insertTagAliases(connection: PoolConnection, rows: TagAliasRecord[]): Promise<void> {
+    await insertBatch(
+      connection,
+      `INSERT INTO tag_aliases
+         (alias_normalized, tag_key, display_title, created_by_account_id, created_at)`,
+      rows,
+      (row) => [
+        row.aliasNormalized,
+        row.tagKey,
+        row.displayTitle,
+        row.createdByAccountId,
+        mysqlDate(row.createdAt)
+      ]
+    );
   }
 
-  private async insertTagProposals(
-    connection: PoolConnection,
-    rows: TagProposalRecord[]
-  ): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO tag_proposals
+  private async insertTagProposals(connection: PoolConnection, rows: TagProposalRecord[]): Promise<void> {
+    await insertBatch(
+      connection,
+      `INSERT INTO tag_proposals
          (proposal_id, operation_id, proposer_account_id, upload_id, music_id,
           entered_title, normalized_title, requested_prominence, state,
-          resolved_tag_key, reviewer_account_id, reason, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [row.proposalId, row.operationId, row.proposerAccountId, row.uploadId,
-         row.musicId, row.enteredTitle, row.normalizedTitle,
-         row.requestedProminence, row.state, row.resolvedTagKey,
-         row.reviewerAccountId, row.reason, mysqlDate(row.createdAt),
-         mysqlDate(row.updatedAt)]
-      );
-    }
+          resolved_tag_key, reviewer_account_id, reason, created_at, updated_at)`,
+      rows,
+      (row) => [
+        row.proposalId,
+        row.operationId,
+        row.proposerAccountId,
+        row.uploadId,
+        row.musicId,
+        row.enteredTitle,
+        row.normalizedTitle,
+        row.requestedProminence,
+        row.state,
+        row.resolvedTagKey,
+        row.reviewerAccountId,
+        row.reason,
+        mysqlDate(row.createdAt),
+        mysqlDate(row.updatedAt)
+      ]
+    );
   }
 
   private async insertMusicTags(connection: PoolConnection, rows: MusicTagRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO song_tags
-         (music_id, tag_key, prominence, weight, source, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [row.musicId, row.tagKey, row.prominence ?? null, row.weight,
-         row.source ?? 'migration', mysqlDate(row.createdAt),
-         mysqlDate(row.updatedAt || row.createdAt)]
-      );
-    }
+    await insertBatch(
+      connection,
+      `INSERT INTO song_tags
+         (music_id, tag_key, prominence, weight, source, created_at, updated_at)`,
+      rows,
+      (row) => [
+        row.musicId,
+        row.tagKey,
+        row.prominence ?? null,
+        row.weight,
+        row.source ?? 'migration',
+        mysqlDate(row.createdAt),
+        mysqlDate(row.updatedAt || row.createdAt)
+      ]
+    );
   }
 
   private async insertFavorites(connection: PoolConnection, rows: FavoriteRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO user_favorites
-         (user_id, music_id, scope, title, artist, album, duration, file_name, stream_url, download_url, cover_url, lyric_url, quality, music_url, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          row.userId,
-          row.musicId,
-          row.scope,
-          row.title,
-          row.artist,
-          row.album,
-          row.duration,
-          row.fileName,
-          row.streamUrl,
-          row.downloadUrl,
-          row.coverUrl,
-          row.lyricUrl,
-          row.quality,
-          row.musicUrl,
-          mysqlDate(row.createdAt)
-        ]
-      );
-    }
+    await insertBatch(
+      connection,
+      `INSERT INTO user_favorites
+         (user_id, music_id, scope, title, artist, album, duration, file_name, stream_url, download_url, cover_url, lyric_url, quality, music_url, created_at)`,
+      rows,
+      (row) => [
+        row.userId,
+        row.musicId,
+        row.scope,
+        row.title,
+        row.artist,
+        row.album,
+        row.duration,
+        row.fileName,
+        row.streamUrl,
+        row.downloadUrl,
+        row.coverUrl,
+        row.lyricUrl,
+        row.quality,
+        row.musicUrl,
+        mysqlDate(row.createdAt)
+      ]
+    );
   }
 
   private async insertPlaylists(connection: PoolConnection, rows: PlaylistRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO playlists
-         (playlist_id, user_id, title, cover_url, description, is_public, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          row.playlistId,
-          row.userId,
-          row.title,
-          row.coverUrl,
-          row.description,
-          row.isPublic ? 1 : 0,
-          row.sortOrder,
-          mysqlDate(row.createdAt),
-          mysqlDate(row.updatedAt)
-        ]
-      );
-    }
+    await insertBatch(
+      connection,
+      `INSERT INTO playlists
+         (playlist_id, user_id, title, cover_url, description, is_public, sort_order, created_at, updated_at)`,
+      rows,
+      (row) => [
+        row.playlistId,
+        row.userId,
+        row.title,
+        row.coverUrl,
+        row.description,
+        row.isPublic ? 1 : 0,
+        row.sortOrder,
+        mysqlDate(row.createdAt),
+        mysqlDate(row.updatedAt)
+      ]
+    );
   }
 
   private async insertPlaylistSongs(connection: PoolConnection, rows: PlaylistSongRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        'INSERT INTO playlist_songs (playlist_id, music_id, position, created_at) VALUES (?, ?, ?, ?)',
-        [row.playlistId, row.musicId, row.position, mysqlDate(row.createdAt)]
-      );
-    }
+    await insertBatch(
+      connection,
+      'INSERT INTO playlist_songs (playlist_id, music_id, position, created_at)',
+      rows,
+      (row) => [row.playlistId, row.musicId, row.position, mysqlDate(row.createdAt)]
+    );
   }
 
   private async insertInbox(connection: PoolConnection, rows: InboxMessage[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO inbox_messages
-         (message_id, sender, subject, body, category, recipient_scope, recipient_user_id, payload, expire_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          row.messageId,
-          row.sender,
-          row.subject,
-          row.body,
-          row.category,
-          row.recipientScope,
-          row.recipientUserId,
-          JSON.stringify(row.payload ?? {}),
-          row.expireAt ? mysqlDate(row.expireAt) : null,
-          mysqlDate(row.createdAt)
-        ]
-      );
-    }
+    await insertBatch(
+      connection,
+      `INSERT INTO inbox_messages
+         (message_id, sender, subject, body, category, recipient_scope, recipient_user_id, payload, expire_at, created_at)`,
+      rows,
+      (row) => [
+        row.messageId,
+        row.sender,
+        row.subject,
+        row.body,
+        row.category,
+        row.recipientScope,
+        row.recipientUserId,
+        JSON.stringify(row.payload ?? {}),
+        row.expireAt ? mysqlDate(row.expireAt) : null,
+        mysqlDate(row.createdAt)
+      ]
+    );
   }
 
   private async insertUploads(connection: PoolConnection, rows: UploadRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO uploads
+    await insertBatch(
+      connection,
+      `INSERT INTO uploads
          (upload_id, user_id, username, original_name, stored_name, size, status,
           created_at, updated_at, reviewer_user_id, review_detail,
-          published_media_id, current_operation_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [row.uploadId, row.userId, row.username, row.originalName, row.storedName,
-         row.size, row.status, mysqlDate(row.createdAt),
-         mysqlDate(row.updatedAt || row.createdAt), row.reviewerUserId ?? '',
-         row.reviewDetail ?? '', row.publishedMediaId ?? '',
-         row.currentOperationId || null]
-      );
-    }
+          published_media_id, current_operation_id)`,
+      rows,
+      (row) => [
+        row.uploadId,
+        row.userId,
+        row.username,
+        row.originalName,
+        row.storedName,
+        row.size,
+        row.status,
+        mysqlDate(row.createdAt),
+        mysqlDate(row.updatedAt || row.createdAt),
+        row.reviewerUserId ?? '',
+        row.reviewDetail ?? '',
+        row.publishedMediaId ?? '',
+        row.currentOperationId || null
+      ]
+    );
   }
 
   private async insertUploadOperations(
     connection: PoolConnection,
     rows: UploadOperationRecord[]
   ): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO upload_operations
-         (operation_id, upload_id, state, detail, completed_at)
-         VALUES (?, ?, ?, ?, ?)`,
-        [row.operationId, row.uploadId, row.state, row.detail,
-         mysqlDate(row.completedAt)]
-      );
-    }
+    await insertBatch(
+      connection,
+      `INSERT INTO upload_operations
+         (operation_id, upload_id, state, detail, completed_at)`,
+      rows,
+      (row) => [row.operationId, row.uploadId, row.state, row.detail, mysqlDate(row.completedAt)]
+    );
   }
 
   private async insertThemes(connection: PoolConnection, rows: ThemeRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        `INSERT INTO themes (theme_key, title, keyword, cover_url, description, sort_order, enabled, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [row.themeKey, row.title, row.keyword, row.coverUrl, row.description, row.sortOrder, row.enabled ? 1 : 0, mysqlDate(row.createdAt)]
-      );
-    }
+    await insertBatch(
+      connection,
+      `INSERT INTO themes (theme_key, title, keyword, cover_url, description, sort_order, enabled, created_at)`,
+      rows,
+      (row) => [
+        row.themeKey,
+        row.title,
+        row.keyword,
+        row.coverUrl,
+        row.description,
+        row.sortOrder,
+        row.enabled ? 1 : 0,
+        mysqlDate(row.createdAt)
+      ]
+    );
   }
 
   private async insertMusicThemes(connection: PoolConnection, rows: MusicThemeRecord[]): Promise<void> {
-    for (const row of rows) {
-      await connection.execute(
-        'INSERT INTO music_themes (music_id, theme_key, weight, created_at) VALUES (?, ?, ?, ?)',
-        [row.musicId, row.themeKey, row.weight, mysqlDate(row.createdAt)]
-      );
-    }
+    await insertBatch(
+      connection,
+      'INSERT INTO music_themes (music_id, theme_key, weight, created_at)',
+      rows,
+      (row) => [row.musicId, row.themeKey, row.weight, mysqlDate(row.createdAt)]
+    );
   }
 
   private mapUser(row: AnyRow): User {
@@ -636,8 +776,7 @@ export class MySqlStore implements Store {
       reviewerUserId: String(row.reviewer_user_id ?? ''),
       reviewDetail: String(row.review_detail ?? ''),
       publishedMediaId: String(row.published_media_id ?? ''),
-      currentOperationId: row.current_operation_id
-        ? String(row.current_operation_id) : undefined
+      currentOperationId: row.current_operation_id ? String(row.current_operation_id) : undefined
     };
   }
 
@@ -719,8 +858,7 @@ export class MySqlStore implements Store {
       musicId: String(row.music_id ?? ''),
       enteredTitle: String(row.entered_title),
       normalizedTitle: String(row.normalized_title),
-      requestedProminence: row.requested_prominence === 'primary'
-        ? 'primary' : 'secondary',
+      requestedProminence: row.requested_prominence === 'primary' ? 'primary' : 'secondary',
       state: tagProposalState(row.state),
       resolvedTagKey: String(row.resolved_tag_key ?? ''),
       reviewerAccountId: String(row.reviewer_account_id ?? ''),
@@ -787,8 +925,7 @@ function tagAssignmentSource(value: unknown): MusicTagRecord['source'] {
 }
 
 function tagProposalState(value: unknown): TagProposalRecord['state'] {
-  if (value === 'accepted' || value === 'merged' || value === 'rejected'
-      || value === 'cancelled') {
+  if (value === 'accepted' || value === 'merged' || value === 'rejected' || value === 'cancelled') {
     return value;
   }
   return 'pending';

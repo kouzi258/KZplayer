@@ -1,4 +1,5 @@
 #include "visualizerplugin.h"
+#include "qtmusic_tool_readme.h"
 #include "visualizerwidget.h"
 #include "widgets/pagetransitioncontroller.h"
 #include "interface/PluginEvents.h"
@@ -22,6 +23,36 @@ ILogManager* VisualizerPlugin::logManager() const { return m_core ? m_core->logM
 IHttpClientManager* VisualizerPlugin::httpClientManager() const { return m_core ? m_core->httpClientManager() : nullptr; }
 IConfigManager* VisualizerPlugin::configManager() const { return m_core ? m_core->configManager() : nullptr; }
 IThemeManager* VisualizerPlugin::themeManager() const { return m_core ? m_core->themeManager() : nullptr; }
+QByteArray VisualizerPlugin::toolReadme() const { return QByteArray(qtMusicToolReadme); }
+
+QJsonObject VisualizerPlugin::invokeTool(const QString& command, const QJsonObject& args, QString* error)
+{
+    if (!m_running || m_quiescing || !m_page || !m_canvas) { *error = "PLUGIN_TOOL_UNAVAILABLE"; return {}; }
+    auto* mode = m_page->findChild<QComboBox*>("visualizerMode");
+    auto* motion = m_page->findChild<QCheckBox*>("visualizerSmooth");
+    auto* intensity = m_page->findChild<QSlider*>("visualizerIntensity");
+    if (!mode || !motion || !intensity) { *error = "PLUGIN_TOOL_UNAVAILABLE"; return {}; }
+    if (command == "plugin.visual.mode") {
+        const auto index = args.value("mode").toInt(-1);
+        if (index < 0 || index >= mode->count()) { *error = "INVALID_ARGUMENTS"; return {}; }
+        mode->setCurrentIndex(index);
+        return {{"mode",mode->currentIndex()},{"message",tr("可视化样式为%1。").arg(mode->currentText())}};
+    }
+    if (command == "plugin.visual.intensity") {
+        const int value = args.value("value").toInt(-1);
+        if (value < intensity->minimum() || value > intensity->maximum()) { *error = "INVALID_ARGUMENTS"; return {}; }
+        intensity->setValue(value);
+        return {{"value",intensity->value()},{"message",tr("动感强度为 %1%。").arg(intensity->value())}};
+    }
+    if (command == "plugin.visual.motion" && args.value("enabled").isBool()) {
+        motion->setChecked(args.value("enabled").toBool());
+        return {{"enabled",motion->isChecked()},
+                {"message",motion->isChecked() ? tr("已打开可视化动效。") : tr("已关闭可视化动效。")}};
+    }
+    *error = "INVALID_ARGUMENTS";
+    return {};
+}
+
 bool VisualizerPlugin::initialize()
 {
     if (!m_page) buildPage();
@@ -132,7 +163,7 @@ void VisualizerPlugin::buildPage()
     auto* layout = new QVBoxLayout(content);
     layout->setContentsMargins(36, 28, 36, 24);
     layout->setSpacing(16);
-    auto* title = new QLabel(QStringLiteral("看见音乐"), content);
+    auto* title = new QLabel(QStringLiteral("音乐可视化"), content);
     title->setProperty("textRole", QStringLiteral("title"));
     auto* heading = new QHBoxLayout;
     heading->setSpacing(12);

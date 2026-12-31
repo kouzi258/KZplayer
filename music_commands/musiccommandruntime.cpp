@@ -5,6 +5,11 @@
 #include <QPointer>
 #include <QThread>
 #include <QMap>
+#include <QSaveFile>
+#include <QRegularExpression>
+#include <utility>
+#include "interface/IPluginMusicTools.h"
+#include "interface/IAsyncPluginMusicTools.h"
 
 namespace {
 QString owned(const QString& value) { return QString(value.constData(), value.size()); }
@@ -15,7 +20,7 @@ QJsonObject ownedJson(const QJsonObject& value) {
 struct MusicCommandRuntime::State {
     struct Entry { MusicCommandRequest request; QByteArray digest; bool done = false;
                    QString context; QPointer<QObject> operation;
-                   QPointer<MusicCommandExecutor> executor; };
+                   QPointer<MusicCommandExecutor> executor; QString pluginGeneration; };
     bool closed = false;
     int pending = 0;
     quint64 callbackId = 0;
@@ -25,9 +30,11 @@ struct MusicCommandRuntime::State {
     MusicCommandJournal journal;
 };
 MusicCommandRuntime::MusicCommandRuntime(std::function<QJsonObject()> reader, QObject* parent)
-    : QObject(parent), m_statusReader(std::move(reader)) {}
+    : QObject(parent), m_statusReader(std::move(reader)) { writeCatalogReadme(); }
 MusicCommandRuntime::~MusicCommandRuntime()
 {
+    disconnect(m_musicDestroyed);
+    disconnect(m_videoDestroyed);
     const auto owners = m_states.keys();
     for (auto* owner : owners) closeOwner(owner);
 }
@@ -47,10 +54,132 @@ std::shared_ptr<MusicCommandRuntime::State> MusicCommandRuntime::ensureOwner(QOb
     });
     return state;
 }
-QJsonArray MusicCommandRuntime::commandCatalog() const {
-    return musicCommandCatalog(m_executor != nullptr, m_videoExecutor != nullptr);
+void MusicCommandRuntime::requirePluginBindings()
+{
+    for (const auto &entry : musicCommandCatalog(true, false)) {
+        const auto definition = entry.toObject();
+        if (!definition.value("bindingPlugin").toString().isEmpty())
+            m_bindings.insert(definition.value("name").toString(), definition);
+    }
+    writeCatalogReadme();
 }
+
+QJsonArray MusicCommandRuntime::commandCatalog() const {
+    QJsonArray result;
+    for (const auto& item : musicCommandCatalog(m_executor != nullptr, false))
+        if (!m_bindings.contains(item.toObject().value("name").toString())) result.append(item);
+    if (m_videoExecutor) {
+        for (const auto& item : m_videoTools) {
+            auto entry = item.toObject();
+            entry.insert("generation", m_videoGeneration);
+            result.append(entry);
+        }
+    }
+    for (const auto& tool : m_pluginTools)
+        if (tool.provider && (m_executor || !tool.definition.contains("bindingPlugin")))
+            result.append(tool.definition);
+    return result;
+}
+QString MusicCommandRuntime::catalogReadmePath() const {
+    return m_catalogDirectory.filePath(QStringLiteral("README.md"));
+}
+
+void MusicCommandRuntime::writeCatalogReadme() {
+    emit catalogChanged();
+    if (!m_catalogDirectory.isValid()) return;
+    QSaveFile file(catalogReadmePath());
+    if (!file.open(QIODevice::WriteOnly)) {
+        qWarning() << "Cannot create AI tool README:" << file.errorString();
+        return;
+    }
+    QByteArray content = "# QtMusic AI tools\n";
+    for (const auto& item : commandCatalog()) {
+        const auto command = item.toObject();
+        content += "\n## " + command.value("name").toString().toUtf8() + "\n\n"
+            + command.value("description").toString().toUtf8() + "\n\n```json\n"
+            + QJsonDocument(command).toJson(QJsonDocument::Indented) + "```\n";
+    }
+    if (file.write(content) != content.size() || !file.commit())
+        qWarning() << "Cannot update AI tool README:" << file.errorString();
+}
+
+void MusicCommandRuntime::setPluginTools(const QString& pluginId, QObject* provider) {
+    for (const auto& tool : std::as_const(m_pluginTools))
+        if (provider && tool.pluginId == pluginId && tool.provider == provider) return;
+    disconnect(m_providerDestroyed.take(pluginId));
+    QString retired;
+    bool changed = false;
+    for (auto it = m_pluginTools.begin(); it != m_pluginTools.end();) {
+        if (it->pluginId == pluginId) {
+            retired = it->definition.value("generation").toString();
+            it = m_pluginTools.erase(it);
+            changed = true;
+        }
+        else ++it;
+    }
+    auto* tools = qobject_cast<IPluginMusicTools*>(provider);
+    auto* manifest = qobject_cast<IPluginToolReadme*>(provider);
+    bool ownsBindings = false;
+    for (const auto& definition : std::as_const(m_bindings))
+        if (definition.value("bindingPlugin") == pluginId) ownsBindings = true;
+    if (tools || (manifest && ownsBindings)) {
+        const auto definitions = readToolDefinitions(tools ? tools->toolReadme() : manifest->toolReadme());
+        const QString generation = QString::number(++m_catalogRevision);
+        QMap<QString, PluginTool> additions;
+        bool valid = !definitions.isEmpty() && definitions.size() <= 64;
+        static const QRegularExpression namePattern(QStringLiteral("^plugin(?:\\.[a-z][a-z0-9]*){2,}$"));
+        for (const auto& item : definitions) {
+            auto definition = item.toObject();
+            const auto name = definition.value("name").toString();
+            const auto schema = definition.value("parameters").toObject();
+            const auto approved = m_bindings.value(name);
+            const bool bound = !approved.isEmpty() && approved.value("bindingPlugin") == pluginId
+                && definition.value("bindingPlugin") == pluginId
+                && schema == approved.value("parameters") && definition.value("readOnly") == approved.value("readOnly");
+            if ((!bound && (!tools || definition.contains("bindingPlugin") || !namePattern.match(name).hasMatch()))
+                || name.size() > 56 || m_pluginTools.contains(name)
+                || additions.contains(name) || definition.value("description").toString().isEmpty()
+                || !definition.value("readOnly").isBool() || !validPluginToolSchema(schema)
+                || !validPluginToolRules(definition)
+                || (!definition.value("readOnly").toBool()
+                    && definition.value(bound ? "direct" : "intents").toArray().isEmpty())) {
+                valid = false;
+                break;
+            }
+            definition.insert("provider", pluginId);
+            definition.insert("generation", generation);
+            additions.insert(name, {pluginId, provider, definition});
+        }
+        if (valid) {
+            m_pluginTools.insert(additions);
+            m_providerDestroyed.insert(pluginId, connect(provider, &QObject::destroyed, this,
+                [this, id = owned(pluginId)] { setPluginTools(id, nullptr); }));
+            changed = true;
+        } else {
+            qWarning() << "Invalid or conflicting AI tools in plugin README:" << pluginId;
+        }
+    }
+    if (changed) writeCatalogReadme();
+    if (!retired.isEmpty()) cancelPluginGeneration(retired);
+}
+
+void MusicCommandRuntime::cancelPluginGeneration(const QString& generation) {
+    for (auto* owner : m_states.keys()) {
+        const auto state = m_states.value(owner);
+        if (!state || state->closed || !state->pending) continue;
+        for (const auto& id : state->requests.keys()) {
+            const auto entry = state->requests.value(id);
+            if (entry.done || entry.pluginGeneration != generation) continue;
+            QJsonObject data;
+            if (entry.operation) data.insert("submitted", entry.operation->property("submitted").toBool());
+            finish(owner, state, id, "failed", "PLUGIN_TOOL_UNAVAILABLE", data);
+            delete entry.operation.data();
+        }
+    }
+}
+
 MusicCommandExecutor* MusicCommandRuntime::executorFor(const QString& command) const {
+    if (command.startsWith("plugin.")) return nullptr;
     return command.startsWith("video.") ? m_videoExecutor.data() : m_executor.data();
 }
 void MusicCommandRuntime::cancelDomain(bool video) {
@@ -59,7 +188,7 @@ void MusicCommandRuntime::cancelDomain(bool video) {
         if (!state || state->closed) continue;
         for (const auto& id : state->requests.keys()) {
             const auto entry = state->requests.value(id);
-            if (entry.done || entry.request.command.startsWith("video.") != video) continue;
+            if (entry.done || entry.request.command.startsWith("plugin.") || entry.request.command.startsWith("video.") != video) continue;
             finish(owner, state, id, "cancelled", "CANCELLED",
                 {{"submitted", entry.operation && entry.operation->property("submitted").toBool()}});
             delete entry.operation.data();
@@ -72,21 +201,41 @@ void MusicCommandRuntime::setExecutor(MusicCommandExecutor* executor) {
     disconnect(m_musicDestroyed);
     cancelDomain(false);
     m_executor = executor;
+    writeCatalogReadme();
     if (executor) m_musicInvalidated = connect(executor, &MusicCommandExecutor::contextInvalidated, this, [this] {
         cancelDomain(false);
     });
-    if (executor) m_musicDestroyed = connect(executor, &QObject::destroyed, this, [this] { cancelDomain(false); });
+    if (executor) m_musicDestroyed = connect(executor, &QObject::destroyed, this, [this] {
+        cancelDomain(false);
+        writeCatalogReadme();
+    });
 }
 void MusicCommandRuntime::setVideoExecutor(MusicCommandExecutor* executor) {
-    if (m_videoExecutor == executor) return;
+    setVideoExecutor(executor, musicCommandCatalog(false, true));
+}
+void MusicCommandRuntime::setVideoExecutor(MusicCommandExecutor* executor, const QJsonArray& definitions) {
+    QJsonArray videoTools;
+    if (executor) for (const auto& item : definitions) {
+        const auto entry = item.toObject();
+        if (entry.value("name").toString().startsWith("video.") && validPluginToolSchema(entry.value("parameters").toObject())
+            && validPluginToolRules(entry))
+            videoTools.append(entry);
+    }
+    if (m_videoExecutor == executor && m_videoTools == videoTools) return;
     disconnect(m_videoInvalidated);
     disconnect(m_videoDestroyed);
     cancelDomain(true);
     m_videoExecutor = executor;
+    m_videoTools = videoTools;
+    m_videoGeneration = QString::number(++m_catalogRevision);
+    writeCatalogReadme();
     if (executor) m_videoInvalidated = connect(executor, &MusicCommandExecutor::contextInvalidated, this, [this] {
         cancelDomain(true);
     });
-    if (executor) m_videoDestroyed = connect(executor, &QObject::destroyed, this, [this] { cancelDomain(true); });
+    if (executor) m_videoDestroyed = connect(executor, &QObject::destroyed, this, [this] {
+        cancelDomain(true);
+        writeCatalogReadme();
+    });
 }
 bool MusicCommandRuntime::submit(QObject* owner, const MusicCommandRequest& input, QString* error)
 {
@@ -119,10 +268,13 @@ bool MusicCommandRuntime::submit(QObject* owner, const MusicCommandRequest& inpu
     if (executor && request.expectedControlRevision < 0)
         request.expectedControlRevision = executor->controlRevision();
     state->requests.insert(request.requestId, {request, digest, false,
-        executor ? executor->contextKey() : QString(), {}, executor});
+        executor ? executor->contextKey() : QString(), {}, executor, m_pluginTools.value(request.command).definition.value("generation").toString()});
     ++state->pending;
-    append(owner, state, {0, request.requestId, request.turnId,
-                          QStringLiteral("accepted"), {}, QStringLiteral("ACCEPTED"), {}});
+    const auto provider = m_pluginTools.contains(request.command)
+        ? m_pluginTools.value(request.command).pluginId
+        : request.command.startsWith("video.") ? QStringLiteral("qt_music.mv_player") : QStringLiteral("host");
+    append(owner, state, {0, request.requestId, request.turnId, QStringLiteral("accepted"), {},
+                          QStringLiteral("ACCEPTED"), {{"command",request.command},{"provider",owned(provider)}}});
     QPointer<QObject> guard(owner);
     QMetaObject::invokeMethod(this, [this, guard, state, id = request.requestId] {
         if (guard && !state->closed && m_states.value(guard.data()) == state)
@@ -140,7 +292,44 @@ void MusicCommandRuntime::execute(QObject* owner, const std::shared_ptr<State>& 
     auto it = state->requests.find(id);
     if (it == state->requests.end() || it->done || state->closed) return;
     const MusicCommandRequest request = it->request;
-    QString code = validateMusicCommand(request.command, request.arguments);
+    if (m_bindings.contains(request.command)) {
+        const auto tool = m_pluginTools.value(request.command);
+        if (!tool.provider || it->pluginGeneration != tool.definition.value("generation").toString()) {
+            finish(owner, state, id, "failed", "PLUGIN_TOOL_UNAVAILABLE");
+            return;
+        }
+    }
+    if (request.command.startsWith("plugin.")) {
+        const auto tool = m_pluginTools.value(request.command);
+        auto* provider = qobject_cast<IPluginMusicTools*>(tool.provider.data());
+        QString error;
+        QJsonObject data;
+        if (!provider || it->pluginGeneration != tool.definition.value("generation").toString())
+            error = QStringLiteral("PLUGIN_TOOL_UNAVAILABLE");
+        else if ((error = validateMusicCommand(request.command, request.arguments, {tool.definition})).isEmpty()) {
+            if (auto* async = qobject_cast<IAsyncPluginMusicTools*>(tool.provider.data())) {
+                auto* operation = new QObject(this);
+                it->operation = operation;
+                QPointer<MusicCommandRuntime> guard(this);
+                async->invokeToolAsync(operation, request.command, request.arguments,
+                    [guard, active = QPointer<QObject>(operation), owner,
+                     weak = std::weak_ptr<State>(state), id](QJsonObject data, QString code) {
+                        auto state = weak.lock();
+                        if (!guard || !active || !state) return;
+                        guard->finish(owner, state, id, code.isEmpty() ? "succeeded" : "failed",
+                                      code.isEmpty() ? QStringLiteral("OK") : code, data);
+                    });
+                return;
+            }
+            data = provider->invokeTool(request.command, request.arguments, &error);
+        }
+        finish(owner, state, id, error.isEmpty() ? "succeeded" : "failed",
+               error.isEmpty() ? QStringLiteral("OK") : error, data);
+        return;
+    }
+    QString code = request.command.startsWith("video.") && m_videoExecutor
+        ? validateMusicCommand(request.command, request.arguments, m_videoTools)
+        : validateMusicCommand(request.command, request.arguments);
     QJsonObject result;
     auto* executor = executorFor(request.command);
     if (code.isEmpty() && executor && request.command != "help") {

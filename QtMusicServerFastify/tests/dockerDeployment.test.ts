@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,7 @@ test('container administration uses existing loopback pairing and revocation rou
   const devices = new SqliteDeviceRepository(join(root, 'devices.db'));
   const pairing = new PairingService(devices, { protocolVersion: 1 });
   let bootstrapCode: string | null = '12345678';
+  const { publicKey,privateKey }=generateKeyPairSync("ed25519");
   const { app } = buildAdminApp({ devices, pairing, bootstrap: {
     takePreparedCode: () => {
       const code = bootstrapCode;
@@ -29,23 +31,23 @@ test('container administration uses existing loopback pairing and revocation rou
   }, identity: {
     serverId: 'test', displayName: 'Docker test', certificatePem: '', privateKeyPem: '',
     fingerprintSha256: 'aa:bb'
-  } });
+  } },publicKey);
   try {
     const address = await app.listen({ host: '127.0.0.1', port: 0 });
     const port = Number(new URL(address).port);
-    assert.deepEqual(await adminRequest('bootstrap-code', undefined, port), { code: '12345678' });
-    await assert.rejects(adminRequest('bootstrap-code', undefined, port), /HTTP 404/);
-    const result = await adminRequest('pairing-code', undefined, port);
+    assert.deepEqual(await adminRequest('bootstrap-code', undefined, port, privateKey), { code: '12345678' });
+    await assert.rejects(adminRequest('bootstrap-code', undefined, port, privateKey), /HTTP 404/);
+    const result = await adminRequest('pairing-code', undefined, port, privateKey);
     assert.match(result.code, /^\d{6}$/);
     const paired = await pairing.claim({ code: result.code, deviceId: 'container-test',
       displayName: 'Desktop', protocolVersion: 1, remoteAddress: '127.0.0.1' });
-    const listed = await adminRequest('devices', undefined, port);
+    const listed = await adminRequest('devices', undefined, port, privateKey);
     assert.equal(listed.devices[0].deviceId, 'container-test');
     assert.equal(JSON.stringify(listed).includes(paired.token), false);
-    assert.equal((await adminRequest('revoke', 'container-test', port)).revoked, true);
+    assert.equal((await adminRequest('revoke', 'container-test', port, privateKey)).revoked, true);
     assert.equal(await devices.authenticate(paired.token, Date.now()), null);
-    await assert.rejects(adminRequest('revoke', undefined, port), /device ID/);
-    await assert.rejects(adminRequest('unknown', undefined, port), /Use bootstrap-code/);
+    await assert.rejects(adminRequest('revoke', undefined, port, privateKey), /device ID/);
+    await assert.rejects(adminRequest('unknown', undefined, port, privateKey), /Use bootstrap-code/);
   } finally {
     await app.close();
     await devices.close();

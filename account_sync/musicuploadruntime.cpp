@@ -3,6 +3,13 @@
 #include "accountsessionruntime.h"
 #include "lan_connection/pinnedrequestpolicy.h"
 
+#include "../task_core/transferlimits.h"
+#include <QCryptographicHash>
+#include <QDir>
+#include <QJsonArray>
+#include <QSaveFile>
+#include <QScopedValueRollback>
+#include <QTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -18,6 +25,7 @@
 
 namespace
 {
+constexpr qint64 PartBytes = 1024 * 1024;
 constexpr qint64 UploadReadChunkBytes = 64 * 1024;
 
 class StreamingMultipartDevice final : public QIODevice
@@ -37,6 +45,10 @@ public:
         if (m_source) m_source->setParent(this);
     }
 
+    bool atEnd() const override
+    {
+        return m_trailerOffset == m_trailer.size() && QIODevice::bytesAvailable() == 0;
+    }
     bool isSequential() const override { return true; }
     qint64 contentLength() const
     {
@@ -48,7 +60,7 @@ public:
         const qint64 remaining = (m_header.size() - m_headerOffset)
             + (m_sourceSize - m_sourceBytesRead)
             + (m_trailer.size() - m_trailerOffset);
-        return remaining + QIODevice::bytesAvailable();
+        return (m_waiting ? 0 : remaining) + QIODevice::bytesAvailable();
     }
 
     void close() override
@@ -60,7 +72,9 @@ public:
 protected:
     qint64 readData(char* data, qint64 maxSize) override
     {
-        if (maxSize <= 0) return 0;
+        if (maxSize <= 0 || m_waiting) return 0;
+        const int limit = TransferLimits::uploadKiB.load();
+        if (limit > 0) maxSize = qMin(maxSize, limit * 1024LL / 10);
         qint64 written = 0;
         while (written < maxSize)
         {
@@ -101,12 +115,21 @@ protected:
             }
             break;
         }
+        if (written > 0 && limit > 0 && m_trailerOffset < m_trailer.size())
+        {
+            m_waiting = true;
+            QTimer::singleShot(int(qMax<qint64>(1, written * 1000 / (limit * 1024LL))), this, [this]() {
+                m_waiting = false;
+                if (isOpen()) emit readyRead();
+            });
+        }
         return written > 0 ? written : -1;
     }
 
     qint64 writeData(const char*, qint64) override { return -1; }
 
 private:
+    bool m_waiting = false;
     QIODevice* m_source = nullptr;
     qint64 m_sourceSize = 0;
     QByteArray m_header;
@@ -155,12 +178,18 @@ MusicUploadRuntime::MusicUploadRuntime(
     }
     if (m_accountSession)
     {
-        m_accountSession->observe(this, [this]() { cancelChangedSessions(); });
+        m_accountSession->observe(this, [this]() {
+            if (m_accountSession->snapshot().state == AccountSessionState::Refreshing) return;
+            cancelChangedSessions();
+            switchHistory();
+            pump();
+        });
     }
 }
 
 MusicUploadRuntime::~MusicUploadRuntime()
 {
+    if (m_savePending) saveHistory();
     for (auto it = m_tasks.begin(); it != m_tasks.end(); ++it)
     {
         if (it->reply)
@@ -177,31 +206,239 @@ MusicUploadPolicy MusicUploadRuntime::policy() const
     return m_policy;
 }
 
+void MusicUploadRuntime::setStorageDirectory(const QString& path)
+{
+    m_storageDirectory = path;
+    switchHistory();
+}
+
+void MusicUploadRuntime::switchHistory()
+{
+    if (m_storageDirectory.isEmpty() || !m_accountSession) return;
+    const auto account = m_accountSession->snapshot();
+    QString path;
+    if (account.state == AccountSessionState::SignedIn || account.state == AccountSessionState::Refreshing)
+    {
+        const QByteArray owner = QJsonDocument(QJsonArray{account.serverId, account.userId}).toJson();
+        const auto key = QCryptographicHash::hash(owner, QCryptographicHash::Sha256).toHex();
+        path = QDir(m_storageDirectory).filePath(QStringLiteral("uploads-%1.json").arg(QString::fromLatin1(key)));
+    }
+    if (path == m_historyPath) return;
+    if (m_savePending) saveHistory();
+    m_historyPath = path;
+    m_activePaths.clear();
+    m_tasks.clear();
+    m_taskOrder.clear();
+    QFile file(path);
+    if (!path.isEmpty() && file.open(QIODevice::ReadOnly))
+    {
+        const auto rows = QJsonDocument::fromJson(file.readAll()).array();
+        for (const auto& row : rows)
+        {
+            const auto object = row.toObject();
+            Task task;
+            auto& item = task.snapshot;
+            item.taskId = object["id"].toString();
+            if (item.taskId.isEmpty() || m_tasks.contains(item.taskId)) continue;
+            item.localPath = object["file"].toString();
+            item.totalBytes = object["size"].toInteger();
+            item.sentBytes = object["sent"].toInteger();
+            item.state = object["state"].toString();
+            item.errorMessage = object["error"].toString();
+            item.errorCode = object["code"].toString();
+            item.uploadId = object["receipt"].toString();
+            task.modified = object["modified"].toInteger();
+            task.transferId = object["transfer"].toString(item.taskId);
+            task.confirmed = object["offset"].toInteger();
+            task.legacy = object["legacy"].toBool();
+            if (task.confirmed < 0 || task.confirmed >= item.totalBytes || task.confirmed % PartBytes)
+                task.confirmed = 0;
+            task.serverId = account.serverId;
+            task.userId = account.userId;
+            // An interrupted multipart POST may already have been accepted.
+            // Never submit it again without an explicit user action.
+            if (item.state == "queued" || item.state == "uploading") item.state = "paused";
+            if (item.state == "paused") item.sentBytes = task.confirmed;
+            if (item.state == "paused") m_activePaths.insert(item.localPath.toCaseFolded(),item.taskId);
+            m_taskOrder.append(item.taskId);
+            m_tasks.insert(item.taskId, task);
+        }
+    }
+    emit historyReset();
+    emit snapshotChanged();
+}
+
+void MusicUploadRuntime::saveHistory()
+{
+    m_savePending = false;
+    if (m_historyPath.isEmpty()) return;
+    QJsonArray rows;
+    for (const auto& id : std::as_const(m_taskOrder))
+    {
+        const auto& task = m_tasks.constFind(id).value();
+        const auto& item = task.snapshot;
+        rows.append(QJsonObject{{"id", id}, {"file", item.localPath}, {"size", item.totalBytes},
+            {"sent", item.sentBytes}, {"modified", task.modified}, {"transfer", task.transferId},
+            {"offset", task.confirmed}, {"legacy", task.legacy}, {"receipt", item.uploadId},
+            {"state", item.state}, {"error", item.errorMessage}, {"code", item.errorCode}});
+    }
+    const auto bytes = QJsonDocument(rows).toJson(QJsonDocument::Compact);
+    QSaveFile file(m_historyPath);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        emit storageError(tr("无法保存上传队列，重启后可能丢失任务。"));
+}
+
+void MusicUploadRuntime::publish(const QString& id, bool persist)
+{
+    if (persist && !m_historyPath.isEmpty() && !m_savePending)
+    {
+        m_savePending = true;
+        QTimer::singleShot(0, this, [this]() { if (m_savePending) saveHistory(); });
+    }
+    if (m_tasks.contains(id))
+    {
+        const auto item = m_tasks.value(id).snapshot;
+        const auto key = item.localPath.toCaseFolded();
+        if (item.state == "queued" || item.state == "uploading" || item.state == "paused")
+            m_activePaths.insert(key,id);
+        else if (m_activePaths.value(key) == id) m_activePaths.remove(key);
+        emit taskUpdated(item);
+    }
+    if (m_batch) return;
+    if (persist) emit snapshotChanged();
+    else if (!m_progressPending)
+    {
+        // Legacy upload plugins rebuild their full task view on notification.
+        m_progressPending = true;
+        QTimer::singleShot(250,this,[this]() {
+            m_progressPending = false;
+            emit snapshotChanged();
+        });
+    }
+}
+
+void MusicUploadRuntime::setConcurrency(int limit)
+{
+    m_limit = qBound(1, limit, 6);
+    pump();
+}
+
+void MusicUploadRuntime::enqueueFiles(const QStringList& files)
+{
+    m_batch = true;
+    for (const auto& path : files) enqueue(path);
+    m_batch = false;
+    emit snapshotChanged();
+    pump();
+}
+
+void MusicUploadRuntime::pump()
+{
+    if (m_pumping || m_batch || (m_accountSession
+        && m_accountSession->snapshot().state == AccountSessionState::Refreshing)) return;
+    QScopedValueRollback<bool> guard(m_pumping, true);
+    int running = 0;
+    for (const auto& task : std::as_const(m_tasks))
+        if (task.snapshot.state == "uploading") ++running;
+    const auto ids = m_taskOrder;
+    for (const auto& id : ids)
+    {
+        if (running >= m_limit) break;
+        if (m_tasks.value(id).snapshot.state != "queued") continue;
+        startTask(id);
+        if (m_tasks.value(id).snapshot.state == "uploading") ++running;
+    }
+}
+
+bool MusicUploadRuntime::control(const QString& id, const QString& action)
+{
+    auto it = m_tasks.find(id);
+    if (it == m_tasks.end()) return false;
+    auto& item = it->snapshot;
+    if (action == "clear" && (item.state == "canceled" || item.state == "pending_review"))
+    {
+        m_tasks.erase(it);
+        m_taskOrder.removeOne(id);
+    }
+    else if (action == "cancel" && (item.state == "failed" || item.state == "paused" || item.state == "uploading" || item.state == "queued"))
+    {
+        cancel(id);
+        return true;
+    }
+    else if (action == "pause" && (item.state == "uploading" || item.state == "queued"))
+    {
+        item.state = QStringLiteral("paused");
+        item.sentBytes = it->confirmed;
+        releaseTransport(*it);
+    }
+    else if ((action == "resume" && item.state == "paused") || (action == "retry" && item.state == "failed"))
+    {
+        const auto existing = m_activePaths.value(item.localPath.toCaseFolded());
+        if (!existing.isEmpty() && existing != id) return false;
+        item.state = QStringLiteral("queued");
+        if (item.errorCode == "transfer_expired")
+        {
+            it->transferId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            it->confirmed = 0;
+        }
+        item.sentBytes = it->confirmed;
+        item.errorCode.clear();
+        item.errorMessage.clear();
+    }
+    else return false;
+    publish(id);
+    QTimer::singleShot(0, this, &MusicUploadRuntime::pump);
+    return true;
+}
+
 QString MusicUploadRuntime::enqueue(const QString& localPath)
 {
-    const QString normalizedPath = QFileInfo(localPath).absoluteFilePath();
-    const QFileInfo info(normalizedPath);
-    const qint64 fileSize = info.exists() && info.isFile() ? info.size() : 0;
-    const QString taskId = createTask(normalizedPath, fileSize);
+    const QFileInfo file(localPath);
+    QString path = file.canonicalFilePath();
+    if (path.isEmpty()) path = file.absoluteFilePath();
+    const auto previous = m_activePaths.value(path.toCaseFolded());
+    if (!previous.isEmpty()) return previous;
+    const auto account = m_accountSession ? m_accountSession->snapshot() : AccountSessionSnapshot{};
+    const auto id = createTask(path, file.isFile() ? file.size() : 0);
+    auto& task = m_tasks[id];
+    task.modified = file.lastModified().toMSecsSinceEpoch();
+    task.serverId = account.serverId;
+    task.userId = account.userId;
+    publish(id);
+    pump();
+    return id;
+}
 
+void MusicUploadRuntime::startTask(const QString& taskId)
+{
+    const auto queued = m_tasks.value(taskId);
+    const auto normalizedPath = queued.snapshot.localPath;
+    const QFileInfo info(normalizedPath);
+    const auto fileSize = info.size();
+    if (info.isFile() && (info.lastModified().toMSecsSinceEpoch() != queued.modified
+                          || fileSize != queued.snapshot.totalBytes))
+    {
+        failTask(taskId, "source_changed", tr("文件已变动，请重新添加"));
+        return;
+    }
     if (!info.exists() || !info.isFile())
     {
         failTask(taskId, QStringLiteral("invalid_file"),
                  QStringLiteral("上传文件不存在或不是普通文件"));
-        return taskId;
+        return;
     }
     const QString extension = QStringLiteral(".") + info.suffix().toLower();
-    if (!m_policy.acceptedExtensions.contains(extension))
+    if (!m_policy.normalizedExtensions().contains(extension))
     {
         failTask(taskId, QStringLiteral("unsupported_extension"),
                  QStringLiteral("服务器不接受该音频格式"));
-        return taskId;
+        return;
     }
-    if (fileSize > m_policy.maxFileBytes)
+    if (fileSize <= 0 || fileSize > m_policy.maxFileBytes)
     {
         failTask(taskId, QStringLiteral("file_too_large"),
-                 QStringLiteral("文件超过上传大小限制"));
-        return taskId;
+                 QStringLiteral("文件为空或超过上传大小限制"));
+        return;
     }
     const AccountSessionSnapshot account = m_accountSession
         ? m_accountSession->snapshot() : AccountSessionSnapshot{};
@@ -209,11 +446,12 @@ QString MusicUploadRuntime::enqueue(const QString& localPath)
         ? m_accountSession->accountRequestContext() : LanRequestContext{};
     const QUrl baseUrl = m_accountSession ? m_accountSession->serverBaseUrl() : QUrl{};
     if (account.state != AccountSessionState::SignedIn
+        || (!queued.userId.isEmpty() && (account.serverId != queued.serverId || account.userId != queued.userId))
         || !context.isValid() || !baseUrl.isValid())
     {
         failTask(taskId, QStringLiteral("account_required"),
                  QStringLiteral("请先登录已配对服务器账户"));
-        return taskId;
+        return;
     }
 
     QIODevice* source = m_sourceFactory(normalizedPath, this);
@@ -222,7 +460,16 @@ QString MusicUploadRuntime::enqueue(const QString& localPath)
         if (source) source->deleteLater();
         failTask(taskId, QStringLiteral("source_open_failed"),
                  QStringLiteral("无法读取上传文件"));
-        return taskId;
+        return;
+    }
+
+    const bool parts = !queued.legacy && fileSize > PartBytes;
+    const qint64 offset = parts ? queued.confirmed : 0;
+    if (offset && !source->seek(offset))
+    {
+        source->deleteLater();
+        failTask(taskId, "seek_failed", tr("无法定位上传断点"));
+        return;
     }
 
     const QByteArray boundary = QByteArrayLiteral("----QtMusicBoundary")
@@ -237,17 +484,25 @@ QString MusicUploadRuntime::enqueue(const QString& localPath)
     QByteArray trailer = QByteArrayLiteral("\r\n--") + boundary
         + QByteArrayLiteral("--\r\n");
     auto* body = new StreamingMultipartDevice(
-        source, fileSize, std::move(header), std::move(trailer), this);
+        source, parts ? qMin(PartBytes,fileSize-offset) : fileSize, std::move(header), std::move(trailer), this);
     if (!body->open(QIODevice::ReadOnly))
     {
         body->deleteLater();
         failTask(taskId, QStringLiteral("source_open_failed"),
                  QStringLiteral("无法准备上传数据"));
-        return taskId;
+        return;
     }
 
-    QNetworkRequest request(baseUrl.resolved(QUrl(QStringLiteral("/upload"))));
+    QNetworkRequest request(baseUrl.resolved(QUrl(parts ? QStringLiteral("/v1/uploads/parts")
+                                                        : QStringLiteral("/upload"))));
+    if (!queued.legacy)
+    {
+        request.setRawHeader("X-QtMusic-Transfer",queued.transferId.toLatin1());
+        request.setRawHeader("X-QtMusic-Offset",QByteArray::number(offset));
+        request.setRawHeader("X-QtMusic-Total",QByteArray::number(fileSize));
+    }
     PinnedRequestPolicy::applyHeaders(request, context);
+    request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute, true);
     request.setHeader(QNetworkRequest::ContentTypeHeader,
         QStringLiteral("multipart/form-data; boundary=%1")
             .arg(QString::fromLatin1(boundary)));
@@ -268,22 +523,24 @@ QString MusicUploadRuntime::enqueue(const QString& localPath)
         reply, context, this,
         [rejection](const QString& message) { *rejection = message; });
     connect(reply, &QNetworkReply::uploadProgress, this,
-            [this, taskId](qint64 bytesSent, qint64) {
+            [this, taskId, reply](qint64 bytesSent, qint64) {
         auto it = m_tasks.find(taskId);
-        if (it == m_tasks.end() || it->snapshot.state != QStringLiteral("uploading"))
+        if (it == m_tasks.end() || it->reply != reply || it->snapshot.state != QStringLiteral("uploading"))
             return;
         const qint64 payloadBytes = std::clamp<qint64>(
-            bytesSent - it->multipartHeaderBytes, 0, it->snapshot.totalBytes);
+            it->confirmed + bytesSent - it->multipartHeaderBytes, it->confirmed,
+            it->legacy ? it->snapshot.totalBytes : qMin(it->snapshot.totalBytes,it->confirmed + PartBytes));
         if (payloadBytes > it->snapshot.sentBytes)
         {
             it->snapshot.sentBytes = payloadBytes;
-            notifyObservers();
+            publish(taskId, false);
         }
     });
     connect(reply, &QNetworkReply::finished, this,
-            [this, taskId, rejection]() { finishTask(taskId, *rejection); });
-    notifyObservers();
-    return taskId;
+            [this, taskId, reply, rejection]() {
+        if (m_tasks.value(taskId).reply == reply) finishTask(taskId, *rejection);
+    });
+    publish(taskId);
 }
 
 void MusicUploadRuntime::cancel(const QString& taskId)
@@ -307,7 +564,9 @@ QList<MusicUploadSnapshot> MusicUploadRuntime::tasks() const
 void MusicUploadRuntime::observe(QObject* context,
                                  std::function<void()> observer)
 {
-    if (context && observer) m_observers.append({context, std::move(observer)});
+    // The context owns the connection. Release plugin callbacks before DLL unload.
+    if (context && observer)
+        connect(this, &MusicUploadRuntime::snapshotChanged, context, std::move(observer));
 }
 
 QString MusicUploadRuntime::createTask(const QString& localPath, qint64 totalBytes)
@@ -315,6 +574,7 @@ QString MusicUploadRuntime::createTask(const QString& localPath, qint64 totalByt
     const QString taskId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     Task task;
     task.snapshot.taskId = taskId;
+    task.transferId = taskId;
     task.snapshot.localPath = localPath;
     task.snapshot.totalBytes = totalBytes;
     task.snapshot.state = QStringLiteral("queued");
@@ -333,7 +593,7 @@ void MusicUploadRuntime::failTask(const QString& taskId,
     it->snapshot.errorCode = code;
     it->snapshot.errorMessage = message;
     releaseTransport(it.value());
-    notifyObservers();
+    publish(taskId);
 }
 
 void MusicUploadRuntime::finishTask(const QString& taskId,
@@ -354,6 +614,26 @@ void MusicUploadRuntime::finishTask(const QString& taskId,
     const QJsonObject envelope = QJsonDocument::fromJson(responseBytes).object();
     const QJsonObject payload = envelope.value(QStringLiteral("payload")).toObject();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const bool parts = !task.legacy && task.snapshot.totalBytes > PartBytes;
+    const auto nextPart = [&]() {
+        releaseTransport(task);
+        task.snapshot.sentBytes = task.confirmed;
+        if (m_accountSession && m_accountSession->snapshot().state == AccountSessionState::SignedIn)
+            startTask(taskId);
+        else
+        {
+            task.snapshot.state = "queued";
+            publish(taskId);
+        }
+        QTimer::singleShot(0,this,&MusicUploadRuntime::pump);
+    };
+    if (parts && status == 404 && tlsRejection.isEmpty() && task.confirmed == 0)
+    {
+        // Older servers only implement a single full-file multipart request.
+        task.legacy = true;
+        nextPart();
+        return;
+    }
     if (!tlsRejection.isEmpty() || reply->error() != QNetworkReply::NoError
         || status < 200 || status >= 300)
     {
@@ -370,6 +650,10 @@ void MusicUploadRuntime::finishTask(const QString& taskId,
         {
             task.snapshot.errorMessage = tlsRejection;
         }
+        else if (status == 429)
+            task.snapshot.errorMessage = tr("已达到今日上传限额，请稍后重试");
+        else if (status == 410)
+            task.snapshot.errorMessage = tr("上传断点已过期，重试将重新发送此文件");
         else if (!serverMessage.isEmpty())
         {
             task.snapshot.errorMessage = status > 0
@@ -388,15 +672,49 @@ void MusicUploadRuntime::finishTask(const QString& taskId,
     }
     else
     {
-        task.snapshot.uploadId = payload.value(QStringLiteral("upload_id")).toString();
+        const auto receipt = payload.value("upload_id").toString();
+        if (parts && payload.value("status").toString() == "receiving")
+        {
+            const auto offset = payload.value("received_bytes").toInteger(-1);
+            if (!receipt.isEmpty() && offset >= 0 && offset < task.snapshot.totalBytes
+                && offset % PartBytes == 0 && offset != task.confirmed)
+            {
+                task.confirmed = offset;
+                nextPart();
+                return;
+            }
+        }
+        if (receipt.isEmpty() || payload.value("status").toString() != "pending_review"
+            || (parts && payload.value("received_bytes").toInteger() != task.snapshot.totalBytes))
+        {
+            failTask(taskId, "invalid_receipt", tr("上传回执异常，请重试"));
+            pump();
+            return;
+        }
+        task.snapshot.uploadId = receipt;
         task.snapshot.state = payload.value(QStringLiteral("status"))
             .toString(QStringLiteral("pending_review"));
         task.snapshot.sentBytes = task.snapshot.totalBytes;
         task.snapshot.errorCode.clear();
         task.snapshot.errorMessage.clear();
     }
+    const bool full = task.snapshot.errorCode == "daily_quota";
     releaseTransport(task);
-    notifyObservers();
+    if (full)
+    {
+        // Queued files have not reserved server space yet. Do not send the
+        // first megabyte of every remaining file just to receive another 429.
+        QScopedValueRollback<bool> guard(m_batch,true);
+        const auto ids = m_taskOrder;
+        for (const auto& id : ids)
+        {
+            const auto& pending = m_tasks.constFind(id).value();
+            if (pending.snapshot.state == "queued" && !pending.confirmed)
+                failTask(id,"daily_quota",tr("今日上传名额已用完，文件尚未发送"));
+        }
+    }
+    publish(taskId);
+    pump();
 }
 
 void MusicUploadRuntime::cancelTask(const QString& taskId,
@@ -404,17 +722,30 @@ void MusicUploadRuntime::cancelTask(const QString& taskId,
                                     const QString& message)
 {
     auto it = m_tasks.find(taskId);
-    if (it == m_tasks.end() || it->snapshot.state != QStringLiteral("uploading")) return;
+    if (it == m_tasks.end() || (it->snapshot.state != "uploading" && it->snapshot.state != "queued"
+        && it->snapshot.state != "paused" && it->snapshot.state != "failed")) return;
     Task& task = it.value();
+    if (code == "canceled" && (task.confirmed > 0 || task.reply) && !task.legacy && task.snapshot.totalBytes > PartBytes
+        && m_accountSession && m_accountSession->snapshot().userId == task.userId
+        && m_accountSession->snapshot().serverId == task.serverId)
+    {
+        const auto context = m_accountSession->accountRequestContext();
+        if (context.isValid())
+        {
+            QNetworkRequest request(m_accountSession->serverBaseUrl().resolved(
+                QUrl(QStringLiteral("/v1/uploads/parts/") + task.transferId)));
+            PinnedRequestPolicy::applyHeaders(request,context);
+            auto* discard = m_network->deleteResource(request);
+            PinnedRequestPolicy::attachTlsGuard(discard,context,this,[](const QString&){});
+            connect(discard,&QNetworkReply::finished,discard,&QObject::deleteLater);
+        }
+    }
     task.snapshot.state = QStringLiteral("canceled");
     task.snapshot.errorCode = code;
     task.snapshot.errorMessage = message;
-    if (task.source) task.source->close();
-    if (task.body) task.body->close();
-    QNetworkReply* reply = task.reply.data();
-    notifyObservers();
-    if (reply && !reply->isFinished()) reply->abort();
-    else releaseTransport(task);
+    releaseTransport(task);
+    publish(taskId);
+    QTimer::singleShot(0, this, &MusicUploadRuntime::pump);
 }
 
 void MusicUploadRuntime::cancelChangedSessions()
@@ -425,7 +756,7 @@ void MusicUploadRuntime::cancelChangedSessions()
     for (const QString& taskId : ids)
     {
         const auto it = m_tasks.constFind(taskId);
-        if (it == m_tasks.cend() || it->snapshot.state != QStringLiteral("uploading"))
+        if (it == m_tasks.cend() || (it->snapshot.state != "uploading" && it->snapshot.state != "queued"))
             continue;
         if (account.state != AccountSessionState::SignedIn
             || account.serverId != it->serverId || account.userId != it->userId)
@@ -438,6 +769,11 @@ void MusicUploadRuntime::cancelChangedSessions()
 
 void MusicUploadRuntime::releaseTransport(Task& task)
 {
+    if (task.reply)
+    {
+        disconnect(task.reply, nullptr, this, nullptr);
+        if (!task.reply->isFinished()) task.reply->abort();
+    }
     if (task.source) task.source->close();
     if (task.body)
     {
@@ -448,17 +784,4 @@ void MusicUploadRuntime::releaseTransport(Task& task)
     task.source = nullptr;
     task.body = nullptr;
     task.reply = nullptr;
-}
-
-void MusicUploadRuntime::notifyObservers()
-{
-    for (auto it = m_observers.begin(); it != m_observers.end();)
-    {
-        if (!it->context) it = m_observers.erase(it);
-        else
-        {
-            it->callback();
-            ++it;
-        }
-    }
 }

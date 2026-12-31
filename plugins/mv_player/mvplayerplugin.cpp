@@ -1,4 +1,5 @@
 #include "mvplayerplugin.h"
+#include "qtmusic_tool_readme.h"
 #include "interface/PluginEvents.h"
 #include "mvplayerpage.h"
 #include "interface/IHostCapabilityProvider.h"
@@ -12,6 +13,7 @@ const QString Prefix = QStringLiteral("MvPlayer/v1/");
 }
 
 MvPlayerPlugin::MvPlayerPlugin(QObject* parent) : QObject(parent) {}
+QByteArray MvPlayerPlugin::toolReadme() const { return QByteArray(qtMusicToolReadme); }
 MvPlayerPlugin::~MvPlayerPlugin() { cleanup(); }
 IBaseEventBus* MvPlayerPlugin::eventManager() const { return m_core ? m_core->eventManager() : nullptr; }
 IDatabaseManager* MvPlayerPlugin::databaseManager() const { return m_core ? m_core->databaseManager() : nullptr; }

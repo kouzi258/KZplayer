@@ -9,6 +9,9 @@
 #include <QString>
 #include <QUrl>
 
+#include <QSet>
+
+struct UserTaskSnapshot;
 class DownloadPage;
 class PlaybackCoordinator;
 class UserTaskRuntime;
@@ -30,6 +33,7 @@ public:
     void setTaskRuntime(UserTaskRuntime* taskRuntime);
     void setDownloadDirectory(
         const QString& directory);
+    int enqueueBatch(const QList<HostMediaTrack>& tracks, QString* error = nullptr);
     bool enqueue(const HostMediaTrack& track,
                  QString* errorString = nullptr);
 
@@ -45,6 +49,11 @@ private:
         const HostMediaTrack& track,
         const QUrl& downloadUrl) const;
 
+    void present(const UserTaskSnapshot& task);
+    QSet<QString> m_reserved;
+    QHash<QString, QString> m_active, m_failed;
+    QHash<quint64, qint64> m_sizes;
+    bool m_batch = false;
     QPointer<DownloadPage> m_page;
     PlaybackCoordinator* m_playbackCoordinator = nullptr;
     UserTaskRuntime* m_taskRuntime = nullptr;

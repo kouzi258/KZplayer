@@ -28,6 +28,9 @@ struct UserDataPaths
     QString recoveryDirectory;
     QString lockFilePath;
     bool portable = false;
+    QStringList legacyDirectories;
+
+    QStringList legacyDatabaseCandidates(const QString& fileName) const;
 };
 
 struct UserDataDiagnostic

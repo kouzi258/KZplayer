@@ -3,6 +3,9 @@
 
 *~
 *.autosave
+*.bak
+*.bak.*
+*.tmp
 *.a
 *.core
 *.moc
@@ -83,6 +86,11 @@ config.ini
 /QtMusicServerFastify/.smoke-data/
 
 # Local secrets
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
 /.env
 /.env.*
 !/.env.example
@@ -124,3 +132,6 @@ config.ini
 
 # Local Git history backup created before reinitializing the repository
 .git-history-backup-*/
+
+# Local administrator signing key, protected by Windows DPAPI
+/.local-admin/

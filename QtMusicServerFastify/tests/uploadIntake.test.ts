@@ -153,3 +153,89 @@ test('notification failure does not discard an accepted upload', async () => {
     await context.close();
   }
 });
+
+test('parallel intake reserves the last daily slot once per account', async () => {
+  const context = await fixture({ maxAcceptedPerDay: 1 });
+  try {
+    const submit = (userId: string) => context.intake.accept({
+      actor: { userId, username: userId }, fileName: 'song.flac',
+      stream: Readable.from([Buffer.from('music')])
+    });
+    const results = await Promise.allSettled([submit('one'), submit('one'), submit('two')]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 2);
+    const rejected = results.find((r) => r.status === 'rejected');
+    assert.ok(rejected?.reason instanceof UploadIntakeError && rejected.reason.code === 'daily_quota');
+    assert.equal((await context.store.uploads()).filter((r) => r.userId === 'one').length, 1);
+  } finally {
+    await context.close();
+  }
+});
+
+test('resume offsets, repeated parts and a lost receipt use only one slot', async () => {
+  const chunk = Buffer.alloc(1024 * 1024, 77);
+  const context = await fixture({ maxAcceptedPerDay: 1, maxFileBytes: 3 * chunk.length });
+  const actor = { userId: 'one', username: 'alice' };
+  const id = 'ac16773d-569d-42a8-94f6-ce6492dc813b';
+  const send = (offset: number, data: Buffer, key = id) => context.intake.receivePart(
+    { actor, fileName: 'song.mp3', stream: Readable.from([data]) }, key, offset, chunk.length + 3);
+  try {
+    await assert.rejects(send(0, Buffer.from('incomplete')), /incomplete part/);
+    const first = await send(0, chunk);
+    assert.equal(first.status, 'receiving');
+    assert.equal((await send(0, chunk)).received_bytes, chunk.length);
+    await assert.rejects(send(0, chunk, id + 'b'), /daily upload quota/);
+    const final = await send(chunk.length, Buffer.from('end'));
+    assert.equal(final.status, 'pending_review');
+    assert.deepEqual(await send(chunk.length, Buffer.from('end')), final);
+    assert.equal((await context.store.uploads()).length, 1);
+    assert.equal((await context.store.inbox()).length, 1);
+    assert.deepEqual(await readFile(join(context.root, 'uploads', final.upload_id + '.mp3')),
+      Buffer.concat([chunk, Buffer.from('end')]));
+  } finally {
+    await context.close();
+  }
+});
+
+test('a transfer can switch between 1 and 4 MiB without changing its checkpoints', async () => {
+  const unit = 1024 * 1024;
+  const context = await fixture({ maxAcceptedPerDay: 1, maxFileBytes: 8 * unit });
+  const bytes = Buffer.alloc(6 * unit + 21, 42);
+  const send = (offset: number, size: number, requested: number) => context.intake.receivePart({
+    actor: { userId: 'listener', username: 'listener' }, fileName: 'mix.flac',
+    stream: Readable.from([bytes.subarray(offset, offset + size)])
+  }, 'large-parts-transfer-14', offset, bytes.length, requested);
+  try {
+    await assert.rejects(send(0, unit, 8 * unit), /invalid part size/);
+    await assert.rejects(send(0, unit, 4 * unit), /incomplete part/);
+    assert.equal((await send(0, unit, unit)).received_bytes, unit);
+    assert.equal((await send(unit, 4 * unit, 4 * unit)).received_bytes, 5 * unit);
+    assert.equal((await send(unit, 4 * unit, 4 * unit)).received_bytes, 5 * unit);
+    assert.equal((await send(5 * unit, unit, unit)).received_bytes, 6 * unit);
+    const final = await send(6 * unit, 21, 4 * unit);
+    assert.equal(final.status, 'pending_review');
+    assert.deepEqual(await readFile(join(context.root, 'uploads', final.upload_id + '.flac')), bytes);
+    assert.equal((await context.store.uploads()).length, 1);
+  } finally {
+    await context.close();
+  }
+});
+
+test('only the owner can discard a partial upload and release its quota', async () => {
+  const chunk = Buffer.alloc(1024 * 1024);
+  const context = await fixture({ maxAcceptedPerDay: 1, maxFileBytes: 3 * chunk.length });
+  const send = (id: string) => context.intake.receivePart({
+    actor: { userId: 'alice', username: 'alice' },
+    fileName: 'test.mp3', stream: Readable.from([chunk])
+  }, id, 0, chunk.length * 2);
+  try {
+    const id = 'cdd90e89-b00d-4af7-a79c-fa101820cfa4';
+    await send(id);
+    await context.intake.discardPart('bob', id);
+    await assert.rejects(send(id + 'b'), /daily upload quota/);
+    await context.intake.discardPart('alice', id);
+    assert.equal((await send(id + 'b')).status, 'receiving');
+    await assert.rejects(send(id), /expired/);
+  } finally {
+    await context.close();
+  }
+});

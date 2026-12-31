@@ -14,6 +14,7 @@
 #include <QtTest>
 
 #include <cstring>
+#include <memory>
 
 class ManualReply final : public QNetworkReply
 {
@@ -241,6 +242,7 @@ class UserDataSyncRuntimeTest final : public QObject
 private slots:
     void preservesPendingMutationAcrossCursorReset();
     void accumulatesInboxPagesBeforeReplacingProjection();
+    void releasesObserverBeforePluginUnloads();
     void rejectsRepeatedInboxCursorWithoutDiscardingCache();
     void ignoresRepliesFromPreviousAccount_data();
     void ignoresRepliesFromPreviousAccount();
@@ -377,6 +379,24 @@ void UserDataSyncRuntimeTest::accumulatesInboxPagesBeforeReplacingProjection()
     QCOMPARE(fixture.runtime->archivedInbox().size(), 1);
     QCOMPARE(fixture.runtime->archivedInbox().first().messageId, QStringLiteral("older"));
     QCOMPARE(fixture.runtime->snapshot().unreadInboxCount, 1);
+}
+
+void UserDataSyncRuntimeTest::releasesObserverBeforePluginUnloads()
+{
+    SyncFixture fixture;
+    QVERIFY(fixture.initialize());
+    std::weak_ptr<int> captured;
+    {
+        QObject page;
+        auto token = std::make_shared<int>(0);
+        captured = token;
+        fixture.runtime->observe(&page, [token] { ++*token; });
+        token.reset();
+        QVERIFY(!captured.expired());
+    }
+    // A plugin's callback destructor must run before its library is unmapped,
+    // even if the next sync notification never arrives.
+    QVERIFY(captured.expired());
 }
 
 void UserDataSyncRuntimeTest::rejectsRepeatedInboxCursorWithoutDiscardingCache()

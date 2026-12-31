@@ -5,6 +5,7 @@
 #include "interface/FavoritePresentation.h"
 #include "widgets/elidedlabel.h"
 
+#include <QApplication>
 #include <QEnterEvent>
 #include <QContextMenuEvent>
 #include <QMenu>
@@ -37,6 +38,8 @@ ListItemBox::ListItemBox(QWidget* parent)
     , m_singerLabel(new ElidedLabel(this))
     , m_albumLabel(new ElidedLabel(this))
     , m_sourceLabel(new ElidedLabel(this))
+    , m_number(new QLabel(this))
+    , m_duration(new QLabel(this))
     , m_likeButton(makeIconButton(QStringLiteral(":/images/like_3.png"),
                                   QStringLiteral("收藏"),
                                   this))
@@ -47,7 +50,8 @@ ListItemBox::ListItemBox(QWidget* parent)
                                          QStringLiteral("添加到歌单"),
                                          this))
 {
-    setMinimumHeight(56);
+    setMinimumHeight(RowHeight);
+    m_likeButton->setObjectName(QStringLiteral("musicFavoriteButton"));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAttribute(Qt::WA_Hover, true);
 
@@ -72,6 +76,14 @@ ListItemBox::ListItemBox(QWidget* parent)
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(16, 6, 12, 6);
     layout->setSpacing(8);
+    m_number->setFixedWidth(32);
+    m_duration->setFixedWidth(58);
+    for (auto* field : {m_number, m_duration}) {
+        field->setAlignment(Qt::AlignCenter);
+        field->setProperty("textRole", "utility");
+        field->hide();
+    }
+    layout->addWidget(m_number);
     auto* titleColumn = new QVBoxLayout;
     titleColumn->setSpacing(2);
     titleColumn->addWidget(m_nameLabel);
@@ -79,6 +91,7 @@ ListItemBox::ListItemBox(QWidget* parent)
     layout->addLayout(titleColumn, 3);
     layout->addWidget(m_singerLabel, 2);
     layout->addWidget(m_albumLabel, 2);
+    layout->addWidget(m_duration);
     auto* actions = new QWidget(this);
     actions->setObjectName(QStringLiteral("trackRowActions"));
     actions->setFixedWidth(148);
@@ -110,6 +123,26 @@ ListItemBox::ListItemBox(QWidget* parent)
 }
 
 ListItemBox::~ListItemBox() = default;
+int ListItemBox::numberColumnWidth(int count)
+{
+    if (count < 1000) return 32;
+    const auto digits = QString::number(count).size();
+    const QFontMetrics metrics(QApplication::font());
+    return qMax(32, metrics.horizontalAdvance(QString(digits, QLatin1Char('8'))) + 4);
+}
+
+void ListItemBox::setTrackDetails(int number, qint64 durationMs, int count)
+{
+    m_number->setFixedWidth(numberColumnWidth(count));
+    m_number->setText(QString::number(number).rightJustified(2, '0'));
+    m_number->show();
+    const qint64 seconds = durationMs / 1000;
+    m_duration->setText(seconds > 0
+        ? QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'))
+        : QStringLiteral("—"));
+    m_duration->show();
+}
+
 void ListItemBox::setShowMvButton(bool show) { m_mvButton->setVisible(show); }
 
 void ListItemBox::setMusicName(const QString& musicName)
@@ -128,6 +161,21 @@ void ListItemBox::setMusicAlbum(const QString& musicAlbum)
 {
     m_albumLabel->setText(musicAlbum);
     m_albumLabel->setToolTip(musicAlbum);
+}
+
+void ListItemBox::setMusicId(const QString& id)
+{
+    if (m_musicId == id) return;
+    // A pressed editor can leave the viewport before the mouse is released.
+    for (auto* button : {m_likeButton, m_addPlaylistButton, m_mvButton, m_downloadButton})
+        button->setDown(false);
+    m_musicId = id;
+}
+
+void ListItemBox::setFavoritePending(bool pending)
+{
+    m_likeButton->setEnabled(!pending);
+    m_likeButton->setToolTip(pending ? tr("正在保存收藏…") : tr("收藏"));
 }
 
 void ListItemBox::setLikeMusic(bool isLike)
@@ -158,6 +206,7 @@ void ListItemBox::setShowExtractAudioBtn(bool show)
 
 void ListItemBox::setShowLogoLabel(bool show)
 {
+    m_hasFavoriteContext = false;
     m_sourceLabel->setVisible(show);
 }
 
@@ -203,10 +252,12 @@ void ListItemBox::contextMenuEvent(QContextMenuEvent* event)
         QWidget::contextMenuEvent(event);
         return;
     }
+    const QString originalId = m_musicId;
     QMenu menu(this);
     QAction* keep = menu.addAction(QStringLiteral("仅保留在此设备"));
     QAction* hide = menu.addAction(QStringLiteral("在此设备隐藏"));
     QAction* selected = menu.exec(event->globalPos());
+    if (originalId != m_musicId || !m_hasFavoriteContext) return;
     if (selected == keep) emit keepFavoriteOnDeviceRequested();
     else if (selected == hide) emit hideFavoriteOnDeviceRequested();
 }
@@ -218,7 +269,7 @@ void ListItemBox::setDownloadUrl(const QUrl& url)
 
 QSize ListItemBox::sizeHint() const
 {
-    return QSize(480, 56);
+    return QSize(480, RowHeight);
 }
 
 void ListItemBox::resizeEvent(QResizeEvent* event)
@@ -236,7 +287,7 @@ void ListItemBox::paintEvent(QPaintEvent* event)
     if (m_hovered)
     {
         QColor hover = palette().color(QPalette::Highlight);
-        hover.setAlpha(28);
+        hover.setAlpha(16);
         painter.setPen(Qt::NoPen);
         painter.setBrush(hover);
         painter.drawRoundedRect(rect().adjusted(2, 1, -2, -1), 5, 5);
@@ -260,9 +311,8 @@ void ListItemBox::leaveEvent(QEvent* event)
 
 void ListItemBox::onLikeButtonClicked()
 {
-    m_isLike = !m_isLike;
-    updateLikeIcon();
-    emit setIsLike(m_isLike);
+    // The model updates the icon only after the host has saved the change.
+    emit setIsLike(!m_isLike);
 }
 
 void ListItemBox::updateLikeIcon()

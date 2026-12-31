@@ -2,6 +2,7 @@ add_library(QtMusicMusicCommandCore STATIC
     music_commands/musiccommandexecutor.h
     music_commands/musiccommandparser.cpp
     music_commands/musiccommandcatalog.cpp
+    music_commands/toolreadmes.qrc
     music_commands/musiccommandruntime.cpp
     music_commands/musiccommandjournal.cpp
     music_commands/musiccommandclient.cpp
@@ -34,6 +35,8 @@ endif()
 
 add_library(QtMusicAssistantChatCore STATIC
     music_assistant/assistantchatruntime.cpp music_assistant/assistantchatruntime.h
+    music_assistant/spokenplan.cpp music_assistant/spokenplan.h
+    music_assistant/spokenlibrary.cpp music_assistant/spokenlibrary.h
     music_assistant/chathistorystore.cpp music_assistant/chathistorystore.h
     music_assistant/assistant.qrc)
 target_link_libraries(QtMusicAssistantChatCore PUBLIC QtMusicMusicCommandCore Qt::Network Qt::Sql)
@@ -52,6 +55,7 @@ if(BUILD_TESTING AND TARGET Qt6::Test)
 endif()
 
 add_library(QtMusicUserDataCore STATIC
+    user_data/applicationpaths.h
     user_data/userdatabootstrap.cpp
     user_data/userdatabootstrap.h
     user_data/userdatatypes.h
@@ -136,6 +140,14 @@ add_library(QtMusicLibraryCore STATIC
     library_core/musicplaylistcommands.h
     library_core/librarycore.cpp
     library_core/librarycore.h
+    library_core/librarydatabase.cpp
+    library_core/librarydatabase_p.h
+    library_core/libraryschema.cpp
+    library_core/legacyimport.cpp
+    library_core/remotecatalogwriter.cpp
+    library_core/audioformats.h
+    library_core/localfilescan.cpp
+    library_core/localfilescan_p.h
     library_core/librarymvstore.cpp library_core/librarymvstore.h
     interface/IMvLibraryService.h
     library_core/libraryuserdatacoordinator.cpp

@@ -15,6 +15,7 @@ export interface LocatedMediaFile {
   lastModified: Date;
   modifiedMs: number;
   versionTag: string;
+  contentHash: string;
   etag: string;
 }
 
@@ -43,7 +44,7 @@ export class CatalogMediaFileLocator {
       if (!info.isFile()
           || info.size !== music.fileSize
           || modifiedMs !== music.modifiedMs
-          || catalogVersionTag(music.relativePath, info.size, modifiedMs) !== music.versionTag) {
+          || catalogVersionTag(music.relativePath, info.size, modifiedMs, music.contentHash) !== music.versionTag) {
         throw new MediaChangedError();
       }
       return {
@@ -56,6 +57,7 @@ export class CatalogMediaFileLocator {
         quality: music.quality,
         lastModified: info.mtime,
         modifiedMs,
+        contentHash: music.contentHash,
         versionTag: music.versionTag,
         etag: `"${music.versionTag}"`
       };
@@ -72,7 +74,7 @@ export class CatalogMediaFileLocator {
       if (!current.isFile()
           || current.size !== file.fileSize
           || modifiedMs !== file.modifiedMs
-          || catalogVersionTag(file.relativePath, current.size, modifiedMs) !== file.versionTag) {
+          || catalogVersionTag(file.relativePath, current.size, modifiedMs, file.contentHash) !== file.versionTag) {
         throw new MediaChangedError();
       }
     } catch (error) {

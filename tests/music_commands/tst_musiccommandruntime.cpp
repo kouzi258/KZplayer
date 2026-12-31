@@ -1,5 +1,7 @@
 #include "music_commands/musiccommandruntime.h"
 #include "music_commands/musiccommandclient.h"
+#include "interface/IAsyncPluginMusicTools.h"
+#include "interface/IPluginMusicTools.h"
 #include <QTest>
 #include <QSignalSpy>
 #include <QPointer>
@@ -18,12 +20,104 @@ public:
     void invalidate() { emit contextInvalidated(); }
 };
 
+class DeferredTools : public QObject, public IPluginMusicTools, public IAsyncPluginMusicTools {
+    Q_OBJECT
+    Q_INTERFACES(IPluginMusicTools IAsyncPluginMusicTools)
+public:
+    Completion complete;
+    QPointer<QObject> active;
+    QByteArray manifest;
+    QByteArray toolReadme() const override {
+        if (!manifest.isEmpty()) return manifest;
+        return R"(```qtmusic-tools
+[{"name":"plugin.fixture.read","description":"Read","readOnly":true,
+  "parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false}}]
+```
+)";
+    }
+    QJsonObject invokeTool(const QString&, const QJsonObject&, QString*) override {
+        return {{"unexpected", true}};
+    }
+    void invokeToolAsync(QObject* operation, const QString&, const QJsonObject&, Completion done) override {
+        active = operation;
+        complete = std::move(done);
+    }
+};
+
 class MusicCommandRuntimeTest : public QObject {
     Q_OBJECT
     static MusicCommandRequest request(const QString& id = "r1", const QString& command = "status") {
         MusicCommandRequest r; r.requestId = id; r.turnId = "turn"; r.command = command; return r;
     }
 private slots:
+    void typedRulesAreValidatedBeforePublication()
+    {
+        DeferredTools fixture;
+        MusicCommandRuntime runtime([] { return QJsonObject{}; });
+        const auto initial = runtime.commandCatalog().size();
+        const QByteArray valid = R"rule(```qtmusic-tools
+[{"name":"plugin.fixture.start","description":"Demo","readOnly":false,
+  "localIntents":true,"localOnly":true,
+  "parameters":{"type":"object","properties":{"wait":{"type":"integer"},"action":{"type":"string","enum":["play"]}},
+                "required":["wait","action"],"additionalProperties":false},
+  "intents":[{"match":"(.+)later","duration":"wait","arguments":{"action":"play"}}]}]
+```
+)rule";
+        const auto publish = [&](QByteArray data) {
+            runtime.setPluginTools("fixture", nullptr);
+            fixture.manifest = data;
+            runtime.setPluginTools("fixture", &fixture);
+            return runtime.commandCatalog().size();
+        };
+        QCOMPARE(publish(valid), initial + 1);
+        for (auto bad : QList<QByteArray>{
+                 QByteArray(valid).replace("(.+)later","later"),
+                 QByteArray(valid).replace(":\"wait\"",":\"missing\""),
+                 QByteArray(valid).replace(":\"play\"",":\"pause\""),
+                 QByteArray(valid).replace("\"duration\"","\"text\""),
+                 QByteArray(valid).replace("\"action\":\"play\"","\"wait\":42,\"action\":\"play\""),
+                 QByteArray(valid).replace("\"arguments\":{\"action\":\"play\"}","\"clock\":\"action\""),
+                 QByteArray(valid).replace("\"localIntents\":true","\"localIntents\":true,\"localPrefix\":\"(\"")})
+            QCOMPARE(publish(bad), initial);
+        QCOMPARE(publish(valid), initial + 1);
+    }
+    void asyncPluginCompletionIsScopedToProviderAndOwner() {
+        MusicCommandRuntime runtime([] { return QJsonObject{}; });
+        QObject owner;
+        DeferredTools first;
+        auto second = std::make_unique<DeferredTools>();
+        runtime.setPluginTools("fixture", &first);
+        QVERIFY(runtime.submit(&owner, request("old", "plugin.fixture.read")));
+        QTRY_VERIFY(first.active);
+        runtime.setPluginTools("fixture", second.get());
+        QVERIFY(!first.active);
+        first.complete({{"stale", true}}, {});
+        auto events = runtime.readFeedback(&owner, 0).events;
+        QCOMPARE(events.size(), 2);
+        QCOMPARE(events.last().code, "PLUGIN_TOOL_UNAVAILABLE");
+        QVERIFY(runtime.submit(&owner, request("new", "plugin.fixture.read")));
+        QTRY_VERIFY(second->active);
+        auto late = second->complete;
+        second.reset();
+        late({}, {});
+        QCOMPARE(runtime.readFeedback(&owner, 0).events.size(), 4);
+        QCOMPARE(runtime.readFeedback(&owner, 0).events.last().code, "PLUGIN_TOOL_UNAVAILABLE");
+        runtime.setPluginTools("fixture", &first);
+        QVERIFY(runtime.submit(&owner, request("twice", "plugin.fixture.read")));
+        QTRY_VERIFY(first.active);
+        first.complete({{"answer", 42}}, {});
+        first.complete({}, "LATE");
+        events = runtime.readFeedback(&owner, 0).events;
+        QCOMPARE(events.size(), 6);
+        QCOMPARE(events.last().data.value("answer").toInt(), 42);
+        QTRY_VERIFY(!first.active);
+        QVERIFY(runtime.submit(&owner, request("gone", "plugin.fixture.read")));
+        QTRY_VERIFY(first.active);
+        runtime.closeOwner(&owner);
+        QVERIFY(!first.active);
+        first.complete({}, {});
+        QVERIFY(runtime.readFeedback(&owner, 0).events.isEmpty());
+    }
     void independentVideoRoutingAndRevisions() {
         DomainExecutor music, video;
         music.revision = 90; video.revision = 3;

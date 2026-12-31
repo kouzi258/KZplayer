@@ -65,6 +65,11 @@ class MemoryTagRepository implements TagRepository {
   async assignmentsForSong(musicId: string) {
     return this.assignments.filter((row) => row.musicId === musicId);
   }
+  async assignmentsForTag(tagKey: string, limit: number, offset: number) {
+    return this.assignments.filter((row) => row.tagKey === tagKey.trim())
+      .sort((a, b) => b.weight - a.weight || a.musicId.localeCompare(b.musicId))
+      .slice(offset, offset + limit);
+  }
   async setAssignment(input: typeof this.assignments[number]) {
     this.assignments.push(input);
     return input;

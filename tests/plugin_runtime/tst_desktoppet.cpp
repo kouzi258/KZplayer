@@ -1,5 +1,6 @@
 #include "plugins/desktop_pet/desktoppetplugin.h"
 #include "plugins/desktop_pet/desktoppetwindow.h"
+#include "plugins/desktop_pet/petpreview.h"
 #include "plugins/desktop_pet/stickerpopup.h"
 #include "plugins/desktop_pet/petchatpopup.h"
 #include "interface/IHostAssistantChat.h"
@@ -21,14 +22,20 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QEnterEvent>
+#include <QEventLoop>
 #include <QCryptographicHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFontDatabase>
 #include <QLabel>
 #include <QImageReader>
+#include <QSemaphore>
+#include <QThreadPool>
+#include <atomic>
 #include <QInputMethodEvent>
 #include <QMenu>
+#include <QMetaMethod>
 #include <QMovie>
 #include <QPainter>
 #include <QPluginLoader>
@@ -36,6 +43,8 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSlider>
+#include <QTabWidget>
 #include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
@@ -45,6 +54,7 @@
 #include <QWheelEvent>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <cmath>
 #include <limits>
 
@@ -203,7 +213,23 @@ public slots:
 class DesktopPetTest : public QObject
 {
     Q_OBJECT
+    QPluginLoader m_plugin;
+
 private slots:
+    void init()
+    {
+        // The unload tests release this same handle. Restore the resources
+        // lazily so each test also works by itself or in a different order.
+        if (!m_plugin.isLoaded())
+            QVERIFY2(m_plugin.load(), qPrintable(m_plugin.errorString()));
+    }
+
+    void cleanupTestCase()
+    {
+        if (m_plugin.isLoaded())
+            QVERIFY2(m_plugin.unload(), qPrintable(m_plugin.errorString()));
+    }
+
     void idleTimelineSleepsWakesAndSendsOnlyOneHeartbeat()
     {
         DesktopPet::Animation animation;
@@ -313,6 +339,252 @@ private slots:
         window.hide();
     }
 
+    void inlineActionsLeaveHiddenCompanionAndAudioUntouched()
+    {
+        PetHost host;
+        host.config.set("DesktopPet/v1/visible", false);
+        DesktopPetPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        auto* page = plugin.widget();
+        auto* actor = page->findChild<PetPreview*>();
+        auto* feed = page->findChild<QPushButton*>("petQuickFeed");
+        auto* visible = page->findChild<QCheckBox*>("petVisible");
+        auto* tabs = page->findChild<QTabWidget*>("petSettingsTabs");
+        QVERIFY(actor && feed && visible && tabs);
+        auto* local = actor->findChild<DesktopPet::PetClipPlayer*>();
+        auto* bubble = actor->findChild<StickerPopup*>("petInlineSticker");
+        QVERIFY(local && bubble && !bubble->isWindow());
+        QVERIFY(!local->movie());
+        DesktopPetWindow* pet = nullptr;
+        for (auto* w : QApplication::topLevelWidgets())
+            if (auto* p = qobject_cast<DesktopPetWindow*>(w)) pet = p;
+        QVERIFY(pet && !pet->isVisible());
+        const QPoint origin = pet->pos();
+        QSignalSpy visibility(pet, &DesktopPetWindow::visibilityChanged);
+        QSignalSpy placement(pet, &DesktopPetWindow::placementChanged);
+        page->resize(800,580);
+        page->show();
+        QTRY_VERIFY(local->movie());
+        QCOMPARE(local->action(),Action::Idle);
+        QTest::mouseClick(actor,Qt::LeftButton);
+        QCOMPARE(local->action(),Action::Pet);
+        QVERIFY(bubble->active() && bubble->isVisible());
+        QCOMPARE(bubble->property("expression").toString(), QStringLiteral("happy"));
+        feed->click();
+        QVERIFY(local->inEntry());
+        QCOMPARE(bubble->property("expression").toString(), QStringLiteral("joy"));
+        auto* entry = local->movie();
+        for (const auto mood : DesktopPet::allStickers()) {
+            const auto key = DesktopPet::stickerName(mood);
+            auto* choice = page->findChild<QAbstractButton*>(QStringLiteral("petMood-") + key);
+            QVERIFY(choice && !choice->accessibleName().isEmpty());
+            QTest::keyClick(choice, Qt::Key_Space);
+            QCOMPARE(bubble->property("expression").toString(), key);
+            QCOMPARE(local->movie(), entry);
+            QVERIFY(actor->rect().contains(bubble->geometry()));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(local->returning(),12000);
+        QTRY_COMPARE_WITH_TIMEOUT(local->action(),Action::Idle,6000);
+        tabs->setCurrentIndex(1);
+        auto* choice = page->findChild<QComboBox*>("petGestureChoice");
+        auto* play = page->findChild<QPushButton*>("petPreviewGesture");
+        QVERIFY(choice && play);
+        for (const auto action : DesktopPet::allGestures()) {
+            choice->setCurrentIndex(choice->findData(int(action)));
+            play->click();
+            QCOMPARE(local->action(), action);
+            QVERIFY(local->movie() && !local->movie()->currentPixmap().isNull());
+        }
+        choice->setCurrentIndex(choice->findData(-1));
+        play->click();
+        QCOMPARE(local->movie()->objectName(),QStringLiteral("petClip-peek-top"));
+        QVERIFY(!bubble->isVisible());
+        auto* touch = page->findChild<QPushButton*>("petQuickTouch");
+        QVERIFY(touch);
+        page->findChild<QPushButton*>("petAction5")->click();
+        QCOMPARE(local->action(),Action::Sleep);
+        QCOMPARE(touch->text(),QStringLiteral("叫醒她"));
+        QTest::mouseClick(actor,Qt::LeftButton);
+        QCOMPARE(local->action(),Action::Wake);
+        QCOMPARE(touch->text(),QStringLiteral("摸摸头"));
+        QCOMPARE(pet->pos(),origin);
+        QVERIFY(!pet->isVisible() && !pet->animationRunning() && !visible->isChecked());
+        QCOMPARE(visibility.count(),0);
+        QCOMPARE(placement.count(),0);
+        QCOMPARE(host.events.subscriberCount(PluginEvents::MusicAudioFrame),0);
+        page->hide();
+        QVERIFY(!local->movie() && !bubble->active());
+        plugin.stopPlugin();
+        QVERIFY(!host.config.get("DesktopPet/v1/visible").toBool());
+    }
+
+    void livePageSharesTheDesktopPlayerAndReturnsToPreview()
+    {
+        PetHost host;
+        DesktopPetPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        auto* page = plugin.widget();
+        auto* actor = page->findChild<PetPreview*>();
+        auto* visible = page->findChild<QCheckBox*>("petVisible");
+        auto* pixels = page->findChild<QLabel*>("petSizeValue");
+        QVERIFY(actor && visible && pixels);
+        auto* local = actor->findChild<DesktopPet::PetClipPlayer*>();
+        auto* bubble = actor->findChild<StickerPopup*>("petInlineSticker");
+        DesktopPetWindow* pet = nullptr;
+        for (auto* w : QApplication::topLevelWidgets())
+            if (auto* p = qobject_cast<DesktopPetWindow*>(w)) pet = p;
+        QVERIFY(local && bubble && pet && pet->isVisible());
+        page->resize(840,560);
+        page->show();
+        QCoreApplication::processEvents();
+        QVERIFY(!local->movie());
+        page->findChild<QPushButton*>("petQuickTouch")->click();
+        QCOMPARE(pet->action(),Action::Pet);
+        QVERIFY(bubble->isVisible() && pet->stickerVisible());
+        pet->perform(Action::Cheer);
+        QCOMPARE(bubble->property("expression").toString(),QStringLiteral("joy"));
+        page->findChild<QAbstractButton*>("petMood-cry")->click();
+        QCOMPARE(pet->action(),Action::Cheer);
+        QCOMPARE(bubble->property("expression").toString(),QStringLiteral("cry"));
+        QCOMPARE(pet->findChild<StickerPopup*>()->property("expression").toString(),QStringLiteral("cry"));
+        QVERIFY(!local->movie());
+        pet->setPetSize(278);
+        QCOMPARE(pixels->text(),QStringLiteral("278 px"));
+        QCOMPARE(page->findChild<QSlider*>("petSize")->value(),278);
+        visible->click();
+        QVERIFY(local->movie() && !pet->isVisible());
+        QVERIFY(!bubble->isVisible());
+        QCOMPARE(host.events.subscriberCount(PluginEvents::MusicAudioFrame),0);
+        host.events.publish(PluginEvents::MusicPlaybackSnapshot,
+            {{"sessionId",15},{"playing",true},{"title",QStringLiteral("星星 <b>测试</b>")}},
+            IBaseEventBus::PublishMode::Sync);
+        QCOMPARE(local->action(),Action::Dance);
+        auto* song = page->findChild<QLabel*>("petStatus");
+        QVERIFY(song && song->text().contains(QStringLiteral("<b>测试</b>")));
+        QCOMPARE(song->textFormat(),Qt::PlainText);
+        auto* tabs = page->findChild<QTabWidget*>("petSettingsTabs");
+        auto* gentle = page->findChild<QPushButton*>("petDefaultDance");
+        auto* step = page->findChild<QPushButton*>("petDancePreset-side-step");
+        auto* wave = page->findChild<QPushButton*>("petDancePreset-hand-wave");
+        QVERIFY(tabs && gentle && step && wave);
+        tabs->setCurrentIndex(2);
+        QVERIFY(gentle->isChecked() && !step->isChecked() && !wave->isChecked());
+        QList<QImage> poses;
+        for (const auto* button : {gentle,step,wave}) {
+            const auto pose = button->icon().pixmap(button->iconSize()).toImage();
+            QVERIFY(!pose.isNull() && !poses.contains(pose));
+            poses.append(pose);
+        }
+        wave->click();
+        QVERIFY(!gentle->isChecked() && !step->isChecked() && wave->isChecked());
+        step->click();
+        QVERIFY(!gentle->isChecked() && step->isChecked() && !wave->isChecked());
+        QCOMPARE(host.config.get("DesktopPet/v1/danceGif").toString(),
+                 QStringLiteral(":/desktop_pet/dance-side-step.webp"));
+        QCOMPARE(local->movie()->objectName(),QStringLiteral("petPreviewDance"));
+        QVERIFY(!pet->isVisible());
+        tabs->setCurrentIndex(0);
+        visible->click();
+        QVERIFY(pet->isVisible() && !local->movie());
+        QCOMPARE(host.events.subscriberCount(PluginEvents::MusicAudioFrame),1);
+        page->hide();
+        QVERIFY(pet->isVisible() && pet->animationRunning());
+        QVERIFY(plugin.stopPlugin());
+    }
+
+    void previewIgnoresPreviousDecodersAndRecoversFromDanceErrors()
+    {
+        DesktopPet::PetClipPlayer clips;
+        QSignalSpy landed(&clips, &DesktopPet::PetClipPlayer::landed);
+        clips.play(Action::Dance, false, QStringLiteral("/missing/dance.webp"));
+        QVERIFY(clips.movie());
+        QCOMPARE(clips.movie()->objectName(),QStringLiteral("petClip-dance-in"));
+        for (int i = 0; i < 24; ++i) {
+            auto* previous = clips.movie();
+            clips.play(i % 2 ? Action::Pet : Action::Feed);
+            QVERIFY(clips.movie() && clips.movie() != previous);
+            QCOMPARE(previous->state(),QMovie::NotRunning);
+            // A queued completion from the outgoing take must not advance the new one.
+            previous->finished();
+            QCOMPARE(clips.inEntry(),i % 2 == 0);
+            QVERIFY(!clips.settled());
+        }
+        clips.play(Action::Dance,false,QStringLiteral(":/desktop_pet/dance-side-step.webp"));
+        auto* custom = clips.movie();
+        QVERIFY(custom && custom->objectName() == QStringLiteral("petPreviewDance"));
+        custom->error(QImageReader::InvalidDataError);
+        custom->finished();
+        QVERIFY(clips.movie() && clips.movie() != custom);
+        QCOMPARE(clips.movie()->objectName(),QStringLiteral("petClip-dance-in"));
+        QCOMPARE(landed.count(),0);
+        QTRY_COMPARE(clips.findChildren<QMovie*>().size(),1);
+        clips.clear();
+        QTRY_VERIFY(clips.findChildren<QMovie*>().isEmpty());
+    }
+
+    void previewSuspendsWhenOffscreenOrReduced()
+    {
+        PetHost host;
+        host.config.set("DesktopPet/v1/visible", false);
+        DesktopPetPlugin plugin;
+        plugin.setCore(&host);
+        QVERIFY(plugin.startPlugin());
+        auto* page = qobject_cast<QScrollArea*>(plugin.widget());
+        QVERIFY(page);
+        const auto motion = qApp->property("qtMusicReducedMotion");
+        const auto restore = qScopeGuard([&]{ qApp->setProperty("qtMusicReducedMotion",motion); });
+        qApp->setProperty("qtMusicReducedMotion",false);
+        page->resize(720,270);
+        page->show();
+        auto* actor = page->findChild<PetPreview*>();
+        QVERIFY(actor);
+        auto* local = actor->findChild<DesktopPet::PetClipPlayer*>();
+        auto* turn = actor->findChild<QVariantAnimation*>("petPreviewTurn");
+        auto* mood = page->findChild<QAbstractButton*>("petMood-joy");
+        auto* bubble = actor->findChild<StickerPopup*>();
+        QVERIFY(local && turn && mood && bubble);
+        QTRY_VERIFY(local->movie());
+        QEnterEvent enter({50,50},{50,50},{50,50});
+        QApplication::sendEvent(actor,&enter);
+        turn->setCurrentTime(4*turn->duration()+150);
+        QCOMPARE(turn->state(),QAbstractAnimation::Running);
+        const qreal angle = turn->currentValue().toReal();
+        QVERIFY(angle > 0 && angle < 360);
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(actor,&leave);
+        QCOMPARE(turn->state(),QAbstractAnimation::Stopped);
+        QApplication::sendEvent(actor,&enter);
+        QCOMPARE(turn->startValue().toReal(),angle);
+        QApplication::sendEvent(actor,&leave);
+        auto* scroll = page->verticalScrollBar();
+        QTRY_VERIFY(scroll->maximum()>170);
+        scroll->setValue(scroll->maximum());
+        QVERIFY(!local->movie());
+        mood->click();
+        QCOMPARE(scroll->value(),0);
+        QVERIFY(local->movie() && bubble->isVisible());
+        qApp->setProperty("qtMusicReducedMotion",true);
+        QVERIFY(!local->movie());
+        actor->click();
+        QVERIFY(local->movie() && local->action() == Action::Pet);
+        QCOMPARE(turn->state(),QAbstractAnimation::Stopped);
+        QTRY_VERIFY_WITH_TIMEOUT(!local->movie(),9000);
+        mood->click();
+        QCOMPARE(bubble->stickerOpacity(),1.);
+        QCOMPARE(bubble->stickerScale(),1.);
+        qApp->setProperty("qtMusicReducedMotion",false);
+        QVERIFY(local->movie());
+        QVERIFY(plugin.stopPlugin());
+        QVERIFY(!local->movie() && !bubble->active());
+        QVERIFY(plugin.startPlugin());
+        QVERIFY(local->movie());
+        QPointer<PetPreview> guard(actor);
+        plugin.cleanup();
+        QVERIFY(guard.isNull());
+    }
+
     void settingsPagePreviewsEveryNewAction()
     {
         PetHost host;
@@ -394,14 +666,22 @@ private slots:
         DesktopPet::Animation animation;
         DesktopPet::IdleSchedule schedule(1234);
         QList<Action> actions;
-        for (int second = 0; second < 300; ++second) {
+        int gap = 0;
+        for (int second = 0; second < 1200; ++second) {
             // Using the host keeps her awake, but must not starve autonomous behaviour.
             animation.noteInteraction();
             animation.advance(1);
             const auto next = schedule.advance(1, animation, false, true);
-            if (next != Action::Idle) actions.append(next);
+            ++gap;
+            QVERIFY(gap <= 110);
+            if (next != Action::Idle) {
+                QVERIFY(gap >= 70);
+                QVERIFY(next != Action::Cheer);
+                actions.append(next);
+                gap = 0;
+            }
         }
-        QVERIFY(actions.size() >= 6);
+        QVERIFY(actions.size() >= 10 && actions.size() <= 17);
         for (int i = 0; i < actions.size(); ++i) {
             const bool walk = actions[i] == Action::WalkLeft || actions[i] == Action::WalkRight;
             QCOMPARE(walk, i % 3 == 0);
@@ -452,8 +732,12 @@ private slots:
             QMouseEvent move(QEvent::MouseMove, point, point, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
             QApplication::sendEvent(&hostSurface, &move);
         });
+        QElapsedTimer quiet;
+        quiet.start();
         activity.start(100);
-        QTRY_VERIFY_WITH_TIMEOUT(window.walking(), 45000);
+        // 70–110 eligible seconds plus a margin for the window timer.
+        QTRY_VERIFY_WITH_TIMEOUT(window.walking(), 120000);
+        QVERIFY2(quiet.elapsed() >= 68000, "Automatic walk interrupted quiet idle");
         QVERIFY(moves > 10);
         QCOMPARE(window.action(), Action::WalkRight); // choose the roomier side at the edge
         const int startX = window.x();
@@ -465,6 +749,7 @@ private slots:
         QVERIFY(!window.walking());
         const QPoint resting = window.pos();
         QTRY_COMPARE_WITH_TIMEOUT(window.action(), Action::Nod, 2000);
+        QVERIFY(window.stickerVisible());
         QCOMPARE(window.pos(), resting);
     }
 
@@ -526,19 +811,25 @@ private slots:
         DesktopPet::IdleSchedule schedule(1234);
         QSet<int> seen;
         Action previous = Action::Idle;
-        for (int second = 0; second < 320; ++second) {
+        int beforeNap = 0;
+        for (int second = 1; second <= 1200; ++second) {
             animation.advance(1);
+            if (second == 120) QCOMPARE(animation.action(), Action::Sleep);
+            if (second == 240) QCOMPARE(animation.action(), Action::Wake);
             const auto gesture = schedule.advance(1,animation,false);
             if (gesture != Action::Idle) {
+                if (second < 120) ++beforeNap;
+                QVERIFY(gesture != Action::Cheer);
                 QVERIFY(gesture != previous);
                 previous = gesture;
                 seen.insert(int(gesture));
                 animation.interact(gesture,6.4,false);
             }
         }
+        QCOMPARE(beforeNap, 1);
         QVERIFY(seen.size() >= 4);
         QVERIFY(animation.action() != Action::Sleep);
-        QCOMPARE(animation.idleSeconds(),320.0);
+        QCOMPARE(animation.idleSeconds(),1200.0);
         animation.interact(Action::Pet);
         QCOMPARE(animation.idleSeconds(),0.0);
         animation.advance(3);
@@ -811,6 +1102,10 @@ private slots:
     }
     void initTestCase()
     {
+        m_plugin.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        m_plugin.setFileName(QString::fromUtf8(QTMUSIC_DESKTOP_PET_PLUGIN_PATH));
+        QVERIFY(!m_plugin.loadHints().testFlag(QLibrary::PreventUnloadHint));
+        QVERIFY(!QFile::exists(QStringLiteral(":/desktop_pet/anim/dance-loop.webp")));
 #ifdef Q_OS_WIN
         // Offscreen QPA has no Windows fallback font discovery. Load a CJK font
         // explicitly for the same Chinese strings used by the native host.
@@ -833,7 +1128,9 @@ private slots:
         animation.setDragging(true);
         QCOMPARE(animation.action(), Action::Drag);
         animation.setDragging(false);
-        QCOMPARE(animation.action(), Action::Welcome);
+        QCOMPARE(animation.action(), Action::Protest);
+        QVERIFY(DesktopPet::Animation::clipPlaysOnce(Action::Protest));
+        QCOMPARE(DesktopPet::Animation::clipName(Action::Protest),QStringLiteral("protest"));
         animation.advance(3);
         QCOMPARE(animation.action(), Action::Dance);
         animation.setPlayback(1, false);
@@ -896,38 +1193,135 @@ private slots:
         QCOMPARE(loud.beatAccent(), 0.0);
     }
 
-    void idleKeepsMovingWithoutPlayback()
+    void idleBreathesQuietlyWithoutRocking()
     {
-        // The bundled sheets carry one to three drawings per action, and every
-        // transform in paintEvent used to be gated on Dance. Idle was therefore
-        // a still image with a blink every 5.2 s. The continuous motion layer
-        // has to keep the companion alive while nothing is playing.
         DesktopPet::Animation animation;
         QCOMPARE(animation.action(), Action::Idle);
-
-        double lowLift = 1e9, highLift = -1e9;
-        double lowRotate = 1e9, highRotate = -1e9;
         double lowScaleY = 1e9, highScaleY = -1e9;
-        double previous = animation.motion().rotateDeg;
-        for (int step = 0; step < 200; ++step) {
+        double previous = animation.motion().scaleY;
+        int blinking = 0;
+        for (int step = 0; step < 1600; ++step) {
             animation.advance(0.01);
             const DesktopPet::Motion& motion = animation.motion();
-            QVERIFY(std::isfinite(motion.lift));
-            QVERIFY(std::isfinite(motion.shear));
-            QVERIFY(std::isfinite(motion.rotateDeg));
-            QVERIFY(std::isfinite(motion.scaleX) && std::isfinite(motion.scaleY));
-            QVERIFY(std::abs(motion.rotateDeg - previous) < 1.0); // no jumps
-            previous = motion.rotateDeg;
-            lowLift = qMin(lowLift, motion.lift);
-            highLift = qMax(highLift, motion.lift);
-            lowRotate = qMin(lowRotate, motion.rotateDeg);
-            highRotate = qMax(highRotate, motion.rotateDeg);
+            QCOMPARE(motion.lift, 0.0);
+            QCOMPARE(motion.shear, 0.0);
+            QCOMPARE(motion.rotateDeg, 0.0);
+            QVERIFY(std::abs(motion.scaleX - 1.0) < 0.003);
+            QVERIFY(std::abs(motion.scaleY - previous) < 0.00006);
+            previous = motion.scaleY;
+            if ((step + 1) % 500 == 0) QVERIFY(std::abs(motion.scaleY - 1.0) < 1e-6);
+            if (animation.pose().to || animation.pose().from) ++blinking;
             lowScaleY = qMin(lowScaleY, motion.scaleY);
             highScaleY = qMax(highScaleY, motion.scaleY);
         }
-        QVERIFY(highLift - lowLift > 0.5);
-        QVERIFY(highRotate - lowRotate > 1.0);
-        QVERIFY(highScaleY - lowScaleY > 0.005);
+        QVERIFY(blinking >= 23 && blinking <= 26);
+        QVERIFY(highScaleY - lowScaleY > 0.005 && highScaleY - lowScaleY < 0.008);
+    }
+
+    void idleClipKeepsFeetPlantedAndBlinksOnce()
+    {
+        QFile manifest(QStringLiteral(":/desktop_pet/anim/manifest.json"));
+        QVERIFY(manifest.open(QIODevice::ReadOnly));
+        const auto timings = QJsonDocument::fromJson(manifest.readAll()).object()
+            .value("resources").toObject().value("anim/idle.webp").toObject()
+            .value("frameDelaysMs").toArray();
+        QImageReader reader(QStringLiteral(":/desktop_pet/anim/idle.webp"));
+        const QImage rest = reader.read().convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(rest.size(), QSize(320, 320));
+        int elapsedMs = reader.nextImageDelay();
+        int blinkMs = 0;
+        QCOMPARE(reader.imageCount(), 202);
+        QCOMPARE(timings.size(), reader.imageCount());
+        QCOMPARE(elapsedMs, timings.first().toInt());
+        const QRect shoes(118,282,68,38);
+        const QList<QRect> joints{{93,18,112,35},{74,92,22,28},{231,92,30,28},
+                                  {98,206,21,24},{178,207,31,31},{242,215,46,54}};
+        QList<bool> moved(joints.size(), false);
+        for (int i = 1; i < reader.imageCount(); ++i) {
+            const QImage frame = reader.read().convertToFormat(QImage::Format_ARGB32);
+            QCOMPARE(frame.size(), rest.size());
+            const int ms = reader.nextImageDelay();
+            QCOMPARE(ms, timings.at(i).toInt());
+            QVERIFY(ms >= 30 && ms <= 60);
+            QVERIFY2(sameDrawing(rest.copy(shoes),frame.copy(shoes)), "Shoes shifted in the idle clip");
+            const bool blinking = elapsedMs >= 8200;
+            elapsedMs += ms;
+            if (!blinking) {
+                for (int j=0;j<joints.size();++j)
+                    if (!moved[j]) moved[j] = !sameDrawing(rest.copy(joints[j]),frame.copy(joints[j]));
+                continue;
+            }
+            blinkMs += ms;
+            // Only the eyelids are moving at the end of the cycle.
+            for (int y = 0; y < rest.height(); ++y) {
+                const auto* a = reinterpret_cast<const QRgb*>(rest.constScanLine(y));
+                const auto* b = reinterpret_cast<const QRgb*>(frame.constScanLine(y));
+                for (int x = 0; x < rest.width(); ++x) {
+                    if (qAlpha(a[x]) != qAlpha(b[x])) QFAIL("Idle silhouette moved during blink");
+                    if (qAlpha(a[x]) && !(x >= 109 && x <= 188 && y >= 93 && y <= 125)
+                            && a[x] != b[x]) QFAIL("Non-eye artwork changed during blink");
+                }
+            }
+        }
+        QCOMPARE(elapsedMs,8451);
+        QCOMPARE(blinkMs,251);
+        QVERIFY(!moved.contains(false));
+        for (const QString stem : {QStringLiteral("welcome"), QStringLiteral("wake"),
+                                   QStringLiteral("dance-end"), QStringLiteral("sit-return"),
+                                   QStringLiteral("tumble-return"),QStringLiteral("protest")})
+            QVERIFY(sameDrawing(rest, edgeFrame(QStringLiteral(":/desktop_pet/anim/%1.webp").arg(stem), true)));
+        QVERIFY(sameDrawing(rest, edgeFrame(QStringLiteral(":/desktop_pet/anim/sleep-in.webp"), false)));
+        QVERIFY(sameDrawing(rest, edgeFrame(QStringLiteral(":/desktop_pet/anim/sit-idle.webp"), false)));
+    }
+
+    void windowPlaysWholeIdleWithoutSkippingOrStalling()
+    {
+        DesktopPetWindow pet;
+        pet.setPointerInteractionEnabled(false);
+        pet.setAutoWalkEnabled(false);
+        pet.show();
+        QTRY_VERIFY(pet.findChild<QMovie*>(QStringLiteral("petClip-idle")));
+        QPointer<QMovie> movie = pet.findChild<QMovie*>(QStringLiteral("petClip-idle"));
+        QTRY_COMPARE(movie->state(), QMovie::Running);
+        QCOMPARE(movie->speed(), 0); // the idle timer advances the decoder
+        const int first = movie->currentFrameNumber();
+        const int count = movie->frameCount();
+        QCOMPARE(count, 202);
+        QVERIFY(first >= 0);
+        QSignalSpy changes(movie, &QMovie::frameChanged);
+        // Drive the event loop normally. Polling with qWait can round every
+        // ~42 ms movie timer up to the next polling interval on Windows.
+        QEventLoop loop;
+        QTimer limit;
+        QElapsedTimer elapsed;
+        qint64 lastFrameMs = 0;
+        qint64 longestGapMs = 0;
+        limit.setSingleShot(true);
+        connect(&limit, &QTimer::timeout, &loop, &QEventLoop::quit);
+        connect(movie, &QMovie::frameChanged, &loop, [&] {
+            const auto now = elapsed.elapsed();
+            longestGapMs = qMax(longestGapMs, now - lastFrameMs);
+            lastFrameMs = now;
+            if (changes.size() >= count) loop.quit();
+        });
+        elapsed.start();
+        limit.start(15000);
+        loop.exec();
+        QVERIFY(limit.isActive());
+        QCOMPARE(changes.size(), count);
+        QVERIFY(elapsed.elapsed() > 7300);
+        QVERIFY(longestGapMs < 500);
+        QVERIFY(movie);
+        for (int i = 0; i < count; ++i) QCOMPARE(changes[i][0].toInt(), (first + i + 1) % count);
+        qInfo() << "Idle loop delivered" << count << "frames in" << lastFrameMs
+                << "ms, longest interval" << longestGapMs << "ms";
+        QTRY_VERIFY_WITH_TIMEOUT(changes.size() >= count + 3, 500);
+        for (int i = 0; i < 3; ++i)
+            QCOMPARE(changes[count + i][0].toInt(), (first + i + 1) % count);
+        QCOMPARE(pet.action(), Action::Idle);
+        pet.perform(Action::Pet);
+        QCOMPARE(pet.action(), Action::Pet);
+        QTRY_VERIFY(movie.isNull());
     }
 
     void poseBlendsBetweenAdjacentDrawings()
@@ -951,7 +1345,7 @@ private slots:
     void allActionsHaveDistinctTransparentFrames()
     {
         for (const auto action : {Action::Idle, Action::Dance, Action::Pet, Action::Feed,
-                                 Action::Play, Action::Drag, Action::Sleep, Action::Wake, Action::Welcome}) {
+                                 Action::Play, Action::Drag, Action::Protest, Action::Sleep, Action::Wake, Action::Welcome}) {
             const QImage sheet(QStringLiteral(":/desktop_pet/%1.png").arg(DesktopPet::Animation::sheetName(action)));
             QVERIFY(!sheet.isNull());
             QVERIFY(sheet.hasAlphaChannel());
@@ -969,7 +1363,8 @@ private slots:
     /// clip action must resolve to a real, multi-frame, 8-bit-alpha WebP.
     void clipActionsDecodeAsAnimatedAlphaWebp()
     {
-        QList<Action> clipActions = {Action::Dance, Action::DanceEnd, Action::Pet, Action::Feed,
+        QList<Action> clipActions = {Action::Idle, Action::Welcome, Action::Protest, Action::Play, Action::Wake,
+                                     Action::Dance, Action::DanceEnd, Action::Pet, Action::Feed,
                                      Action::Drag, Action::Sleep, Action::Sing,
                                      Action::WalkLeft, Action::WalkRight};
         // Every idle gesture is clip-only, so the same guard has to cover them:
@@ -1126,7 +1521,7 @@ private slots:
     /// (the two side peeks, whose body is deliberately outside the frame) to 0.98.
     void clipCanvasesShareOneScale()
     {
-        QList<Action> clipActions = {Action::Dance, Action::DanceEnd, Action::Pet, Action::Feed,
+        QList<Action> clipActions = {Action::Dance, Action::DanceEnd, Action::Pet, Action::Feed, Action::Protest,
                                      Action::Drag, Action::Sleep, Action::Sing,
                                      Action::WalkLeft, Action::WalkRight};
         for (const Action gesture : DesktopPet::allGestures()) clipActions << gesture;
@@ -1519,6 +1914,9 @@ private slots:
     {
         const QImage landing = edgeFrame(QStringLiteral(":/desktop_pet/anim/dance-end.webp"), true);
         const QImage opening = edgeFrame(QStringLiteral(":/desktop_pet/anim/dance-in.webp"), false);
+        const QImage rest = edgeFrame(QStringLiteral(":/desktop_pet/anim/idle.webp"), false);
+        QVERIFY(!rest.isNull());
+        QVERIFY2(sameDrawing(landing, rest), "landing must settle on the first resting pose");
         QVERIFY(!landing.isNull());
         QVERIFY(!opening.isNull());
         QVERIFY2(!sameDrawing(landing, opening),
@@ -1789,7 +2187,9 @@ private slots:
         PetVoiceEvents events;
         host.events.subscribe(PluginEvents::AssistantVoiceSpeak, {&events, SLOT(onEvent(QString,QVariantMap))});
         host.events.subscribe(PluginEvents::AssistantVoiceCancel, {&events, SLOT(onEvent(QString,QVariantMap))});
-        QPluginLoader loader(QStringLiteral(QTMUSIC_VOICE_PLUGIN_PATH));
+        QPluginLoader loader;
+        loader.setLoadHints(QLibrary::ResolveAllSymbolsHint);
+        loader.setFileName(QStringLiteral(QTMUSIC_VOICE_PLUGIN_PATH));
         auto* object = loader.instance(); QVERIFY2(object, qPrintable(loader.errorString()));
         auto* voice = qobject_cast<IBasePlugin*>(object);
         auto* lifecycle = qobject_cast<IPluginLifecycleParticipant*>(object);
@@ -1815,6 +2215,82 @@ private slots:
     }
 #endif
 
+    void shoesMeetShadowAtEverySupportedScale()
+    {
+        DesktopPetWindow pet;
+        pet.setPointerInteractionEnabled(false);
+        pet.setAutoWalkEnabled(false);
+        pet.show();
+        const QString output = qEnvironmentVariable("QTMUSIC_PET_REVIEW_DIR");
+        if (!output.isEmpty()) QVERIFY(QDir().mkpath(output));
+        for (const int size : {120,160,200,220,240,280,320,360}) {
+            pet.setPetSize(size);
+            QTest::qWait(60);
+            const QImage image = pet.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+            if (!output.isEmpty()) QVERIFY(image.save(output + QStringLiteral("/feet-%1.png").arg(size)));
+            const qreal ratio = image.devicePixelRatio();
+            const int mid = image.width()/2;
+            const int reach = qRound(size*0.16*ratio);
+            // Locate the shoes from opaque ink, independently of the sprite's
+            // transparent margins. A translucent contact patch must already
+            // be underneath each shoe at the next scanline.
+            for (int foot=0;foot<2;++foot) {
+                const int start = mid + (foot ? 0 : -reach);
+                int sole=-1, contact=-1;
+                for (int y=image.height()-2; y>image.height()/2 && sole<0; --y) {
+                    for (int x=start;x<start+reach;++x) {
+                        if(qAlpha(image.pixel(x,y))>200) { sole=y; contact=x; break; }
+                    }
+                }
+                QVERIFY(sole>0);
+                int alpha=qAlpha(image.pixel(contact,sole+1));
+                QVERIFY2(alpha>12, qPrintable(QStringLiteral("Shoe gap at size %1, foot %2").arg(size).arg(foot)));
+                QVERIFY(qAlpha(image.pixel(mid,image.height()-1))==0);
+            }
+        }
+    }
+
+    void dropShowsOneProtestAndReturnsToMusic()
+    {
+        DesktopPetWindow pet;
+        pet.setPetSize(220);
+        pet.show();
+        pet.move(QGuiApplication::primaryScreen()->availableGeometry().center()-pet.rect().center());
+        pet.setPlayback(87,true,"demo");
+        const QPoint center=pet.rect().center();
+        const auto drag=[&] {
+            QTest::mousePress(&pet,Qt::LeftButton,Qt::NoModifier,center);
+            QTest::mouseMove(&pet,center+QPoint(32,-21));
+        };
+        drag();
+        QCOMPARE(pet.action(),Action::Drag);
+        QVERIFY(!pet.stickerVisible());
+        QVERIFY(pet.findChild<QMovie*>(QStringLiteral("petClip-drag")));
+        QTest::mouseRelease(&pet,Qt::LeftButton,Qt::NoModifier,center);
+        QCOMPARE(pet.action(),Action::Protest);
+        QVERIFY(pet.stickerVisible());
+        auto* reactionSticker = pet.findChild<QWidget*>("desktopPetSticker");
+        QVERIFY(reactionSticker && reactionSticker->isVisible());
+        QCOMPARE(reactionSticker->property("expression").toString(), QStringLiteral("angry"));
+        auto *reaction=pet.findChild<QMovie*>(QStringLiteral("petClip-protest"));
+        QVERIFY(reaction);
+        QCOMPARE(reaction->currentFrameNumber(),0);
+        QVERIFY(sameDrawing(pet.currentSprite().toImage(),edgeFrame(QStringLiteral(":/desktop_pet/anim/protest.webp"),false)));
+        QSignalSpy poses(reaction,&QMovie::frameChanged);
+        const int frames=reaction->frameCount();
+        QTRY_VERIFY_WITH_TIMEOUT(pet.clipSettled(),5000);
+        QCOMPARE(pet.action(),Action::Protest);
+        QCOMPARE(poses.size(),frames-1);
+        for(int i=0;i<poses.size();++i) QCOMPARE(poses[i][0].toInt(),i+1);
+        QTRY_COMPARE_WITH_TIMEOUT(pet.action(),Action::Dance,1800);
+        pet.setPlayback(87,false,{});
+        drag();
+        QCOMPARE(pet.action(),Action::Drag);
+        pet.hide();
+        pet.show();
+        QCOMPARE(pet.action(),Action::Idle);
+    }
+
     void dragDoesNotClickAndSizeIsClamped()
     {
         DesktopPetWindow window;
@@ -1828,7 +2304,9 @@ private slots:
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, center);
         QVERIFY(window.pos() != original);
         QTest::qWait(QApplication::doubleClickInterval() + 50);
-        QCOMPARE(window.action(), Action::Welcome);
+        QCOMPARE(window.action(), Action::Protest);
+        QVERIFY(window.stickerVisible());
+        QVERIFY(window.currentMessage().isEmpty());
         QCOMPARE(commands.count(), 0);
         window.setPetSize(10000);
         QCOMPARE(window.petSize(), 360);
@@ -1863,9 +2341,9 @@ private slots:
         QVERIFY(window.currentSprite().width() > 1);
     }
 
-    void restoredActionsUseContinuousVideoFrames()
+    void allActionsUseContinuousMotion()
     {
-        // The video-derived bodies must not silently become sparse redrawn sheets.
+        // Every active action has a continuous timeline. Sheets are decoder fallbacks.
         for (const QString stem : {QStringLiteral("pet"), QStringLiteral("eat"),
                                     QStringLiteral("cheer"), QStringLiteral("dance-loop"),
                                     QStringLiteral("sit-idle"), QStringLiteral("tumble")}) {
@@ -1882,7 +2360,41 @@ private slots:
             QVERIFY2(videoRateFrames * 4 >= reader.imageCount() * 3, qPrintable(stem));
         }
         for (const Action action : {Action::Idle, Action::Play, Action::Wake, Action::Welcome})
-            QVERIFY(!DesktopPet::Animation::usesClip(action));
+            QVERIFY(DesktopPet::Animation::usesClip(action));
+    }
+
+    void interruptedActionsKeepOpaqueArtwork()
+    {
+        DesktopPetWindow window;
+        window.setPointerInteractionEnabled(false);
+        window.setAutoWalkEnabled(false);
+        window.setPetSize(200);
+        window.show();
+        QTest::qWait(80);
+        // Interrupt two gestures midway before watching longer reactions.
+        // The character must remain solid and visible through each change.
+        int index = 0;
+        for (const auto action : {Action::Pet, Action::Dance, Action::Feed, Action::Nod, Action::Cheer}) {
+            window.perform(action);
+            window.hideSticker();
+            const int frames = ++index <= 2 ? 5 : 12;
+            for (int frame = 0; frame < frames; ++frame) {
+                const QImage image = window.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+                const qreal pixelScale = image.devicePixelRatio();
+                int opaque = 0, blue = 0;
+                for (int y = 0; y < image.height(); ++y) {
+                    const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                    for (int x = 0; x < image.width(); ++x) {
+                        if (qAlpha(row[x]) < 230) continue;
+                        ++opaque;
+                        if (qBlue(row[x]) > qRed(row[x]) + 35) ++blue;
+                    }
+                }
+                QVERIFY(opaque > 10000 * pixelScale * pixelScale);
+                QVERIFY(blue > 3500 * pixelScale * pixelScale);
+                QTest::qWait(16);
+            }
+        }
     }
 
     void touchVideoPlaysOnceAndReturnsWithoutTruncation()
@@ -1890,7 +2402,7 @@ private slots:
         QVERIFY(DesktopPet::Animation::clipPlaysOnce(Action::Pet));
         QImageReader reader(QStringLiteral(":/desktop_pet/anim/pet.webp"));
         QCOMPARE(reader.imageCount(), 97);
-        QCOMPARE(reader.size(), QSize(247, 320));
+        QCOMPARE(reader.size(), QSize(320, 320));
         QImage first, last;
         int duration = 0;
         for (int index = 0; index < reader.imageCount(); ++index) {
@@ -1899,8 +2411,8 @@ private slots:
             if (!index) first = last;
             duration += reader.nextImageDelay();
         }
-        QCOMPARE(duration, 4017);
-        QVERIFY(first != last);
+        QCOMPARE(duration, 3233);
+        QVERIFY(sameDrawing(first, last));
 
         DesktopPetWindow window;
         window.setPointerInteractionEnabled(false);
@@ -1932,19 +2444,27 @@ private slots:
         window.hide();
     }
 
-    void bundledArtworkMatchesOriginalSetWithExplicitTouchOverride()
+    void bundledArtworkMatchesMotionManifest()
     {
         QFile manifest(QStringLiteral(":/desktop_pet/anim/manifest.json"));
         QVERIFY(manifest.open(QIODevice::ReadOnly));
         const QJsonObject root = QJsonDocument::fromJson(manifest.readAll()).object();
         QCOMPARE(root.value(QStringLiteral("style")).toString(),
-                 QStringLiteral("whale-girl-video-restored"));
+                 QStringLiteral("grounded-idle-v6"));
         const QJsonObject resources = root.value(QStringLiteral("resources")).toObject();
         QVERIFY(!resources.isEmpty());
-        const auto overrides = root.value(QStringLiteral("overrides")).toObject();
-        QCOMPARE(overrides.keys(), QStringList{QStringLiteral("anim/pet.webp")});
-        QCOMPARE(resources.value(QStringLiteral("anim/pet.webp")).toObject().value(QStringLiteral("source")).toString(),
-                 QStringLiteral("assets/generated/jimeng-pet-20261027/pet.webp"));
+        QCOMPARE(resources.size(), 50);
+        int movies = 0;
+        for (const auto& resource : resources) {
+            QVERIFY(resource.toObject().value("source").toString().startsWith("assets/tide/"));
+            const auto info = resource.toObject();
+            if (!info.contains("frames")) continue;
+            const int fps = info.value("fps").toInt();
+            QVERIFY(fps == 24 || fps == 30);
+            QVERIFY(info.value("duration").toInt() >= qRound(info.value("frames").toInt() * 1000.0 / fps) - 1);
+            ++movies;
+        }
+        QCOMPARE(movies, 35);
         QDirIterator it(QStringLiteral(":/desktop_pet"), QDir::Files, QDirIterator::Subdirectories);
         int checked = 0;
         while (it.hasNext()) {
@@ -1971,9 +2491,9 @@ private slots:
         QVERIFY(plugin.initialize());
         QVERIFY(plugin.startPlugin());
         for (const QString key : {QStringLiteral("side-step"), QStringLiteral("hand-wave")}) {
-            const QString path = QStringLiteral(":/desktop_pet/dance-%1.gif").arg(key);
+            const QString path = QStringLiteral(":/desktop_pet/dance-%1.webp").arg(key);
             QImageReader reader(path);
-            QCOMPARE(reader.imageCount(), 12);
+            QCOMPARE(reader.imageCount(), 90);
             QImage previous;
             int duration = 0;
             for (int frame = 0; frame < reader.imageCount(); ++frame) {
@@ -2001,7 +2521,7 @@ private slots:
             QVERIFY(window.loadDanceClip(path));
             window.setPlayback(1, true, {});
             QCOMPARE(window.currentSprite().size(), QSize(320, 320));
-            QCOMPARE(window.findChild<QMovie*>(QStringLiteral("petDanceMovie"))->speed(), 75);
+            QCOMPARE(window.findChild<QMovie*>(QStringLiteral("petDanceMovie"))->speed(), 100);
         }
         plugin.widget()->findChild<QPushButton*>(QStringLiteral("petDefaultDance"))->click();
         QVERIFY(host.config.get(QStringLiteral("DesktopPet/v1/danceGif")).toString().isEmpty());
@@ -2018,10 +2538,10 @@ private slots:
         PetHost host;
         host.commands = &runtime;
         for (int cycle = 0; cycle < 2; ++cycle) {
-            QPluginLoader loader(QString::fromUtf8(QTMUSIC_DESKTOP_PET_PLUGIN_PATH));
-            loader.setLoadHints(QLibrary::LoadHints());
-            auto* instance = loader.instance();
-            QVERIFY2(instance, qPrintable(loader.errorString()));
+            auto* instance = m_plugin.instance();
+            QVERIFY2(instance, qPrintable(m_plugin.errorString()));
+            const QString dance = QStringLiteral(":/desktop_pet/anim/dance-loop.webp");
+            QVERIFY(QFile::exists(dance));
             auto* plugin = qobject_cast<IBasePlugin*>(instance);
             QVERIFY(plugin);
             plugin->setCore(&host);
@@ -2044,8 +2564,9 @@ private slots:
             QCOMPARE(statusReads, cycle + 1);
             plugin->stopPlugin(); plugin->cleanup();
             QVERIFY(chat.isNull());
-            QVERIFY2(loader.unload(), qPrintable(loader.errorString()));
+            QVERIFY2(m_plugin.unload(), qPrintable(m_plugin.errorString()));
             QVERIFY(guard.isNull());
+            QVERIFY(!QFile::exists(dance));
             QCOMPARE(host.events.subscriberCount(PluginEvents::MusicAudioFrame), 0);
         }
     }
@@ -2058,10 +2579,8 @@ private slots:
             {QStringLiteral("DesktopPet/v1/visible"), true},
             {QStringLiteral("DesktopPet/v1/dance"), true},
             {QStringLiteral("DesktopPet/v1/danceGif"), dance}});
-        QPluginLoader loader(QString::fromUtf8(QTMUSIC_DESKTOP_PET_PLUGIN_PATH));
-        loader.setLoadHints(QLibrary::LoadHints());
-        auto* plugin = qobject_cast<IBasePlugin*>(loader.instance());
-        QVERIFY2(plugin, qPrintable(loader.errorString()));
+        auto* plugin = qobject_cast<IBasePlugin*>(m_plugin.instance());
+        QVERIFY2(plugin, qPrintable(m_plugin.errorString()));
         plugin->setCore(&host);
         QVERIFY(plugin->initialize());
         QVERIFY(plugin->startPlugin());
@@ -2073,7 +2592,8 @@ private slots:
         QVERIFY(pet->isVisible());
         auto* movie = pet->findChild<QMovie*>(QStringLiteral("petDanceMovie"));
         QVERIFY(movie);
-        QCOMPARE(movie->fileName(), dance);
+        // A persisted GIF preference migrates to the same dance in the new set.
+        QCOMPARE(movie->fileName(), QStringLiteral(":/desktop_pet/dance-hand-wave.webp"));
         QCOMPARE(movie->state(), QMovie::NotRunning);
         QSignalSpy frames(movie, &QMovie::frameChanged);
         host.events.publish(PluginEvents::MusicPlaybackSnapshot,
@@ -2081,7 +2601,7 @@ private slots:
              {QStringLiteral("title"), QStringLiteral("Playback integration")}},
             IBaseEventBus::PublishMode::Async);
         QTRY_COMPARE(movie->state(), QMovie::Running);
-        QCOMPARE(movie->speed(), 75);
+        QCOMPARE(movie->speed(), 100);
         QTRY_VERIFY(frames.count() >= 2);
         // The host returns to Playing after seek buffering or a new track.
         // The loaded DLL must restart its movie without a manual play toggle.
@@ -2103,7 +2623,7 @@ private slots:
         QTRY_COMPARE(movie->state(), QMovie::NotRunning);
         plugin->stopPlugin();
         plugin->cleanup();
-        QVERIFY2(loader.unload(), qPrintable(loader.errorString()));
+        QVERIFY2(m_plugin.unload(), qPrintable(m_plugin.errorString()));
     }
 
     /// Every mood in the enum needs art behind it. A missing resource cannot be
@@ -2209,8 +2729,66 @@ private slots:
         QVERIFY(!popup.isVisible());
     }
 
-    /// One picture or one line. The sticker lands over the exact corner of the
-    /// pet window the bubble uses, so both at once is unreadable.
+    void manualActionsUseOnePortraitAndKeepItBesideThePet()
+    {
+        DesktopPetWindow pet;
+        pet.setPetSize(200);
+        const QRect area = QGuiApplication::primaryScreen()->availableGeometry();
+        pet.move(area.topLeft() + QPoint(4, 4));
+        pet.show();
+        auto* popup = pet.findChild<StickerPopup*>("desktopPetSticker");
+        QVERIFY(popup && popup->windowFlags().testFlag(Qt::WindowTransparentForInput));
+        const QList<QPair<Action, Sticker>> expected = {
+            {Action::Pet, Sticker::Happy}, {Action::Feed, Sticker::Joy},
+            {Action::Play, Sticker::Surprised}, {Action::Dance, Sticker::Joy},
+            {Action::Sing, Sticker::Happy}, {Action::Nod, Sticker::Happy},
+            {Action::Peek, Sticker::Surprised}, {Action::Stretch, Sticker::Happy},
+            {Action::SitIdle, Sticker::Happy}, {Action::Cheer, Sticker::Joy},
+            {Action::Yawn, Sticker::Sad}, {Action::Think, Sticker::Surprised},
+            {Action::Stomp, Sticker::Angry}, {Action::Tumble, Sticker::Cry},
+            {Action::Startled, Sticker::Surprised}, {Action::Sleep, Sticker::Sad},
+            {Action::Wake, Sticker::Surprised}, {Action::WalkLeft, Sticker::Happy},
+            {Action::WalkRight, Sticker::Happy}
+        };
+        for (const auto& [action, mood] : expected) {
+            pet.perform(action);
+            QVERIFY(popup->isVisible());
+            QCOMPARE(popup->property("expression").toString(), DesktopPet::stickerName(mood));
+            QCOMPARE(popup->accessibleName(), DesktopPet::stickerLabel(mood));
+            QVERIFY(pet.currentMessage().isEmpty());
+        }
+        QCOMPARE(pet.findChildren<StickerPopup*>().size(), 1);
+        QVERIFY(area.contains(popup->geometry()));
+        QVERIFY(popup->geometry().left() > pet.geometry().center().x() + pet.petSize() / 3);
+        pet.move(area.right() - pet.width() - 4, area.top() + 6);
+        QVERIFY(area.contains(popup->geometry()));
+        QVERIFY(popup->geometry().right() < pet.geometry().center().x() - pet.petSize() / 3);
+        pet.hideSticker();
+        pet.perform(Action::Nod, -1, false);
+        QVERIFY(!pet.stickerVisible());
+        pet.perform(Action::Cheer, -1, false, true);
+        QVERIFY(!pet.stickerVisible());
+        pet.hide();
+        pet.setPlayback(71, true, QStringLiteral("demo"));
+        QVERIFY(!pet.stickerVisible());
+    }
+
+    void reducedMotionKeepsTheExpressionReadable()
+    {
+        DesktopPetWindow pet;
+        pet.show();
+        const auto previous = qApp->property("qtMusicReducedMotion");
+        qApp->setProperty("qtMusicReducedMotion", true);
+        pet.perform(Action::Feed);
+        qApp->setProperty("qtMusicReducedMotion", previous);
+        auto* popup = pet.findChild<StickerPopup*>("desktopPetSticker");
+        QVERIFY(popup && popup->isVisible());
+        QCOMPARE(popup->stickerScale(), 1.0);
+        QCOMPARE(popup->stickerOpacity(), 1.0);
+        QTRY_VERIFY_WITH_TIMEOUT(!pet.stickerVisible(), StickerPopup::kTotalMs + 500);
+    }
+
+    /// One picture or one line per interaction.
     void stickerAndSpeechBubbleNeverShareTheScreen()
     {
         DesktopPetWindow window;
@@ -2237,7 +2815,7 @@ private slots:
         QVERIFY(!window.stickerVisible());
     }
 
-    /// The submenu is the only way to reach moods that no action triggers.
+    /// The submenu can send each mood without interrupting the current action.
     void contextMenuListsEveryStickerAndFiresIt()
     {
         DesktopPetWindow window;
@@ -2259,9 +2837,14 @@ private slots:
         // A sticker is a reaction, not a state: poking her mood from the menu
         // must not knock her out of whatever she was doing.
         const Action before = window.action();
-        stickers->actions().constLast()->trigger();
-        QVERIFY(window.stickerVisible());
-        QCOMPARE(window.action(), before);
+        for (auto* choice : stickers->actions()) {
+            choice->trigger();
+            QVERIFY(window.stickerVisible());
+            const auto* popup = window.findChild<StickerPopup*>("desktopPetSticker");
+            QVERIFY(popup);
+            QCOMPARE(popup->accessibleName(), choice->text());
+            QCOMPARE(window.action(), before);
+        }
     }
 
     /// Only the host knows whether the transport actually moved -- a menu
@@ -2362,52 +2945,25 @@ private slots:
         QTest::qWait(100);
         QVERIFY(plugin.widget()->grab().save(output + QStringLiteral("/settings.png")));
         DesktopPetWindow pet;
+        pet.setPointerInteractionEnabled(false);
         pet.show();
-        // A short Idle sequence, so the motion layer can be reviewed as an
-        // animation rather than a handful of stills. This window starts in
-        // Idle with no message bubble in the way.
-        const QString sequence = output + QStringLiteral("/sequence");
-        QDir().mkpath(sequence);
-        for (int frame = 0; frame < 60; ++frame) {
-            QTest::qWait(33);
-            QVERIFY(pet.grab().save(
-                sequence + QStringLiteral("/frame_%1.png").arg(frame, 2, 10, QLatin1Char('0'))));
-        }
-        // Every action reuses one generic pose cycle or one bundled clip. Their
-        // cadence can only be judged as a sequence, so each gets a run. The idle
-        // gestures are in here for the same reason and one more: their hold is
-        // what parks them, so the run has to be long enough to watch the landing
-        // arrive and stay.
+        plugin.widget()->hide();
+        QVERIFY(plugin.stopPlugin());
         QList<Action> rendered = {Action::Welcome, Action::Pet, Action::Feed,
                                   Action::Play, Action::Sleep, Action::Wake,
                                   Action::Dance, Action::DanceEnd, Action::Sing,
                                   Action::WalkLeft, Action::WalkRight, Action::Drag};
         for (const Action gesture : DesktopPet::allGestures()) rendered << gesture;
-        for (const Action action : rendered) {
-            const QString dir = output + QStringLiteral("/sequence-") + artifactName(action);
-            QDir().mkpath(dir);
-            // Sleep and Dance run long enough to show their entrance handing over
-            // to the repeated tail -- for the dance that handover is the thing the
-            // split exists to fix, so it needs looking at. The wind-down has no
-            // handover to see, but it does have to be watched past its own end to
-            // confirm it parks on the landing rather than easing back out, so its
-            // run covers the clip plus the hold.
-            const int frames = action == Action::Sleep ? 90
-                             : action == Action::Dance ? 75
-                             : action == Action::DanceEnd ? 90
-                             : DesktopPet::Animation::clipPlaysOnce(action) ? 210 : 40;
-            pet.perform(action);
-            for (int frame = 0; frame < frames; ++frame) {
-                QTest::qWait(33);
-                QVERIFY(pet.grab().save(dir + QStringLiteral("/frame_%1.png")
-                                            .arg(frame, 2, 10, QLatin1Char('0'))));
-            }
+        if (qEnvironmentVariableIntValue("QTMUSIC_PET_EXPORT_FRAMES") == 1) {
+            captureSequences(pet,output,rendered);
+            if (QTest::currentTestFailed()) return;
         }
-        for (const auto action : {Action::Idle, Action::Dance, Action::DanceEnd, Action::Feed,
-                                  Action::Play, Action::Sleep, Action::Sing,
-                                  Action::WalkLeft, Action::WalkRight}) {
+        // The compact review includes every pose, even with no sequence export.
+        rendered.prepend(Action::Idle);
+        rendered.append(Action::Protest);
+        for (const auto action : rendered) {
             pet.perform(action);
-            QTest::qWait(100);
+            QTest::qWait(420);
             QVERIFY(pet.grab().save(output + QLatin1Char('/') + artifactName(action) + QStringLiteral(".png")));
         }
         // The expression pop-up is a window of its own, so pet.grab() cannot see
@@ -2429,7 +2985,133 @@ private slots:
                 output, DesktopPet::stickerName(sticker))));
         }
     }
+private:
+    static void captureSequences(DesktopPetWindow& pet, const QString& output, const QList<Action>& rendered)
+    {
+        // Capture on the GUI thread, encode off it. Limit the pending QImages
+        // even when the disk cannot keep up with a high-DPI recording.
+        QSemaphore capacity(4);
+        std::atomic_bool saved{true};
+        QThreadPool writers;
+        writers.setMaxThreadCount(2);
+        const auto enqueue = [&](const QString& folder, int index) {
+            const auto file = folder + QStringLiteral("/frame_%1.png").arg(index,2,10,QLatin1Char('0'));
+            capacity.acquire();
+            writers.start([file, image = pet.grab().toImage(), &capacity, &saved] {
+                if (!image.save(file)) saved = false;
+                capacity.release();
+            });
+        };
+        const QString sequence = output + QStringLiteral("/sequence");
+        QVERIFY(QDir().mkpath(sequence));
+        QElapsedTimer timeline;
+        const auto waitForFrame = [&](int frame) {
+            const int ms = frame * 1000 / 30 - int(timeline.elapsed());
+            if (ms <= 0) {
+                QCoreApplication::processEvents();
+                return;
+            }
+            QEventLoop loop;
+            QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+        const auto* idle = pet.findChild<QMovie*>(QStringLiteral("petClip-idle"));
+        QVERIFY(idle);
+        int blinkAt = -1;
+        timeline.start();
+        for (int frame = 0; frame < 300; ++frame) {
+            waitForFrame(frame);
+            QCOMPARE(pet.action(), Action::Idle);
+            if (idle->currentFrameNumber() >= 195 && blinkAt < 0) blinkAt = frame;
+            enqueue(sequence,frame);
+        }
+        QVERIFY(blinkAt >= 0);
+        qInfo() << "First recorded blink at sample" << blinkAt << "of 300 at 30 fps";
+        // Capture the real mouse path, including a lifted pose and the
+        // first paint after release. Do not substitute perform(Protest).
+        const QString drop = output + QStringLiteral("/sequence-clip-protest");
+        QVERIFY(QDir().mkpath(drop));
+        pet.move(QGuiApplication::primaryScreen()->availableGeometry().center() - pet.rect().center());
+        const QPoint grab = pet.rect().center();
+        QTest::mousePress(&pet, Qt::LeftButton, Qt::NoModifier, grab);
+        QTest::mouseMove(&pet, grab + QPoint(45, -28));
+        QCOMPARE(pet.action(), Action::Drag);
+        timeline.restart();
+        for (int frame = 0; frame < 150; ++frame) {
+            waitForFrame(frame);
+            if (frame == 30) {
+                QTest::mouseRelease(&pet, Qt::LeftButton, Qt::NoModifier, grab);
+                QCOMPARE(pet.action(), Action::Protest);
+            }
+            QVERIFY(pet.action() != Action::Welcome);
+            if (frame < 30) QVERIFY(!pet.stickerVisible());
+            if (frame == 30) QVERIFY(pet.stickerVisible());
+            enqueue(drop,frame);
+        }
+        QCOMPARE(pet.action(), Action::Idle);
+        for (const auto action : rendered) {
+            const QString dir = output + "/sequence-clip-" + DesktopPet::Animation::clipName(action);
+            QVERIFY(QDir().mkpath(dir));
+            // Record entrances, steady loops and the landing of each one-shot.
+            const int frames = action == Action::Sleep || action == Action::DanceEnd ? 90
+                             : action == Action::Dance ? 75
+                             : DesktopPet::Animation::clipPlaysOnce(action) ? 210 : 40;
+            pet.perform(action);
+            timeline.restart();
+            for (int frame = 0; frame < frames; ++frame) {
+                waitForFrame(frame+1);
+                enqueue(dir,frame);
+            }
+        }
+        writers.waitForDone();
+        QVERIFY(saved.load());
+    }
 };
 
-QTEST_MAIN(DesktopPetTest)
+// Keep the standalone executable's usual QTest CLI. CTest partitions its slots
+// so new tests automatically join the daily suite and no test runs twice.
+int main(int argc, char** argv)
+{
+    QApplication app(argc, argv);
+    app.setAttribute(Qt::AA_Use96Dpi);
+    DesktopPetTest test;
+    QTEST_SET_MAIN_SOURCE_PATH
+    auto args = app.arguments();
+    if (args.size() < 3 || args[1] != "--pet-group")
+        return QTest::qExec(&test, argc, argv);
+    args.removeAt(1);
+    const auto group = args.takeAt(1);
+    const QSet<QByteArray> clips{
+        "sidePeeksKeepTheirAspectRatioAndBlink", "windowPlaysWholeIdleWithoutSkippingOrStalling",
+        "idleClipKeepsFeetPlantedAndBlinksOnce", "clipActionsDecodeAsAnimatedAlphaWebp",
+        "clipCanvasesShareOneScale", "sidePeekPairMatchesAcrossTheFlip",
+        "recoveredActionPlaysEveryStage", "recoveryCanBeReplayedAndInterrupted",
+        "gesturePlaysThroughAndParksOnItsLanding", "sleepPlaysTheEntranceOnceThenRepeatsTheTail",
+        "dancePlaysTheEntranceOnceThenLoopsForever", "pauseIsAnsweredByTheWindDownNotByASticker",
+        "windDownParksOnItsLanding", "windDownStaysParkedOnItsLanding",
+        "allActionsUseContinuousMotion", "interruptedActionsKeepOpaqueArtwork",
+        "touchVideoPlaysOnceAndReturnsWithoutTruncation", "bundledArtworkMatchesMotionManifest",
+        "shoesMeetShadowAtEverySupportedScale", "generatedDancePresetsDecodeAndPersist",
+        "everyStickerIsBundledAsAlphaArtWithoutChromaLeak", "renderChatReviewArtifacts", "renderReviewArtifacts"
+    };
+    const auto& meta = DesktopPetTest::staticMetaObject;
+    const auto original = args.size();
+    for (int i = meta.methodOffset(); i < meta.methodCount(); ++i) {
+        const auto method = meta.method(i);
+        const auto name = method.name();
+        if (method.methodType() != QMetaMethod::Slot || method.access() != QMetaMethod::Private ||
+            method.parameterCount() || name.endsWith("_data") || name == "init" || name == "cleanup" ||
+            name == "initTestCase" || name == "cleanupTestCase")
+            continue;
+        const auto suite = name == "hostActivityStillAllowsAShortInwardWalkAndPointerGreeting"
+                               ? "timing" : clips.contains(name) ? "clips" : "interaction";
+        if (group == suite)
+            args.append(QString::fromLatin1(name));
+    }
+    if (args.size() == original) {
+        qCritical() << "Empty desktop pet test group" << group;
+        return 2;
+    }
+    return QTest::qExec(&test, args);
+}
 #include "tst_desktoppet.moc"

@@ -163,6 +163,9 @@ struct LibraryPlaylistItem
     qint64 durationMs = 0;
     int position = 0;
     QString addedAt;
+    QString versionTag;
+    QString contentType;
+    qint64 fileSize = -1;
 };
 
 struct LibraryOpenOptions

@@ -1,4 +1,6 @@
 #include "widgets/pageinsets.h"
+#include "widgets/catalogscene.h"
+#include "widgets/elidedlabel.h"
 #include "widgets/smoothscroll.h"
 #include "uploadmodulepage.h"
 #include "widgets/pagetransitioncontroller.h"
@@ -34,16 +36,10 @@ QString formatBytes(qint64 bytes)
     return QStringLiteral("%1 MB").arg(bytes / 1024.0 / 1024.0, 0, 'f', 2);
 }
 
-QString normalizedExtension(QString extension)
-{
-    extension = extension.trimmed().toLower();
-    if (!extension.isEmpty() && !extension.startsWith('.')) extension.prepend('.');
-    return extension;
-}
-
 QString stateText(const QString& state)
 {
     if (state == QStringLiteral("queued")) return QObject::tr("等待上传");
+    if (state == QStringLiteral("paused")) return QObject::tr("已暂停，可在传输中心继续");
     if (state == QStringLiteral("uploading")) return QObject::tr("上传中");
     if (state == QStringLiteral("pending_review")) return QObject::tr("已提交，等待审核");
     if (state == QStringLiteral("failed")) return QObject::tr("上传失败");
@@ -63,15 +59,17 @@ UploadModulePage::UploadModulePage(QWidget* parent)
     rootLayout->setSpacing(16);
     PageInsets::apply(this, 960);
 
-    auto* heading = new QHBoxLayout;
-    auto* titleLabel = new QLabel(tr("上传音乐"), this);
+    auto* header = new QWidget(this);
+    m_scene = new CatalogScene(CatalogScene::Kind::Upload,header);
+    auto* titleLabel = new QLabel(tr("上传音乐"), header);
     titleLabel->setObjectName(QStringLiteral("uploadTitle"));
     titleLabel->setProperty("textRole", QStringLiteral("title"));
-    auto* backButton = new QPushButton(tr("返回"), this);
+    auto* backButton = new QPushButton(tr("返回"), header);
     backButton->setObjectName(QStringLiteral("uploadBackButton"));
-    heading->addWidget(titleLabel, 1);
-    heading->addWidget(backButton);
-    rootLayout->addLayout(heading);
+    m_summary = new ElidedLabel(header);
+    m_summary->setText(tr("将本地歌曲分享至服务器"));
+    m_scene->layoutCompact(titleLabel,m_summary,backButton);
+    rootLayout->addWidget(header);
     m_sections = new QTabBar(this);
     m_sections->setObjectName(QStringLiteral("uploadSectionNavigation"));
     m_sections->setExpanding(false);
@@ -297,6 +295,7 @@ UploadModulePage::UploadModulePage(QWidget* parent)
 void UploadModulePage::setPolicy(const MusicUploadPolicy& policy)
 {
     m_policy = policy;
+    m_chooseButton->setEnabled(!m_policy.normalizedExtensions().isEmpty());
     refreshPolicyText();
 }
 
@@ -358,10 +357,13 @@ void UploadModulePage::renderTasks(const QList<MusicUploadSnapshot>& tasks)
     m_tagUpload->blockSignals(true);
     m_tagUpload->clear();
     QSet<QString> visibleIds;
+    int active = 0, queued = 0;
     for (const MusicUploadSnapshot& snapshot : tasks)
     {
         if (snapshot.taskId.isEmpty()) continue;
         visibleIds.insert(snapshot.taskId);
+        if (snapshot.state == QStringLiteral("uploading")) ++active;
+        if (snapshot.state == QStringLiteral("queued")) ++queued;
         renderTask(snapshot);
         if (snapshot.state == QStringLiteral("pending_review") && !snapshot.uploadId.isEmpty())
             m_tagUpload->addItem(QFileInfo(snapshot.localPath).fileName(), snapshot.uploadId);
@@ -372,6 +374,13 @@ void UploadModulePage::renderTasks(const QList<MusicUploadSnapshot>& tasks)
         if (!visibleIds.contains(taskId)) delete m_tasks.take(taskId).card;
     }
     m_emptyLabel->setVisible(visibleIds.isEmpty());
+    QStringList counts;
+    if (active) counts << tr("%1 首上传中").arg(active);
+    if (queued) counts << tr("%1 首排队中").arg(queued);
+    if (m_tagUpload->count()) counts << tr("%1 首待审核").arg(m_tagUpload->count());
+    m_summary->setText(counts.isEmpty() ? tr("将本地歌曲分享至服务器") : counts.join(QStringLiteral("  ·  ")));
+    m_summary->setToolTip(m_summary->text());
+    m_scene->setBusy(active > 0);
     const int previous = m_tagUpload->findData(selected);
     if (previous >= 0) m_tagUpload->setCurrentIndex(previous);
     m_tagUpload->blockSignals(false);
@@ -427,7 +436,7 @@ void UploadModulePage::chooseFile()
 {
     const QString filePath = QFileDialog::getOpenFileName(
         this, tr("选择音乐文件"), QString(),
-        tr("音频文件 (*.mp3 *.flac *.wav *.m4a *.ogg *.aac *.wma)"));
+        tr("音频文件 (%1)").arg(m_policy.nameFilters().join(QLatin1Char(' '))));
     if (!filePath.isEmpty()) setSelectedFile(filePath);
 }
 
@@ -452,13 +461,13 @@ QString UploadModulePage::validateSelectedFile() const
         return tr("文件大小为 %1，超过服务器允许的 %2。")
             .arg(formatBytes(info.size()), formatBytes(m_policy.maxFileBytes));
 
-    QSet<QString> accepted;
-    for (const QString& extension : m_policy.acceptedExtensions)
-        accepted.insert(normalizedExtension(extension));
-    const QString extension = normalizedExtension(info.suffix());
-    if (!accepted.isEmpty() && !accepted.contains(extension))
+    const auto accepted = m_policy.normalizedExtensions();
+    if (accepted.isEmpty())
+        return tr("当前服务器未开放音乐上传。");
+    const QString extension = QStringLiteral(".") + info.suffix().toLower();
+    if (!accepted.contains(extension))
         return tr("服务器不接受 %1 文件。支持：%2")
-            .arg(extension, m_policy.acceptedExtensions.join(QStringLiteral(", ")));
+            .arg(extension, accepted.join(QStringLiteral(", ")));
     return {};
 }
 
@@ -535,5 +544,5 @@ void UploadModulePage::refreshPolicyText()
         tr("服务器策略：单文件上限 %1，每日最多接收 %2 次。支持：%3")
             .arg(formatBytes(m_policy.maxFileBytes))
             .arg(m_policy.maxAcceptedPerDay)
-            .arg(m_policy.acceptedExtensions.join(QStringLiteral(", "))));
+            .arg(m_policy.normalizedExtensions().join(QStringLiteral(", "))));
 }

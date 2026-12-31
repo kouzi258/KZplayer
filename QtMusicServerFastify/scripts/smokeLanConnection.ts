@@ -1,3 +1,5 @@
+import { generateKeyPairSync } from 'node:crypto';
+import { proof } from '../deployment/admin-proof.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
@@ -99,6 +101,7 @@ try {
   await writeFile(join(musicDirectory, 'Smoke Track.mp3'), fixture);
 
   const serverUrl = new URL(`https://127.0.0.1:${serverPort}/`);
+  const { publicKey,privateKey }=generateKeyPairSync('ed25519');
   const adminUrl = new URL(`http://127.0.0.1:${adminPort}/`);
   child = spawn(process.execPath, ['dist/main.js'], {
     cwd: process.cwd(),
@@ -107,6 +110,7 @@ try {
       QTMUSIC_SERVER_HOST: '127.0.0.1',
       QTMUSIC_SERVER_PORT: String(serverPort),
       QTMUSIC_ADMIN_PORT: String(adminPort),
+      QTMUSIC_ADMIN_PUBLIC_KEY: publicKey.export({format:'der',type:'spki'}).toString('base64'),
       QTMUSIC_PUBLIC_BASE_URL: serverUrl.href.replace(/\/$/, ''),
       QTMUSIC_DATA_DIR: root,
       QTMUSIC_STORAGE_DRIVER: 'json',
@@ -119,13 +123,13 @@ try {
   child.stderr.on('data', (chunk: Buffer) => { output += chunk.toString('utf8'); });
   await waitForHealth(new URL('/health', serverUrl), child);
 
-  const adminPage = await call(adminUrl);
+  const adminPage = await call(adminUrl,{headers:proof(privateKey,'GET','/')});
   const csrfMatch = /const csrf=("(?:[^"\\]|\\.)*");/.exec(adminPage.body.toString('utf8'));
   if (adminPage.status !== 200 || !csrfMatch) throw new Error('admin CSRF token unavailable');
   const csrf = JSON.parse(csrfMatch[1]) as string;
   const pairing = await call(new URL('/api/pairing-code', adminUrl), {
     method: 'POST',
-    headers: { 'x-qtmusic-csrf': csrf }
+    headers: { ...proof(privateKey,'POST','/api/pairing-code'),'x-qtmusic-csrf': csrf }
   });
   const code = json<{ payload: { code: string } }>(pairing).payload.code;
 

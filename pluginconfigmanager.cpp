@@ -1,4 +1,5 @@
 #include "pluginconfigmanager.h"
+#include "pluginvaluecopy.h"
 
 #include "plugincorepaths.h"
 
@@ -21,9 +22,10 @@ QVariant BasicConfigManager::get(const QString& key, const QVariant& defaultValu
 
 void BasicConfigManager::set(const QString& key, const QVariant& value)
 {
-    const QString fullKey = scopedKey(key);
-    m_values.insert(fullKey, value);
-    notifyWatchers(fullKey, value);
+    const auto fullKey = PluginValueCopy::string(scopedKey(key));
+    const auto owned = PluginValueCopy::variant(value);
+    m_values.insert(fullKey, owned);
+    notifyWatchers(fullKey, owned);
 }
 
 void BasicConfigManager::setMultiple(const QVariantMap& map)
@@ -58,7 +60,7 @@ bool BasicConfigManager::load(const QString& filePath)
 {
     if (!filePath.isEmpty())
     {
-        m_filePath = filePath;
+        m_filePath = PluginValueCopy::string(filePath);
     }
 
     QSettings settings(m_filePath, QSettings::IniFormat);
@@ -75,7 +77,7 @@ bool BasicConfigManager::save(const QString& filePath)
 {
     if (!filePath.isEmpty())
     {
-        m_filePath = filePath;
+        m_filePath = PluginValueCopy::string(filePath);
     }
 
     QSettings settings(m_filePath, QSettings::IniFormat);
@@ -105,7 +107,7 @@ bool BasicConfigManager::isHotReloadEnabled() const
 
 void BasicConfigManager::watch(const QString& key, std::function<void(const QVariant&)> callback)
 {
-    m_watchers.insert(scopedKey(key), callback);
+    m_watchers.insert(PluginValueCopy::string(scopedKey(key)), std::move(callback));
 }
 
 void BasicConfigManager::unwatch(const QString& key)
@@ -117,7 +119,7 @@ void BasicConfigManager::beginGroup(const QString& group)
 {
     if (!group.trimmed().isEmpty())
     {
-        m_groupStack.append(group.trimmed());
+        m_groupStack.append(QStringView(group).trimmed().toString());
     }
 }
 
@@ -151,7 +153,9 @@ QList<ConfigItem> BasicConfigManager::getConfigItems() const
 
 void BasicConfigManager::addConfigItem(const ConfigItem& item)
 {
-    m_items.append(item);
+    m_items.append({PluginValueCopy::string(item.key), PluginValueCopy::string(item.group),
+                    PluginValueCopy::variant(item.value), PluginValueCopy::string(item.description),
+                    PluginValueCopy::string(item.type), PluginValueCopy::strings(item.arrayElementTypes)});
     set(item.group.isEmpty() ? item.key : item.group + "/" + item.key, item.value);
 }
 

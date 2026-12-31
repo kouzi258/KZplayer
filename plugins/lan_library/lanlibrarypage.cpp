@@ -1,8 +1,11 @@
 #include "widgets/pageinsets.h"
 #include "lanlibrarypage.h"
+#include "interface/LanServerAddress.h"
 #include "widgets/pagetransitioncontroller.h"
 #include <QResizeEvent>
-#include "themediconbutton.h"
+#include "widgets/remotecatalog.h"
+#include "widgets/catalogscene.h"
+#include <QPainter>
 
 #include "ui_lanlibrarypage.h"
 
@@ -14,7 +17,6 @@
 #include <QRegularExpressionValidator>
 #include <QScrollArea>
 #include <QSignalBlocker>
-#include <QTableWidgetItem>
 #include <QVBoxLayout>
 #include <QTimer>
 #include <QScrollBar>
@@ -30,10 +32,76 @@ LanLibraryPage::LanLibraryPage(
 {
     ui->setupUi(this);
     PageInsets::apply(this);
-    ui->trackTable->setColumnCount(8);
-    ui->trackTable->setHorizontalHeaderItem(7, new QTableWidgetItem(QStringLiteral("MV")));
-    ui->trackTable->horizontalHeader()->setSectionResizeMode(7, QHeaderView::Fixed);
-    ui->trackTable->setColumnWidth(7, 48); ui->trackTable->setColumnHidden(7, true);
+    m_scene = new CatalogScene(CatalogScene::Kind::Network, ui->lanPageHeader);
+    ui->lanPageHeader->setProperty("pageHeader",false);
+    ui->headerLayout->setContentsMargins(22, 8, 22, 8);
+    ui->titleLayout->setSpacing(5);
+    ui->titleLayout->setAlignment(Qt::AlignVCenter);
+    ui->pageSubtitleLabel->setText(tr("发现服务器，畅听共享曲库"));
+    ui->pageSubtitleLabel->setTextFormat(Qt::PlainText);
+    ui->manualAddressEdit->setMinimumWidth(160);
+    ui->manualAddressEdit->setAccessibleName(tr("服务器地址"));
+    ui->manualAddressEdit->setPlaceholderText(tr("输入服务器地址，例如 https://192.168.1.20:9001"));
+    ui->lanConnectionBar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    ui->connectionLayout->setStretch(1,1);
+    ui->addressLabel->hide();
+    ui->discoverButton->setText(tr("发现服务器"));
+    ui->serverLayout->setContentsMargins(12,14,12,12);
+    ui->serverList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    ui->serverList->setTextElideMode(Qt::ElideRight);
+    ui->serverList->setSpacing(2);
+    ui->serverList->setIconSize(QSize(12,12));
+    ui->libraryLayout->setContentsMargins(10,0,0,0);
+    ui->libraryLayout->setSpacing(10);
+    ui->libraryLayout->setStretchFactor(ui->libraryStack,1);
+    ui->serverTitleLabel->setTextFormat(Qt::PlainText);
+    ui->statusLabel->setTextFormat(Qt::PlainText);
+    ui->fingerprintLabel->setTextFormat(Qt::PlainText);
+    ui->fingerprintLabel->setTextInteractionFlags(Qt::TextSelectableByMouse|Qt::TextSelectableByKeyboard);
+    m_certificate = new QPushButton(tr("查看证书指纹"),ui->lanStatusPanel);
+    m_certificate->setObjectName(QStringLiteral("serverCertificateButton"));
+    m_certificate->setProperty("quietAction",true);
+    m_certificate->setCheckable(true);
+    connect(m_certificate, &QPushButton::toggled, this, [this](bool expanded) {
+        m_certificate->setText(expanded ? tr("收起证书指纹") : tr("查看证书指纹"));
+        ui->fingerprintLabel->setVisible(expanded);
+    });
+    ui->statusLayout->removeWidget(ui->serverTitleLabel);
+    ui->statusLayout->removeWidget(ui->statusLabel);
+    auto* state = new QHBoxLayout;
+    state->setSpacing(10);
+    state->addWidget(ui->serverTitleLabel);
+    state->addWidget(ui->statusLabel,1);
+    state->addWidget(m_certificate);
+    ui->statusLayout->insertLayout(0,state);
+    ui->statusLayout->setContentsMargins(14,8,12,8);
+    ui->statusLayout->setSpacing(10);
+    ui->lanStatusPanel->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Maximum);
+    ui->libraryLayout->addStretch(0);
+    ui->searchEdit->setMinimumWidth(180);
+    ui->searchEdit->setAccessibleName(tr("搜索共享曲库"));
+    m_catalog = new RemoteCatalog(ui->trackTable,RemoteCatalog::Source::Server);
+    m_catalog->onAction = [this](RemoteCatalog::Action action,int row) {
+        if (!acceptsCommands()) return;
+        const auto media = m_catalog->songs().at(row);
+        switch (action) {
+        case RemoteCatalog::Action::Favorite: {
+            const bool liked=!m_catalog->liked(row);
+            m_model.setFavorite(media.mediaId,liked);
+            rebuildTracks();
+            emit favoriteRequested(media,liked);
+            break;
+        }
+        case RemoteCatalog::Action::Play: {
+            const auto queue=visibleMedia();
+            emit playRequested(queue,row);
+            break;
+        }
+        case RemoteCatalog::Action::Download: emit downloadRequested(media); break;
+        case RemoteCatalog::Action::Video: emit mvRequested(media.mediaId); break;
+        default: break;
+        }
+    };
     setObjectName(QStringLiteral("lanLibraryPage"));
     ui->serverPanel->setMinimumWidth(180);
     ui->serverPanel->setMaximumWidth(260);
@@ -45,33 +113,41 @@ LanLibraryPage::LanLibraryPage(
     ui->trackActions->removeWidget(ui->searchEdit);
     auto* actionRow = new QWidget(ui->lanToolBar);
     actionRow->setLayout(ui->trackActions);
-    auto* toolRows = new QVBoxLayout;
-    toolRows->setContentsMargins(0, 0, 0, 0);
-    toolRows->setSpacing(8);
-    toolRows->addWidget(ui->searchEdit);
-    toolRows->addWidget(actionRow);
-    ui->lanToolBar->setLayout(toolRows);
+    m_tools = new QBoxLayout(QBoxLayout::LeftToRight,ui->lanToolBar);
+    m_tools->setContentsMargins(0, 0, 0, 0);
+    m_tools->setSpacing(8);
+    m_tools->addWidget(ui->searchEdit,1);
+    m_tools->addWidget(actionRow);
+    ui->lanToolBar->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
+    ui->trackActions->setStretch(1,1);
+    ui->pairingPanel->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
     ui->pairingLayout->removeWidget(ui->pairingLabel);
     auto* pairingFields = new QWidget(ui->pairingPanel);
     pairingFields->setLayout(ui->pairingLayout);
     ui->pairingLayout->setContentsMargins(0, 0, 0, 0);
     auto* pairingRows = new QVBoxLayout;
-    pairingRows->setContentsMargins(12, 9, 12, 9);
+    pairingRows->setContentsMargins(16, 14, 16, 14);
     pairingRows->setSpacing(8);
     pairingRows->addWidget(ui->pairingLabel);
     pairingRows->addWidget(pairingFields);
     ui->pairingPanel->setLayout(pairingRows);
     ui->pairingLabel->setWordWrap(true);
-    ui->serverTitleLabel->setWordWrap(true);
+    ui->pairingLabel->setText(tr("核对指纹后，输入服务器显示的 6 位配对码"));
+    ui->pairingLabel->setProperty("textRole",QStringLiteral("sectionTitle"));
+    ui->pairingLabel->setBuddy(ui->pairingCodeEdit);
+    ui->pairingCodeEdit->setAlignment(Qt::AlignCenter);
+    ui->serverTitleLabel->setWordWrap(false);
+    ui->serverTitleLabel->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
     m_accountPanel = new QFrame(ui->lanStatusPanel);
     m_accountPanel->setObjectName(QStringLiteral("lanAccountRegistrationPanel"));
-    auto* accountLayout = new QVBoxLayout(m_accountPanel);
-    accountLayout->setContentsMargins(0, 10, 0, 0);
+    auto* accountLayout = new QHBoxLayout(m_accountPanel);
+    accountLayout->setContentsMargins(0, 0, 0, 0);
     accountLayout->setSpacing(8);
-    auto* accountHint = new QLabel(tr("服务器已绑定。注册普通账户后，可同步收藏、歌单和站内信。"), m_accountPanel);
+    auto* accountHint = new QLabel(tr("登录后可同步收藏和歌单"), m_accountPanel);
     accountHint->setWordWrap(true);
     accountHint->setProperty("textRole", QStringLiteral("secondary"));
-    accountLayout->addWidget(accountHint);
+    accountHint->setObjectName(QStringLiteral("lanAccountHint"));
+    accountLayout->addWidget(accountHint,1);
     auto* accountActions = new QHBoxLayout;
     auto* registerButton = new QPushButton(tr("注册普通账户"), m_accountPanel);
     registerButton->setObjectName(QStringLiteral("lanRegisterButton"));
@@ -80,7 +156,7 @@ LanLibraryPage::LanLibraryPage(
     loginButton->setObjectName(QStringLiteral("lanAccountLoginButton"));
     accountActions->addWidget(registerButton);
     accountActions->addWidget(loginButton);
-    accountActions->addStretch();
+
     accountLayout->addLayout(accountActions);
     ui->statusLayout->addWidget(m_accountPanel);
     m_accountPanel->hide();
@@ -101,7 +177,14 @@ LanLibraryPage::LanLibraryPage(
     libraryScroll->setFrameShape(QFrame::NoFrame);
     ui->contentSplitter->replaceWidget(1, libraryScroll);
     libraryScroll->setWidget(ui->libraryPanel);
-    ui->qualityCombo->insertItem(0, tr("自动（流畅优先）"));
+    ui->qualityCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    ui->qualityCombo->setMinimumContentsLength(5);
+    ui->qualityCombo->setMinimumWidth(95);
+    ui->qualityCombo->setAccessibleName(tr("音质"));
+    ui->qualityCombo->insertItem(0, tr("自动音质"));
+    ui->playAllButton->setMinimumWidth(80);
+    ui->libraryStack->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Ignored);
+    ui->libraryStack->setMinimumHeight(118);
     ui->qualityCombo->setItemData(0, QStringLiteral("auto"));
     ui->qualityCombo->setItemData(1, QStringLiteral("original"));
     ui->qualityCombo->setItemData(2, QStringLiteral("high"));
@@ -112,22 +195,9 @@ LanLibraryPage::LanLibraryPage(
         new QRegularExpressionValidator(
             QRegularExpression(QStringLiteral("[0-9]{0,6}")),
             ui->pairingCodeEdit));
-    ui->trackTable->verticalHeader()->setVisible(false);
-    ui->trackTable->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    ui->trackTable->horizontalHeader()->setMinimumHeight(38);
-    ui->trackTable->horizontalHeader()->setSectionResizeMode(
-        0, QHeaderView::Stretch);
-    for (int column = 1; column <= 3; ++column)
-    {
-        ui->trackTable->horizontalHeader()->setSectionResizeMode(
-            column, QHeaderView::ResizeToContents);
-    }
-    for (int column = 4; column <= 6; ++column)
-    {
-        ui->trackTable->horizontalHeader()->setSectionResizeMode(
-            column, QHeaderView::Fixed);
-        ui->trackTable->setColumnWidth(column, 46);
-    }
+    connect(ui->pairingCodeEdit,&QLineEdit::textChanged,this,&LanLibraryPage::updatePairButton);
+    connect(ui->fingerprintCheck,&QCheckBox::toggled,this,&LanLibraryPage::updatePairButton);
+    connect(ui->pairingCodeEdit,&QLineEdit::returnPressed,ui->pairButton,&QPushButton::click);
     ui->contentSplitter->setStretchFactor(0, 0);
     ui->contentSplitter->setStretchFactor(1, 1);
     ui->contentSplitter->setSizes({280, 920});
@@ -148,11 +218,26 @@ LanLibraryPage::LanLibraryPage(
             return;
         }
         const QString address = ui->manualAddressEdit->text().trimmed();
-        if (!address.isEmpty())
+        const QUrl url = normalizedLanServerAddress(address);
+        if (url.isEmpty())
         {
-            m_service->addManualAddress(address);
-            ui->manualAddressEdit->clear();
+            ui->pageSubtitleLabel->setText(tr("请填写主机名或 HTTPS 地址，不含路径、账号或查询参数"));
+            ui->manualAddressEdit->setFocus();
+            ui->manualAddressEdit->selectAll();
+            return;
         }
+        m_service->addManualAddress(address);
+        ui->manualAddressEdit->clear();
+        for (const auto& server : m_model.serverRows())
+        {
+            if (!server.addresses.isEmpty()
+                && matchesLanServerAddress(QUrl(server.addresses.first()), url))
+            {
+                m_service->setActiveServer(server.serverId);
+                break;
+            }
+        }
+        renderActiveServer();
     });
     connect(ui->manualAddressEdit, &QLineEdit::returnPressed,
             ui->addAddressButton, &QPushButton::click);
@@ -219,16 +304,6 @@ LanLibraryPage::LanLibraryPage(
             emit playRequested(tracks, 0);
         }
     });
-    connect(ui->trackTable, &QTableWidget::cellDoubleClicked,
-            this, [this](int row, int) {
-        if (!acceptsCommands()) return;
-        const QList<HostMediaTrack> tracks = visibleMedia();
-        if (row >= 0 && row < tracks.size())
-        {
-            emit playRequested(tracks, row);
-        }
-    });
-
     if (m_service)
     {
         m_observation = m_service->observeLanLibrary(
@@ -249,6 +324,17 @@ void LanLibraryPage::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
     const int rail = width() < 900 ? 190 : 240;
+    m_tools->setDirection(width()<715 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    ui->qualityLabel->setVisible(width()>=945 || width()<715);
+    ui->qualityCombo->setItemText(0,width()<930 ? tr("自动") : tr("自动（流畅优先）"));
+    ui->qualityCombo->setMinimumWidth(width()<930 ? 95 : 156);
+    ui->qualityCombo->setMaximumWidth(width()<930 ? 120 : 180);
+    m_accountPanel->findChild<QLabel*>("lanAccountHint")->setVisible(width()>=835);
+    ui->serverTitleLabel->setMaximumWidth(qMax(142,(width()-rail)/2-32));
+    const auto title=ui->serverTitleLabel->property("fullTitle").toString();
+    if (!title.isEmpty())
+        ui->serverTitleLabel->setText(ui->serverTitleLabel->fontMetrics().elidedText(
+            title,Qt::ElideRight,ui->serverTitleLabel->maximumWidth()));
     ui->serverPanel->setMaximumWidth(rail);
     if (rail != m_railTarget) {
         m_railTarget = rail;
@@ -256,11 +342,6 @@ void LanLibraryPage::resizeEvent(QResizeEvent* event)
             ui->contentSplitter->setSizes({rail,qMax(200,ui->contentSplitter->width()-rail)});
         });
     }
-    auto* header = ui->trackTable->horizontalHeader();
-    header->setSectionResizeMode(1, QHeaderView::Fixed);
-    ui->trackTable->setColumnWidth(1, width() < 1000 ? 120 : 170);
-    ui->trackTable->setColumnHidden(2, width() < 1100);
-    ui->trackTable->setColumnHidden(3, width() < 900);
 }
 
 LanLibraryPage::~LanLibraryPage()
@@ -298,12 +379,7 @@ void LanLibraryPage::render(
     const LanLibrarySnapshot& snapshot)
 {
     if (!m_acceptingRequests) return;
-    const QString previous = m_model.activeServer();
     m_model.setSnapshot(snapshot);
-    if (!previous.isEmpty())
-    {
-        m_model.setActiveServer(previous);
-    }
     rebuildServers();
     renderActiveServer();
     rebuildTracks();
@@ -320,7 +396,7 @@ void LanLibraryPage::render(
     ui->manualAddressEdit->setEnabled(enabled);
     ui->addAddressButton->setEnabled(enabled);
     ui->discoverButton->setEnabled(enabled);
-    ui->syncButton->setEnabled(enabled && !snapshot.syncing);
+    ui->syncButton->setText(snapshot.syncing ? tr("同步中…") : tr("同步"));
     if (!enabled)
     {
         ui->statusLabel->setText(
@@ -333,18 +409,33 @@ void LanLibraryPage::rebuildServers()
     const QString active = m_model.activeServer();
     const QList<LanLibraryServer> servers = m_model.serverRows();
     ui->serverCountLabel->setText(tr("%1 台").arg(servers.size()));
-    ui->serverList->blockSignals(true);
-    ui->serverList->clear();
+    const QSignalBlocker blocker(ui->serverList);
+    const int scroll = ui->serverList->verticalScrollBar()->value();
+    while (ui->serverList->count() > servers.size())
+        delete ui->serverList->takeItem(ui->serverList->count()-1);
     int selectedRow = -1;
     for (int row = 0; row < servers.size(); ++row)
     {
         const LanLibraryServer& server = servers.at(row);
-        auto* item = new QListWidgetItem(
-            QStringLiteral("%1\n%2 · %3 首")
-                .arg(server.displayName,
-                     LanLibraryModel::stateText(server.state))
-                .arg(server.trackCount),
-            ui->serverList);
+        auto* item = ui->serverList->item(row);
+        if (!item) item = new QListWidgetItem(ui->serverList);
+        item->setText(QStringLiteral("%1\n%2 · %3 首")
+                .arg(server.displayName, LanLibraryModel::stateText(server.state))
+                .arg(server.trackCount));
+        const QColor status=server.state==LanLibraryServerState::Online ? QColor("#32a384")
+            : server.state==LanLibraryServerState::Offline ? QColor("#96979a") : QColor("#d69248");
+        QPixmap indicator(36,36);
+        indicator.setDevicePixelRatio(3);
+        indicator.fill(Qt::transparent);
+        QPainter dot(&indicator);
+        dot.setRenderHint(QPainter::Antialiasing);
+        dot.setPen(Qt::NoPen);
+        dot.setBrush(QColor(status.red(),status.green(),status.blue(),45));
+        dot.drawEllipse(QRectF(0,0,12,12));
+        dot.setBrush(status);
+        dot.drawEllipse(QRectF(2.5,2.5,7,7));
+        dot.end();
+        item->setIcon(QIcon(indicator));
         item->setData(Qt::UserRole, server.serverId);
         item->setToolTip(server.addresses.join(QLatin1Char('\n')));
         if (server.serverId == active)
@@ -352,11 +443,10 @@ void LanLibraryPage::rebuildServers()
             selectedRow = row;
         }
     }
-    if (selectedRow >= 0)
-    {
-        ui->serverList->setCurrentRow(selectedRow);
-    }
-    ui->serverList->blockSignals(false);
+    if (ui->serverList->currentRow()!=selectedRow) ui->serverList->setCurrentRow(selectedRow);
+    else ui->serverList->verticalScrollBar()->setValue(scroll);
+    ui->connectButton->setVisible(!servers.isEmpty());
+    ui->forgetButton->setVisible(!servers.isEmpty());
 }
 
 void LanLibraryPage::rebuildTracks()
@@ -364,91 +454,18 @@ void LanLibraryPage::rebuildTracks()
     const QString viewKey=m_model.activeServer()+QLatin1Char('\n')+ui->searchEdit->text();
     const bool sameView=ui->trackTable->property("libraryViewKey").toString()==viewKey;
     ui->trackTable->setProperty("libraryViewKey",viewKey);
-    const auto* selected=ui->trackTable->item(ui->trackTable->currentRow(),0);
-    const QString selectedId=selected ? selected->data(Qt::UserRole).toString() : QString();
-    const int scrollPosition=ui->trackTable->verticalScrollBar()->value();
-    ui->trackTable->setUpdatesEnabled(false);
-    const QList<LanLibraryTrack> tracks = m_model.visibleTracks();
-    ui->trackTable->setColumnHidden(7, std::none_of(tracks.cbegin(), tracks.cend(),
-        [this](const auto& track) { return m_mvAssets.contains(track.media.mediaId); }));
-    ui->trackTable->setRowCount(0);
-    for (int row = 0; row < tracks.size(); ++row)
-    {
-        const LanLibraryTrack track = tracks.at(row);
-        ui->trackTable->insertRow(row);
-        ui->trackTable->setRowHeight(row, 48);
-        ui->trackTable->setItem(row, 0,
-            new QTableWidgetItem(track.media.title));
-        ui->trackTable->item(row,0)->setToolTip(tr("%1\n歌手：%2\n专辑：%3")
-            .arg(track.media.title,track.media.artist,track.media.album));
-        ui->trackTable->item(row,0)->setData(Qt::UserRole,track.media.mediaId);
-        if (track.media.mediaId==selectedId) ui->trackTable->selectRow(row);
-        ui->trackTable->setItem(row, 1,
-            new QTableWidgetItem(track.media.artist));
-        ui->trackTable->setItem(row, 2,
-            new QTableWidgetItem(track.media.album));
-        ui->trackTable->setItem(row, 3,
-            new QTableWidgetItem(track.available
-                ? tr("在线")
-                : tr("离线缓存可用时可播放")));
-
-        auto* favorite = new ThemedIconButton(ui->trackTable);
-        favorite->setIconStem(track.favorite
-            ? QStringLiteral("like_2")
-            : QStringLiteral("like_3"));
-        favorite->setToolTip(track.favorite
-            ? tr("取消收藏")
-            : tr("收藏"));
-        favorite->setProperty("iconOnlyAction", true);
-        connect(favorite, &QPushButton::clicked,
-                this, [this, track]() {
-            if (!acceptsCommands()) return;
-            m_model.setFavorite(track.media.mediaId,
-                                !track.favorite);
-            emit favoriteRequested(track.media,
-                                   !track.favorite);
-            rebuildTracks();
-        });
-        ui->trackTable->setCellWidget(row, 4, favorite);
-
-        auto* download = new ThemedIconButton(ui->trackTable);
-        download->setIconStem(QStringLiteral("download"));
-        download->setToolTip(tr("下载到本地"));
-        download->setProperty("iconOnlyAction", true);
-        connect(download, &QPushButton::clicked,
-                this, [this, track]() {
-            if (!acceptsCommands()) return;
-            emit downloadRequested(track.media);
-        });
-        ui->trackTable->setCellWidget(row, 5, download);
-
-        auto* play = new ThemedIconButton(ui->trackTable);
-        play->setIconStem(QStringLiteral("play_2"));
-        play->setToolTip(tr("播放"));
-        play->setProperty("iconOnlyAction", true);
-        connect(play, &QPushButton::clicked,
-                this, [this, row]() {
-            if (!acceptsCommands()) return;
-            const QList<HostMediaTrack> tracks = visibleMedia();
-            if (row >= 0 && row < tracks.size())
-            {
-                emit playRequested(tracks, row);
-            }
-        });
-        ui->trackTable->setCellWidget(row, 6, play);
-        if (m_mvAssets.contains(track.media.mediaId)) {
-            auto* mv = new ThemedIconButton(ui->trackTable);
-            mv->setObjectName(QStringLiteral("lanMvButton")); mv->setIconStem(QStringLiteral("mv"));
-            mv->setToolTip(tr("播放 MV（本地优先）")); mv->setAccessibleName(tr("播放 MV"));
-            connect(mv, &QPushButton::clicked, this, [this, track] {
-                if (acceptsCommands()) emit mvRequested(track.media.mediaId);
-            });
-            ui->trackTable->setCellWidget(row, 7, mv);
-        }
+    const auto tracks=m_model.visibleTracks();
+    QList<HostMediaTrack> queue;
+    QSet<QString> likes,offline;
+    queue.reserve(tracks.size());
+    for (const auto& track:tracks) {
+        queue.append(track.media);
+        if (track.favorite) likes.insert(track.media.mediaId);
+        if (!track.available) offline.insert(track.media.mediaId);
     }
-    ui->trackTable->doItemsLayout();
-    ui->trackTable->verticalScrollBar()->setValue(sameView ? scrollPosition : 0);
-    ui->trackTable->setUpdatesEnabled(true);
+    m_catalog->setSongs(queue,!sameView);
+    m_catalog->setFavorites(likes);
+    m_catalog->setOffline(offline);
     ui->playAllButton->setEnabled(!tracks.isEmpty());
     if (!tracks.isEmpty())
     {
@@ -469,6 +486,11 @@ void LanLibraryPage::rebuildTracks()
         ui->lanEmptyStateHint->setText(
             tr("连接后即可浏览、播放和下载共享曲库"));
     }
+    else if (!m_model.searchText().isEmpty())
+    {
+        ui->lanEmptyState->setText(tr("没有匹配的歌曲"));
+        ui->lanEmptyStateHint->setText(tr("试试其他歌名、歌手或专辑"));
+    }
     else
     {
         ui->lanEmptyState->setText(tr("这台服务器还没有歌曲"));
@@ -477,7 +499,17 @@ void LanLibraryPage::rebuildTracks()
     }
 }
 
-void LanLibraryPage::setMvAssets(const QSet<QString>& assets) { if (m_mvAssets == assets) return; m_mvAssets = assets; rebuildTracks(); }
+void LanLibraryPage::setMvAssets(const QSet<QString>& assets)
+{
+    m_catalog->setVideos(assets);
+}
+
+void LanLibraryPage::updatePairButton()
+{
+    ui->pairButton->setEnabled(!m_pairingServer.isEmpty() && !m_pairingFingerprint.isEmpty()
+        && ui->fingerprintCheck->isChecked() && ui->pairingCodeEdit->text().size()==6
+        && ui->pairingCodeEdit->hasAcceptableInput() && m_model.snapshot().enabled);
+}
 
 void LanLibraryPage::renderActiveServer()
 {
@@ -488,9 +520,46 @@ void LanLibraryPage::renderActiveServer()
         [&active](const LanLibraryServer& server) {
         return server.serverId == active;
     });
+    const bool pairing = found!=servers.cend() && (found->state==LanLibraryServerState::PairingRequired
+        || found->state==LanLibraryServerState::PairingCodeRejected);
+    const auto server = pairing ? active : QString();
+    const auto fingerprint = pairing ? found->fingerprint : QString();
+    if (m_pairingServer!=server || m_pairingFingerprint!=fingerprint) {
+        m_pairingServer=server;
+        m_pairingFingerprint=fingerprint;
+        ui->pairingCodeEdit->clear();
+        ui->fingerprintCheck->setChecked(false);
+    }
+    updatePairButton();
+    const bool selected = found!=servers.cend();
+    const bool online = selected && found->state==LanLibraryServerState::Online;
+    const bool connecting = selected && found->state==LanLibraryServerState::Connecting;
+    const auto snapshot=m_model.snapshot();
+    ui->syncButton->setEnabled(snapshot.enabled && online && !snapshot.syncing);
+    m_scene->setConnected(online);
+    m_scene->setBusy(snapshot.syncing || connecting);
+    ui->pageSubtitleLabel->setText(snapshot.syncing ? tr("正在同步共享曲库…")
+        : connecting ? tr("正在连接服务器…")
+        : online ? tr("已连接  ·  共享曲库中有 %1 首歌曲").arg(found->trackCount)
+        : pairing ? tr("配对后即可播放和下载共享音乐")
+        : tr("发现服务器，畅听共享曲库"));
+    ui->lanStatusPanel->setVisible(selected || !snapshot.enabled);
+    ui->pairingPanel->setVisible(pairing);
+    ui->lanToolBar->setVisible(selected && !pairing);
+    ui->libraryStack->setVisible(!pairing);
+    ui->libraryLayout->setStretch(ui->libraryLayout->count()-1,pairing ? 1 : 0);
+    if (m_certificate->property("server").toString()!=active) {
+        m_certificate->setProperty("server",active);
+        m_certificate->setChecked(false);
+    }
+    const bool forceFingerprint=pairing || (selected && found->state==LanLibraryServerState::CertificateMismatch);
+    const bool hasFingerprint=selected && !found->fingerprint.isEmpty();
+    m_certificate->setVisible(!forceFingerprint && hasFingerprint);
+    ui->fingerprintLabel->setVisible(hasFingerprint && (forceFingerprint || m_certificate->isChecked()));
     if (found == servers.cend())
     {
-        ui->serverTitleLabel->setText(tr("选择一台服务器"));
+        ui->serverTitleLabel->setProperty("fullTitle",QString());
+        ui->serverTitleLabel->setText(snapshot.enabled ? tr("选择一台服务器") : tr("服务不可用"));
         ui->statusLabel->setText(tr("正在查找局域网中的 QtMusic 服务"));
         ui->fingerprintLabel->clear();
         ui->pairingPanel->setVisible(false);
@@ -500,7 +569,9 @@ void LanLibraryPage::renderActiveServer()
         return;
     }
 
-    ui->serverTitleLabel->setText(found->displayName);
+    ui->serverTitleLabel->setProperty("fullTitle",found->displayName);
+    ui->serverTitleLabel->setText(ui->serverTitleLabel->fontMetrics().elidedText(found->displayName,Qt::ElideRight,ui->serverTitleLabel->maximumWidth()));
+    ui->serverTitleLabel->setToolTip(found->displayName + QStringLiteral("\n") + found->addresses.join(QLatin1Char('\n')));
     ui->statusLabel->setText(found->statusMessage.isEmpty()
         ? LanLibraryModel::stateText(found->state)
         : found->statusMessage);
@@ -511,9 +582,6 @@ void LanLibraryPage::renderActiveServer()
         ? QString()
         : tr("SHA-256：%1").arg(fingerprintGroups.join(' ')));
     ui->fingerprintLabel->setToolTip(found->fingerprint);
-    ui->pairingPanel->setVisible(
-        found->state == LanLibraryServerState::PairingRequired
-        || found->state == LanLibraryServerState::PairingCodeRejected);
     ui->connectButton->setEnabled(
         found->state != LanLibraryServerState::Connecting);
     ui->connectButton->setText(
@@ -546,14 +614,7 @@ void LanLibraryPage::selectServerRow(int row)
 
 QList<HostMediaTrack> LanLibraryPage::visibleMedia() const
 {
-    QList<HostMediaTrack> media;
-    const QList<LanLibraryTrack> tracks = m_model.visibleTracks();
-    media.reserve(tracks.size());
-    for (const LanLibraryTrack& track : tracks)
-    {
-        media.append(track.media);
-    }
-    return media;
+    return m_catalog->songs();
 }
 
 bool LanLibraryPage::acceptsCommands() const

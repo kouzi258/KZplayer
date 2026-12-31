@@ -60,7 +60,7 @@ async function fixture() {
     QTMUSIC_DATA_DIR: root,
     QTMUSIC_STORAGE_DRIVER: 'json',
     QTMUSIC_CATALOG_RESCAN_SECONDS: '3600',
-    QTMUSIC_UPLOAD_MAX_BYTES: '1048576',
+    QTMUSIC_UPLOAD_MAX_BYTES: '2097152',
     QTMUSIC_UPLOADS_PER_DAY: '20',
     QTMUSIC_MDNS_ENABLED: 'false'
   };
@@ -284,6 +284,40 @@ test('rejection removes quarantine bytes and notifies the uploader with reason o
     assert.equal(messages.length, 1);
     assert.match(messages[0].body, /metadata mismatch/);
     assert.equal(messages[0].payload.tagProposals.counts.pending, 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
+test('authenticated multipart chunks can resume and replay the final receipt', async () => {
+  const runtime = await fixture();
+  try {
+    const authorization = await login(runtime, 'uploader', 'uploader-secret', 'chunk-device');
+    const first = Buffer.alloc(1024 * 1024, 97);
+    const last = Buffer.from('xyz');
+    const send = async (offset: number, bytes: Buffer) => {
+      const form = multipart('Artist - Resume.flac', bytes);
+      const response = await runtime.app.inject({
+        method: 'POST', url: '/v1/uploads/parts',
+        headers: {
+          authorization, 'content-type': form.contentType,
+          'x-qtmusic-transfer': 'f814a556-3559-4e08-947a-78c8295a0194',
+          'x-qtmusic-offset': String(offset), 'x-qtmusic-total': String(first.length + last.length),
+          ...(offset > 0 ? { 'x-qtmusic-part-size': String(4 * 1024 * 1024) } : {})
+        },
+        payload: form.body
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.headers['x-qtmusic-max-part'], String(4 * 1024 * 1024));
+      return response.json().payload;
+    };
+    const progress = await send(0, first);
+    assert.equal(progress.status, 'receiving');
+    assert.equal(progress.received_bytes, first.length);
+    const receipt = await send(progress.received_bytes, last);
+    assert.equal(receipt.status, 'pending_review');
+    assert.equal(receipt.received_bytes, first.length + last.length);
+    assert.deepEqual(await send(progress.received_bytes, last), receipt);
   } finally {
     await runtime.close();
   }

@@ -147,7 +147,8 @@ export class MediaRepresentation {
     };
   }
 
-  listArtifacts(): RepresentationArtifact[] { return this.repository.listArtifacts(); }
+  summary() { return this.repository.summary(); }
+  listArtifacts(limit?:number,offset?:number): RepresentationArtifact[] { return this.repository.listArtifacts(limit,offset); }
   setPinned(key: string, pinned: boolean): boolean { return this.repository.setPinned(key, pinned); }
   toolsReady(): boolean { return this.toolAvailable; }
 

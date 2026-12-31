@@ -637,29 +637,14 @@
      <property name="frameShape">
       <enum>QFrame::Shape::NoFrame</enum>
      </property>
-     <layout class="QVBoxLayout" name="playbackLayout">
+     <layout class="QHBoxLayout" name="playbackLayout" stretch="3,5,3">
       <property name="spacing">
-       <number>2</number>
-      </property>
-      <property name="leftMargin">
        <number>16</number>
       </property>
-      <property name="topMargin">
-       <number>4</number>
-      </property>
-      <property name="rightMargin">
-       <number>16</number>
-      </property>
-      <property name="bottomMargin">
-       <number>8</number>
-      </property>
       <item>
-       <widget class="MusicSlider" name="progressBar"/>
-      </item>
-      <item>
-       <layout class="QHBoxLayout" name="transportLayout">
+       <layout class="QHBoxLayout" name="trackInfoLayout">
         <property name="spacing">
-         <number>8</number>
+         <number>14</number>
         </property>
         <item>
          <widget class="QLabel" name="musicCover">
@@ -688,6 +673,9 @@
         </item>
         <item>
          <layout class="QVBoxLayout" name="trackTextLayout">
+          <property name="spacing">
+           <number>4</number>
+          </property>
           <item>
            <widget class="QLabel" name="musicName">
             <property name="minimumSize">
@@ -717,20 +705,203 @@
          </layout>
         </item>
         <item>
-         <spacer name="transportLeftSpacer">
+         <spacer name="trackInfoLayoutSpace4">
           <property name="orientation">
            <enum>Qt::Orientation::Horizontal</enum>
           </property>
-          <property name="sizeHint" stdset="0">
+          <property name="sizeHint">
            <size>
-            <width>24</width>
-            <height>20</height>
+            <width>4</width>
+            <height>4</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QVBoxLayout" name="playerCenterLayout">
+        <property name="spacing">
+         <number>3</number>
+        </property>
+        <item>
+         <layout class="QHBoxLayout" name="transportLayout">
+          <property name="spacing">
+           <number>14</number>
+          </property>
+          <item>
+           <spacer name="transportLayoutSpace2">
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+            <property name="sizeHint">
+             <size>
+              <width>4</width>
+              <height>4</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+          <item>
+           <widget class="ThemedIconButton" name="playUp">
+            <property name="minimumSize">
+             <size>
+              <width>42</width>
+              <height>42</height>
+             </size>
+            </property>
+            <property name="maximumSize">
+             <size>
+              <width>42</width>
+              <height>42</height>
+             </size>
+            </property>
+            <property name="toolTip">
+             <string>上一首</string>
+            </property>
+            <property name="text">
+             <string/>
+            </property>
+            <property name="iconSize">
+             <size>
+              <width>22</width>
+              <height>22</height>
+             </size>
+            </property>
+            <property name="flat">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="ThemedIconButton" name="play">
+            <property name="minimumSize">
+             <size>
+              <width>46</width>
+              <height>46</height>
+             </size>
+            </property>
+            <property name="maximumSize">
+             <size>
+              <width>46</width>
+              <height>46</height>
+             </size>
+            </property>
+            <property name="toolTip">
+             <string>播放或暂停</string>
+            </property>
+            <property name="text">
+             <string/>
+            </property>
+            <property name="iconSize">
+             <size>
+              <width>30</width>
+              <height>30</height>
+             </size>
+            </property>
+            <property name="flat">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="ThemedIconButton" name="playDown">
+            <property name="minimumSize">
+             <size>
+              <width>42</width>
+              <height>42</height>
+             </size>
+            </property>
+            <property name="maximumSize">
+             <size>
+              <width>42</width>
+              <height>42</height>
+             </size>
+            </property>
+            <property name="toolTip">
+             <string>下一首</string>
+            </property>
+            <property name="text">
+             <string/>
+            </property>
+            <property name="iconSize">
+             <size>
+              <width>22</width>
+              <height>22</height>
+             </size>
+            </property>
+            <property name="flat">
+             <bool>true</bool>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <spacer name="transportLayoutSpace6">
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+            <property name="sizeHint">
+             <size>
+              <width>4</width>
+              <height>4</height>
+             </size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <layout class="QHBoxLayout" name="seekLayout">
+          <property name="spacing">
+           <number>6</number>
+          </property>
+          <item>
+           <widget class="QLabel" name="currentTime">
+            <property name="textRole" stdset="0">
+             <string>utility</string>
+            </property>
+            <property name="text">
+             <string>00:00</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="MusicSlider" name="progressBar"/>
+          </item>
+          <item>
+           <widget class="QLabel" name="totalTime">
+            <property name="textRole" stdset="0">
+             <string>utility</string>
+            </property>
+            <property name="text">
+             <string>00:00</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="playerToolsLayout">
+        <property name="spacing">
+         <number>12</number>
+        </property>
+        <item>
+         <spacer name="playerToolsLayoutSpace2">
+          <property name="orientation">
+           <enum>Qt::Orientation::Horizontal</enum>
+          </property>
+          <property name="sizeHint">
+           <size>
+            <width>4</width>
+            <height>4</height>
            </size>
           </property>
          </spacer>
         </item>
         <item>
-       <widget class="ThemedIconButton" name="playMode">
+         <widget class="ThemedIconButton" name="playMode">
           <property name="minimumSize">
            <size>
             <width>38</width>
@@ -761,112 +932,6 @@
          </widget>
         </item>
         <item>
-       <widget class="ThemedIconButton" name="playUp">
-          <property name="minimumSize">
-           <size>
-            <width>42</width>
-            <height>42</height>
-           </size>
-          </property>
-          <property name="maximumSize">
-           <size>
-            <width>42</width>
-            <height>42</height>
-           </size>
-          </property>
-          <property name="toolTip">
-           <string>上一首</string>
-          </property>
-          <property name="text">
-           <string/>
-          </property>
-          <property name="iconSize">
-           <size>
-            <width>22</width>
-            <height>22</height>
-           </size>
-          </property>
-          <property name="flat">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-        <item>
-       <widget class="ThemedIconButton" name="play">
-          <property name="minimumSize">
-           <size>
-            <width>46</width>
-            <height>46</height>
-           </size>
-          </property>
-          <property name="maximumSize">
-           <size>
-            <width>46</width>
-            <height>46</height>
-           </size>
-          </property>
-          <property name="toolTip">
-           <string>播放或暂停</string>
-          </property>
-          <property name="text">
-           <string/>
-          </property>
-          <property name="iconSize">
-           <size>
-            <width>30</width>
-            <height>30</height>
-           </size>
-          </property>
-          <property name="flat">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-        <item>
-       <widget class="ThemedIconButton" name="playDown">
-          <property name="minimumSize">
-           <size>
-            <width>42</width>
-            <height>42</height>
-           </size>
-          </property>
-          <property name="maximumSize">
-           <size>
-            <width>42</width>
-            <height>42</height>
-           </size>
-          </property>
-          <property name="toolTip">
-           <string>下一首</string>
-          </property>
-          <property name="text">
-           <string/>
-          </property>
-          <property name="iconSize">
-           <size>
-            <width>22</width>
-            <height>22</height>
-           </size>
-          </property>
-          <property name="flat">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <spacer name="transportRightSpacer">
-          <property name="orientation">
-           <enum>Qt::Orientation::Horizontal</enum>
-          </property>
-          <property name="sizeHint" stdset="0">
-           <size>
-            <width>24</width>
-            <height>20</height>
-           </size>
-          </property>
-         </spacer>
-        </item>
-        <item>
          <widget class="QPushButton" name="lrcWord">
           <property name="minimumSize">
            <size>
@@ -892,7 +957,7 @@
          </widget>
         </item>
         <item>
-       <widget class="ThemedIconButton" name="volume">
+         <widget class="ThemedIconButton" name="volume">
           <property name="minimumSize">
            <size>
             <width>38</width>
@@ -919,36 +984,6 @@
           </property>
           <property name="flat">
            <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QLabel" name="currentTime">
-          <property name="textRole" stdset="0">
-           <string>utility</string>
-          </property>
-          <property name="text">
-           <string>00:00</string>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QLabel" name="line">
-          <property name="textRole" stdset="0">
-           <string>secondary</string>
-          </property>
-          <property name="text">
-           <string>/</string>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QLabel" name="totalTime">
-          <property name="textRole" stdset="0">
-           <string>utility</string>
-          </property>
-          <property name="text">
-           <string>00:00</string>
           </property>
          </widget>
         </item>

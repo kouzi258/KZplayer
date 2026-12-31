@@ -95,6 +95,8 @@ export class UploadModerationService {
     private readonly tagProposals?: Pick<TagProposalService, 'publishUpload' | 'summaryForUpload'>
   ) {}
 
+  pendingCount() { return this.uploads.pendingCount(); }
+
   list(limit: number, offset: number): Promise<UploadRecord[]> {
     return this.uploads.listPending(Math.min(Math.max(limit, 1), 200), Math.max(offset, 0));
   }

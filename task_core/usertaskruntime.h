@@ -4,6 +4,7 @@
 #include "usertaskstore.h"
 
 #include <QObject>
+#include <QSet>
 #include <QPointer>
 
 class LibraryCore;
@@ -37,6 +38,9 @@ public:
                               const QJsonObject& result,
                               const QString& error);
     bool cancel(const QString& taskId, QString* errorMessage = nullptr);
+    QList<UserTaskSnapshot> exports() const;
+    void setExportLimit(int limit);
+    bool controlExport(const QString& id, const QString& action);
     void shutdown();
 
 signals:
@@ -66,6 +70,8 @@ private:
     QString m_databasePath;
     QPointer<QThread> m_worker;
     QString m_runningTaskId;
+    QSet<QString> m_exports;
+    int m_exportLimit = 2;
     bool m_open = false;
     bool m_shuttingDown = false;
 };

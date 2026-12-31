@@ -110,7 +110,8 @@ bool OnlineMusicPlugin::initialize()
         m_optimisticFavorites.insert(track.mediaId, liked);
         QSet<QString> ids;
         for (const LanLibraryTrack& row : m_snapshot.tracks)
-            if (row.favorite) ids.insert(row.media.mediaId);
+            if (row.favorite && row.media.requestContextId == m_snapshot.activeServerId)
+                ids.insert(row.media.mediaId);
         for (auto it = m_optimisticFavorites.cbegin();
              it != m_optimisticFavorites.cend(); ++it)
         {
@@ -269,14 +270,29 @@ void OnlineMusicPlugin::onSearchRequested(const QString&, const QVariantMap& dat
     const QString keyword = data.value(QStringLiteral("keyword")).toString().trimmed();
     if (keyword.isEmpty()) return;
     publishSearchAccepted();
+    if (m_page) m_page->setSearchText(keyword);
     applySearch(keyword);
 }
 
 void OnlineMusicPlugin::refreshFromHost(const LanLibrarySnapshot& snapshot)
 {
     if (!m_started || !m_page) return;
+    if (m_snapshot.activeServerId != snapshot.activeServerId) {
+        m_pendingFavoriteIds.clear();
+        m_optimisticFavorites.clear();
+        m_deviceOnlyFavoriteIds.clear();
+    }
     m_snapshot = snapshot;
-    if (m_accountPanel) m_accountPanel->setServerId(snapshot.activeServerId);
+    if (m_accountPanel) {
+        QString serverName;
+        for (const auto& server : snapshot.servers) {
+            if (server.serverId == snapshot.activeServerId) {
+                serverName = server.displayName;
+                break;
+            }
+        }
+        m_accountPanel->setServerId(snapshot.activeServerId, serverName);
+    }
     refreshAccountPresentation();
     applySearch(m_page->searchText());
 }
@@ -315,23 +331,24 @@ void OnlineMusicPlugin::refreshAccountPresentation()
 void OnlineMusicPlugin::applySearch(const QString& keyword)
 {
     if (!m_page) return;
-    const QString needle = keyword.trimmed().toCaseFolded();
+    const QString needle = keyword.trimmed();
     QList<HostMediaTrack> tracks;
     QSet<QString> favorites;
     QSet<QString> localSources;
     QSet<QString> downloads;
     QHash<QString, QString> syncStates;
     for (const LanLibraryTrack& row : m_snapshot.tracks) {
-        if (!m_snapshot.activeServerId.isEmpty()
-            && row.media.requestContextId != m_snapshot.activeServerId) continue;
-        const QString text = QStringLiteral("%1\n%2\n%3")
-            .arg(row.media.title, row.media.artist, row.media.album).toCaseFolded();
-        if (!needle.isEmpty() && !text.contains(needle)) continue;
+        if (m_snapshot.activeServerId.isEmpty()
+            || row.media.requestContextId != m_snapshot.activeServerId) continue;
+        if (!needle.isEmpty() && !row.media.title.contains(needle,Qt::CaseInsensitive)
+            && !row.media.artist.contains(needle,Qt::CaseInsensitive)
+            && !row.media.album.contains(needle,Qt::CaseInsensitive)) continue;
         tracks.append(row.media);
         if (row.favorite) favorites.insert(row.media.mediaId);
         if (row.hasLocalSource) localSources.insert(row.media.mediaId);
         if (row.downloadComplete) downloads.insert(row.media.mediaId);
-        syncStates.insert(row.media.mediaId, row.favoriteSyncState);
+        if (row.favoriteSyncState == QStringLiteral("synced"))
+            syncStates.insert(row.media.mediaId, row.favoriteSyncState);
     }
     for (auto it = m_optimisticFavorites.cbegin();
          it != m_optimisticFavorites.cend(); ++it)
@@ -348,7 +365,7 @@ void OnlineMusicPlugin::applySearch(const QString& keyword)
     if (!m_snapshot.enabled) m_page->setError(tr("局域网服务未启用"));
     else if (m_snapshot.activeServerId.isEmpty()) m_page->setError(tr("请先在局域网音乐中连接服务器"));
     else if (m_snapshot.syncing) m_page->setLoading(tr("正在同步服务器曲库…"));
-    else if (!m_snapshot.statusMessage.isEmpty() && tracks.isEmpty())
+    else if (needle.isEmpty() && !m_snapshot.statusMessage.isEmpty() && tracks.isEmpty())
         m_page->setError(m_snapshot.statusMessage);
 }
 

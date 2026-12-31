@@ -13,7 +13,9 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTcpServer>
-#include <QTableWidget>
+#include <QTableView>
+#include <QCheckBox>
+#include <QListWidget>
 #include <QTest>
 #include "lan_test_host.h"
 #include "plugineventbus.h"
@@ -38,7 +40,8 @@ public:
     bool acceptingRequests() const override { return true; }
     void startDiscovery() override {}
     void addManualAddress(const QString&) override {}
-    void setActiveServer(const QString&) override {}
+    QString selection;
+    void setActiveServer(const QString& id) override { selection = id; }
     void connectToServer(const QString&) override {}
     void pair(const QString&, const QString&, bool) override {}
     void forget(const QString&) override {}
@@ -82,14 +85,79 @@ private slots:
         track.media.title = QStringLiteral("Song"); track.available = true;
         library.value.tracks.append(track);
         LanLibraryPage page(&library);
-        QCOMPARE(page.findChildren<QPushButton*>(QStringLiteral("lanMvButton")).size(), 0);
+        page.resize(850,560); page.show();
+        auto* table = page.findChild<QTableView*>("trackTable"); QVERIFY(table);
+        QVERIFY(table->isColumnHidden(7));
         page.setMvAssets({track.media.mediaId});
-        const auto buttons = page.findChildren<QPushButton*>(QStringLiteral("lanMvButton"));
-        QCOMPARE(buttons.size(), 1);
+        QCoreApplication::processEvents();
+        QVERIFY(!table->isColumnHidden(7));
         QSignalSpy requested(&page, &LanLibraryPage::mvRequested);
-        buttons.first()->click(); QCOMPARE(requested.size(), 1);
+        const auto mv = table->model()->index(0,7);
+        QTest::mouseClick(table->viewport(),Qt::LeftButton,{},table->visualRect(mv).center());
+        QCOMPARE(requested.size(),1);
         QCOMPARE(requested.first().first().toString(), track.media.mediaId);
-        page.setMvAssets({}); QVERIFY(page.findChild<QTableWidget*>()->isColumnHidden(7));
+        page.setMvAssets({});
+        QVERIFY(table->isColumnHidden(7));
+    }
+
+    void addressAndSyncReflectWhatTheServerCanDo()
+    {
+        RegistrationLibrary library;
+        library.value.enabled = true;
+        LanLibraryServer server;
+        server.serverId = library.value.activeServerId = "studio";
+        server.addresses = {"https://host:9001"};
+        server.state = LanLibraryServerState::Discovered;
+        library.value.servers.append(server);
+        LanLibraryPage page(&library);
+        auto* input = page.findChild<QLineEdit*>("manualAddressEdit");
+        auto* add = page.findChild<QPushButton*>("addAddressButton");
+        auto* sync = page.findChild<QPushButton*>("syncButton");
+        QVERIFY(input && add && sync);
+        input->setText("https://host/music");
+        add->click();
+        QCOMPARE(input->text(), "https://host/music");
+        QVERIFY(!sync->isEnabled());
+        input->setText("host:9001");
+        add->click();
+        QVERIFY(input->text().isEmpty());
+        QCOMPARE(library.selection, QString("studio"));
+        library.value.servers.first().state = LanLibraryServerState::Online;
+        emit library.changed(library.value);
+        QVERIFY(sync->isEnabled());
+        library.value.syncing = true;
+        emit library.changed(library.value);
+        QVERIFY(!sync->isEnabled());
+    }
+
+    void pairingApprovalBelongsToOneServerAndCertificate()
+    {
+        RegistrationLibrary library;
+        library.value.enabled = true;
+        for (const auto& id : {QString("A"),QString("B")}) {
+            LanLibraryServer server;
+            server.serverId=id; server.displayName=id; server.fingerprint=QString(64,id[0]);
+            server.state=LanLibraryServerState::PairingRequired;
+            library.value.servers.append(server);
+        }
+        library.value.activeServerId="A";
+        LanLibraryPage page(&library);
+        auto* list=page.findChild<QListWidget*>("serverList");
+        auto* check=page.findChild<QCheckBox*>("fingerprintCheck");
+        auto* code=page.findChild<QLineEdit*>("pairingCodeEdit");
+        auto* submit=page.findChild<QPushButton*>("pairButton");
+        QVERIFY(list && check && code && submit);
+        code->setText("123456"); check->setChecked(true);
+        QVERIFY(submit->isEnabled());
+        emit library.changed(library.value);
+        QVERIFY(check->isChecked() && !code->text().isEmpty());
+        list->setCurrentRow(1);
+        QCOMPARE(page.activeServerId(),QString("B"));
+        QVERIFY(!check->isChecked() && code->text().isEmpty() && !submit->isEnabled());
+        code->setText("654321"); check->setChecked(true);
+        library.value.servers[1].fingerprint=QString(64,'c');
+        emit library.changed(library.value);
+        QVERIFY(!check->isChecked() && code->text().isEmpty() && !submit->isEnabled());
     }
 
     void pairedServerOffersRegistrationEntry()

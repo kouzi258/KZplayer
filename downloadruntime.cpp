@@ -34,12 +34,14 @@ DownloadRuntime::DownloadRuntime(QObject* parent)
             this,
             [this](quint64 operationId, const PlayableMedia& media) {
         const QString taskId = m_operationTasks.value(operationId);
+        if (!taskId.isEmpty() && media.fileSize > 0) m_sizes.insert(operationId,media.fileSize);
         if (taskId.isEmpty() || !m_playbackCoordinator
             || !m_playbackCoordinator->requestMediaExport(
                 operationId, media, m_operationOutputs.value(operationId)))
         {
             m_operationTasks.remove(operationId);
             m_operationOutputs.remove(operationId);
+            m_sizes.remove(operationId);
             if (!taskId.isEmpty() && m_taskRuntime)
             {
                 m_taskRuntime->completeExternalTask(
@@ -56,6 +58,7 @@ DownloadRuntime::DownloadRuntime(QObject* parent)
             [this](quint64 operationId, const MediaResolveError& error) {
         const QString taskId = m_operationTasks.take(operationId);
         m_operationOutputs.remove(operationId);
+        m_sizes.remove(operationId);
         if (!taskId.isEmpty() && m_taskRuntime)
         {
             m_taskRuntime->completeExternalTask(taskId, false, {}, error.message);
@@ -63,9 +66,66 @@ DownloadRuntime::DownloadRuntime(QObject* parent)
     });
 }
 
+void DownloadRuntime::present(const UserTaskSnapshot& task)
+{
+    const auto p = task.payload;
+    const auto id = task.taskId;
+    const auto path = p.value("outputPath").toString();
+    const auto key = p.value("sourceUrl").toString() + '\n' + p.value("requestContextId").toString()
+        + '\n' + p.value("versionTag").toString();
+    QString state;
+    switch (task.state)
+    {
+    case UserTaskState::Queued: state = "queued"; break;
+    case UserTaskState::Running: state = "running"; break;
+    case UserTaskState::Paused: state = "paused"; break;
+    case UserTaskState::Failed: state = "failed"; break;
+    case UserTaskState::Cancelled: state = "canceled"; break;
+    case UserTaskState::Succeeded: state = "succeeded"; break;
+    }
+    if (state == "succeeded" || state == "canceled")
+        m_reserved.remove(path.toCaseFolded());
+    else m_reserved.insert(path.toCaseFolded());
+    if (state == "queued" || state == "running" || state == "paused")
+        m_active.insert(key,id);
+    else if (m_active.value(key) == id) m_active.remove(key);
+    if (state == "failed") m_failed.insert(key,id);
+    else if (m_failed.value(key) == id) m_failed.remove(key);
+    if (!m_page) return;
+    const auto size = qMax<qint64>(0,task.checkpoint.value("size").toInteger(p.value("fileSize").toInteger()));
+    const double proportion = state == "succeeded" ? 1.0 : task.progressTotal > 0
+        ? double(task.progressCurrent)/task.progressTotal : 0.0;
+    auto title = p.value("title").toString();
+    if (!p.value("artist").toString().isEmpty()) title += "  ·  " + p.value("artist").toString();
+    m_page->updateRow({id,title,path,state,task.error,false,qRound64(size*proportion),size,proportion});
+}
+
 void DownloadRuntime::setPresentation(DownloadPage* page)
 {
     m_page = page;
+    if (!page) return;
+    setDownloadDirectory(m_downloadDirectory);
+    if (m_taskRuntime)
+        for (const auto& task : m_taskRuntime->exports()) present(task);
+    connect(page,&DownloadPage::actionRequested,this,[this](const QString& id,bool upload,const QString& action){
+        if (upload || !m_taskRuntime) return;
+        if (!m_taskRuntime->controlExport(id,action))
+            m_page->showNotice(tr("无法更改下载任务，请检查当前状态"));
+        else if (action == "clear") m_page->removeRow(id);
+    });
+}
+
+int DownloadRuntime::enqueueBatch(const QList<HostMediaTrack>& tracks, QString* error)
+{
+    int count = 0;
+    m_batch = true;
+    for (const auto& track : tracks)
+    {
+        const int before = m_active.size();
+        if (enqueue(track,error) && m_active.size() > before) ++count;
+    }
+    m_batch = false;
+    return count;
 }
 
 void DownloadRuntime::setMediaBaseUrl(const QUrl& baseUrl)
@@ -103,9 +163,8 @@ void DownloadRuntime::setPlaybackCoordinator(PlaybackCoordinator* coordinator)
         {
             return;
         }
-        m_taskRuntime->updateExternalProgress(taskId, current, total);
-        if (m_page && total > 0 && current >= total)
-            m_page->updateTaskStatus(taskId, tr("正在校验并保存文件…"));
+        m_taskRuntime->updateExternalProgress(taskId,current,total,
+            m_sizes.contains(operationId) ? QJsonObject{{"size",m_sizes.value(operationId)}} : QJsonObject{});
     });
     connect(m_playbackCoordinator,
             &PlaybackCoordinator::mediaExportReady,
@@ -113,16 +172,13 @@ void DownloadRuntime::setPlaybackCoordinator(PlaybackCoordinator* coordinator)
             [this](quint64 operationId, const QString& outputPath) {
         const QString taskId = m_operationTasks.take(operationId);
         m_operationOutputs.remove(operationId);
+        m_sizes.remove(operationId);
         if (taskId.isEmpty() || !m_taskRuntime)
         {
             return;
         }
         m_taskRuntime->completeExternalTask(
             taskId, true, QJsonObject{{QStringLiteral("outputPath"), outputPath}}, {});
-        if (m_page)
-        {
-            m_page->markTaskFinished(taskId, tr("下载完成：%1").arg(outputPath));
-        }
         emit downloadFinished(outputPath);
     });
     connect(m_playbackCoordinator,
@@ -131,15 +187,12 @@ void DownloadRuntime::setPlaybackCoordinator(PlaybackCoordinator* coordinator)
             [this](quint64 operationId, const MediaCacheError& error) {
         const QString taskId = m_operationTasks.take(operationId);
         m_operationOutputs.remove(operationId);
+        m_sizes.remove(operationId);
         if (taskId.isEmpty() || !m_taskRuntime)
         {
             return;
         }
         m_taskRuntime->completeExternalTask(taskId, false, {}, error.message);
-        if (m_page)
-        {
-            m_page->updateTaskStatus(taskId, tr("下载重试：%1").arg(error.message));
-        }
     });
 }
 
@@ -194,7 +247,9 @@ void DownloadRuntime::setTaskRuntime(UserTaskRuntime* taskRuntime)
         {
             m_operationTasks.remove(operationId);
             m_operationOutputs.remove(operationId);
-            m_resolver->cancelBefore(operationId + 1);
+            m_sizes.remove(operationId);
+            // Older operations can still be resolving in parallel.
+            if (m_operationTasks.isEmpty()) m_resolver->cancelBefore(m_nextOperationId);
             m_playbackCoordinator->cancelMediaExport(operationId);
         }
     });
@@ -202,21 +257,9 @@ void DownloadRuntime::setTaskRuntime(UserTaskRuntime* taskRuntime)
             &UserTaskRuntime::taskChanged,
             this,
             [this](const UserTaskSnapshot& task) {
-        if (task.kind != UserTaskKind::CacheExport || !m_page)
-        {
-            return;
-        }
-        m_page->updateTaskProgress(task.taskId, task.progressCurrent, task.progressTotal);
+        if (task.kind == UserTaskKind::CacheExport) present(task);
     });
-    connect(m_taskRuntime,
-            &UserTaskRuntime::taskFailed,
-            this,
-            [this](const QString& taskId, const QString& message) {
-        if (m_page)
-        {
-            m_page->updateTaskStatus(taskId, tr("下载失败：%1").arg(message));
-        }
-    });
+    for (const auto& task : m_taskRuntime->exports()) present(task);
 }
 
 void DownloadRuntime::setDownloadDirectory(
@@ -226,6 +269,8 @@ void DownloadRuntime::setDownloadDirectory(
     m_downloadDirectory = trimmed.isEmpty()
         ? QString()
         : QDir::cleanPath(trimmed);
+    if (m_page) m_page->setDownloadDirectory(m_downloadDirectory.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) : m_downloadDirectory);
 }
 
 bool DownloadRuntime::enqueue(const HostMediaTrack& track,
@@ -241,6 +286,14 @@ bool DownloadRuntime::enqueue(const HostMediaTrack& track,
         return false;
     }
 
+    const auto key = downloadUrl.toString(QUrl::FullyEncoded) + '\n' + track.requestContextId
+        + '\n' + track.versionTag;
+    if (m_active.contains(key) || m_failed.contains(key))
+    {
+        if (!m_batch) emit presentationRequested();
+        if (m_active.contains(key)) return true;
+        return m_taskRuntime && m_taskRuntime->controlExport(m_failed.value(key),"retry");
+    }
     const QString outputPath =
         uniqueOutputPath(track, downloadUrl);
     if (outputPath.isEmpty())
@@ -269,7 +322,7 @@ bool DownloadRuntime::enqueue(const HostMediaTrack& track,
         m_page->setDownloadDirectory(
             QFileInfo(outputPath).absolutePath());
     }
-    emit presentationRequested();
+    if (!m_batch) emit presentationRequested();
     QJsonObject payload{
         {QStringLiteral("mediaId"), track.mediaId},
         {QStringLiteral("title"), title},
@@ -296,11 +349,7 @@ bool DownloadRuntime::enqueue(const HostMediaTrack& track,
         }
         return false;
     }
-    if (m_page)
-    {
-        m_page->addOrUpdateTask(taskId, title, downloadUrl.toString(), outputPath);
-        m_page->updateTaskStatus(taskId, tr("已加入持久化下载队列"));
-    }
+
     return true;
 }
 
@@ -351,22 +400,25 @@ QString DownloadRuntime::uniqueOutputPath(
         baseName = QStringLiteral("music");
     }
 
-    QString extension =
-        QFileInfo(downloadUrl.path())
-            .suffix()
-            .toLower();
-    if (extension.isEmpty()
-        || extension.size() > 8)
-    {
-        extension = QStringLiteral("mp3");
-    }
+    const auto artist = safeFileName(track.artist);
+    if (!artist.isEmpty()) baseName = artist + " - " + baseName;
+    baseName = baseName.left(150);
+    static const QHash<QString,QString> formats{
+        {"audio/mpeg","mp3"},{"audio/mp3","mp3"},{"audio/flac","flac"},{"audio/x-flac","flac"},
+        {"audio/mp4","m4a"},{"audio/x-m4a","m4a"},{"audio/aac","aac"},{"audio/ogg","ogg"},
+        {"audio/wav","wav"},{"audio/x-wav","wav"},{"audio/wave","wav"},{"audio/opus","opus"},
+        {"audio/x-ms-wma","wma"},{"audio/webm","webm"}};
+    QString extension = formats.value(track.contentType.section(';',0,0).trimmed().toLower());
+    if (extension.isEmpty()) extension = QFileInfo(downloadUrl.path()).suffix().toLower();
+    if (!formats.values().contains(extension)) extension = track.quality.trimmed().toLower();
+    if (!formats.values().contains(extension)) extension = QStringLiteral("mp3");
 
     QDir dir(directory);
     QString path = dir.filePath(
         QStringLiteral("%1.%2")
             .arg(baseName, extension));
     int duplicate = 1;
-    while (QFile::exists(path))
+    while (QFile::exists(path) || m_reserved.contains(path.toCaseFolded()))
     {
         path = dir.filePath(
             QStringLiteral("%1(%2).%3")

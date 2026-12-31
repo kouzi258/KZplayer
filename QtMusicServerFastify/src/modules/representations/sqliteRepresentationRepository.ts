@@ -68,9 +68,13 @@ export class SqliteRepresentationRepository implements RepresentationRepository 
       .run(now, key);
   }
 
-  listArtifacts(): RepresentationArtifact[] {
-    return (this.db().prepare('SELECT * FROM representation_artifacts ORDER BY last_accessed_at DESC')
-      .all() as ArtifactRow[]).map((row) => this.mapArtifact(row));
+  summary() {
+    return this.db().prepare('SELECT count(*) count,coalesce(sum(file_size),0) bytes,coalesce(sum(pinned),0) pinned FROM representation_artifacts')
+      .get() as {count:number; bytes:number; pinned:number};
+  }
+  listArtifacts(limit=-1,offset=0): RepresentationArtifact[] {
+    return (this.db().prepare('SELECT * FROM representation_artifacts ORDER BY last_accessed_at DESC,artifact_key LIMIT ? OFFSET ?')
+      .all(limit,offset) as ArtifactRow[]).map((row) => this.mapArtifact(row));
   }
 
   removeArtifact(key: string): void {

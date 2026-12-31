@@ -33,18 +33,43 @@ Item {
     }
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 20
-        spacing: 14
-        RowLayout {
-            Label {
+        anchors.margins: root.height < 450 ? 12 : 20
+        spacing: root.height < 450 ? 8 : 14
+        Item {
+            id: heading
+            readonly property bool scenic: root.height >= 530 && width >= 270
+            Layout.fillWidth: true
+            Layout.preferredHeight: scenic ? 118 : 48
+            Image {
+                anchors.fill: parent
+                visible: heading.scenic
+                source: !visible ? "" : root.session.dark ? "qrc:/scenes/lake-nocturne.png" : "qrc:/scenes/lake-sunset.png"
+                fillMode: Image.PreserveAspectCrop
+                horizontalAlignment: Image.AlignRight
+                clip: true
+                asynchronous: true
+                sourceSize.width: Math.ceil(width * Screen.devicePixelRatio * 1.5)
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: root.colors.window }
+                        GradientStop { position: 0.28; color: Qt.alpha(root.colors.window, 0.93) }
+                        GradientStop { position: 0.64; color: Qt.alpha(root.colors.window, 0) }
+                    }
+                }
+            }
+            PageHeading {
                 text: root.library.playlistId.length > 0 ? root.library.state.playlistName : "你的音乐"
-                textFormat: Text.PlainText
-                font.pixelSize: 28
-                font.weight: Font.DemiBold
                 elide: Text.ElideRight
-                Layout.fillWidth: true
+                width: heading.scenic ? parent.width * 0.48 : parent.width - refresh.width - 8
+                y: heading.scenic ? 12 : (parent.height - height) / 2
+                color: root.colors.textPrimary
             }
             ActionButton {
+                id: refresh
+                x: heading.scenic ? 0 : parent.width - width
+                y: heading.scenic ? parent.height - height - 8 : 0
                 colors: root.colors
                 text: root.library.playlistId.length > 0 ? "返回曲库" : "刷新"
                 enabled: !root.library.state.busy
@@ -92,7 +117,7 @@ Item {
         ActionButton {
             colors: root.colors
             text: "播放当前列表"
-            visible: root.session.player.supported
+            visible: root.session.player.supported && tracks.count > 0
             enabled: root.library.state.online && tracks.count > 0 && !root.session.account.busy
             Layout.fillWidth: true
             onClicked: { root.session.playVisible(); root.openPlayer() }

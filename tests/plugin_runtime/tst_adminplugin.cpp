@@ -112,6 +112,45 @@ class AdminPluginTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void reviewFollowsIdentityAndStopsWhenSelectionIsLost()
+    {
+        AdminPage page;
+        ServerAdministrationSnapshot snapshot;
+        snapshot.authorized = true;
+        snapshot.serverId = "local";
+        snapshot.capabilities = {"upload-review","devices","device-revoke"};
+        snapshot.uploads = {{"a","editor","first.flac",10,{},"pending_review",{}},
+                            {"b","editor","second.flac",20,{},"pending_review",{}}};
+        snapshot.devices = {{"d1","first",{},false},{"d2","second",{},true}};
+        page.render(snapshot);
+        auto* uploads = page.findChild<QTableWidget*>("adminUploadTable");
+        auto* approve = page.findChild<QPushButton*>("adminUploadApproveButton");
+        QVERIFY(uploads && approve);
+        uploads->setCurrentCell(1,1);
+        snapshot.uploads.move(1,0);
+        page.render(snapshot);
+        QCOMPARE(uploads->currentRow(),0);
+        QVERIFY(approve->isEnabled());
+        snapshot.uploads.removeFirst();
+        page.render(snapshot);
+        QVERIFY(!approve->isEnabled());
+        QVERIFY(!page.requestRejectForCurrent("superseded"));
+        auto* devices = page.findChild<QTableWidget*>("adminDeviceTable");
+        auto* revoke = page.findChild<QPushButton*>("adminRevokeDevice");
+        QVERIFY(devices && revoke);
+        QCOMPARE(devices->editTriggers(),QAbstractItemView::NoEditTriggers);
+        devices->setCurrentCell(1,0);
+        QVERIFY(!revoke->isEnabled());
+        devices->setCurrentCell(0,0);
+        QVERIFY(revoke->isEnabled());
+        devices->clearSelection();
+        QVERIFY(!revoke->isEnabled());
+        uploads->setCurrentCell(0,0);
+        snapshot.serverId = "different";
+        page.render(snapshot);
+        QVERIFY(!approve->isEnabled());
+    }
+
     void administratorCanCreateUserWithoutBootstrapState()
     {
         FakeAdministration service;
@@ -195,6 +234,13 @@ private slots:
         service.value.authorized = true;
         service.publish();
         QVERIFY(page->managementControlsVisible());
+        service.value.serverId = "first";
+        service.publish();
+        service.publish();
+        QCOMPARE(service.statusRequests,1);
+        service.value.serverId = "other";
+        service.publish();
+        QCOMPARE(service.statusRequests,2);
 
         QVERIFY(plugin.stopPlugin());
         service.value.authorized = false;

@@ -10,7 +10,7 @@
 #include <QDir>
 #include <QFontDatabase>
 #include <QLabel>
-#include <QMovie>
+#include <QIcon>
 #include <QProgressBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -32,17 +32,27 @@ private slots:
         QtMusicTheme::applyTheme(*qApp, QtMusicTheme::defaultTheme());
     }
 
-    void keepsGifAndGuiResponsiveDuringInitialization()
+    void smallAndLargeIconsKeepTransparentCorners()
+    {
+        const QIcon icon(QStringLiteral(":/images/QtMusic.ico"));
+        for (int size : {16, 20, 24, 32, 40, 48, 64, 96, 128, 256}) {
+            QVERIFY(icon.availableSizes().contains(QSize(size,size)));
+            const QImage image = icon.pixmap(QSize(size,size),1.).toImage();
+            QCOMPARE(image.size(),QSize(size,size));
+            QCOMPARE(image.pixelColor(0,0).alpha(),0);
+            QCOMPARE(image.pixelColor(size/2,size/2).alpha(),255);
+        }
+    }
+
+    void keepsRecordAndGuiResponsiveDuringInitialization()
     {
         StartupSplash splash;
         splash.setBusyStage(QStringLiteral("正在准备播放组件"),
             QStringLiteral("首次启动需要初始化解码组件，请稍候。"));
         splash.show();
-        auto* movie = splash.findChild<QMovie*>();
-        QVERIFY(movie);
-        QVERIFY(movie->isValid());
-        QVERIFY(movie->frameCount() > 1);
-        QSignalSpy frames(movie, &QMovie::frameChanged);
+        auto* timer = splash.findChild<QTimer*>(QStringLiteral("startupAnimation"));
+        QVERIFY(timer);
+        QSignalSpy frames(timer, &QTimer::timeout);
         int heartbeats = 0;
         QTimer heartbeat;
         heartbeat.setInterval(10);
@@ -64,7 +74,11 @@ private slots:
         QVERIFY(error.isEmpty());
         QVERIFY(ranOnWorker);
         QVERIFY(heartbeats >= 3);
-        QVERIFY(frames.count() >= 2);
+        if (timer->isActive()) QVERIFY(frames.count() >= 2);
+        const auto oldMotion = qApp->property("qtMusicReducedMotion");
+        qApp->setProperty("qtMusicReducedMotion",true);
+        QVERIFY(!timer->isActive());
+        qApp->setProperty("qtMusicReducedMotion",oldMotion);
         auto* progress = splash.findChild<QProgressBar*>(QStringLiteral("startupProgress"));
         QCOMPARE(progress->minimum(), 0);
         QCOMPARE(progress->maximum(), 0);
@@ -113,8 +127,8 @@ private slots:
         QWidget mainWindow;
         splash.complete(&mainWindow);
         QVERIFY(mainWindow.isVisible());
-        QVERIFY(!splash.isVisible());
-        QCOMPARE(splash.findChild<QMovie*>()->state(), QMovie::NotRunning);
+        QTRY_VERIFY(!splash.isVisible());
+        QVERIFY(!splash.findChild<QTimer*>(QStringLiteral("startupAnimation"))->isActive());
         QCOMPARE(splash.findChild<QProgressBar*>()->value(), 100);
     }
 

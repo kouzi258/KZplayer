@@ -42,7 +42,7 @@ export class PlaylistService {
     };
     await this.store.update((data) => {
       data.playlists.push(playlist);
-    });
+    }, 'playlists');
     return playlist;
   }
 
@@ -67,7 +67,7 @@ export class PlaylistService {
       if (input.sortOrder !== undefined) playlist.sortOrder = input.sortOrder;
       playlist.updatedAt = nowIso();
       result = playlist;
-    });
+    }, 'playlists');
     return result!;
   }
 
@@ -75,11 +75,11 @@ export class PlaylistService {
     await this.store.update((data) => {
       data.playlists = data.playlists.filter((playlist) => playlist.playlistId !== playlistId);
       data.playlistSongs = data.playlistSongs.filter((song) => song.playlistId !== playlistId);
-    });
+    }, 'playlists');
   }
 
   async songs(playlistId: string): Promise<CatalogTrack[]> {
-    const data = await this.store.read();
+    const data = await this.store.read('playlists');
     const playlistExists = data.playlists.some((playlist) => playlist.playlistId === playlistId);
     if (!playlistExists) throw new Error('playlist not found');
     const ids = data.playlistSongs
@@ -102,7 +102,7 @@ export class PlaylistService {
         .reduce((max, item) => Math.max(max, item.position), -1) + 1;
       data.playlistSongs.push({ playlistId, musicId, position: nextPosition, createdAt: nowIso() });
       playlist.updatedAt = nowIso();
-    });
+    }, 'playlists');
   }
 
   async removeSong(playlistId: string, musicId: string): Promise<void> {
@@ -112,7 +112,7 @@ export class PlaylistService {
       );
       const playlist = data.playlists.find((item) => item.playlistId === playlistId);
       if (playlist) playlist.updatedAt = nowIso();
-    });
+    }, 'playlists');
   }
 
   playlistPayload(playlist: PlaylistRecord, songCount = 0): Record<string, unknown> {

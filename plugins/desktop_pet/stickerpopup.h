@@ -1,10 +1,11 @@
 #pragma once
+#include "petanimation.h"
 #include <QElapsedTimer>
 #include <QPixmap>
 #include <QTimer>
 #include <QWidget>
 
-/// A short-lived, click-through portrait that pops up above the pet.
+/// A short-lived, click-through portrait that pops up beside the pet.
 ///
 /// A separate top-level window rather than a child of the pet window. The pet
 /// window is only `petSize + 80` wide, so a sticker big enough to read a face in
@@ -18,7 +19,8 @@ class StickerPopup final : public QWidget
 {
     Q_OBJECT
 public:
-    explicit StickerPopup(QWidget* parent = nullptr);
+    enum class Placement { Desktop, Inline };
+    explicit StickerPopup(QWidget* parent = nullptr, Placement placement = Placement::Desktop);
 
     /// Pop in, settle, hold, fade out. Kept as named constants so a test can
     /// walk the whole curve without waiting for wall-clock animation.
@@ -35,6 +37,8 @@ public:
     /// its bottom edge at `anchor.y()`. The position is clamped to the available
     /// desktop so a pet parked in a corner still shows the whole sticker.
     void showSticker(const QPixmap& art, int side, const QPoint& anchor);
+    bool showExpression(DesktopPet::Sticker sticker, int side, const QPoint& anchor);
+    void moveToAnchor(const QPoint& anchor, int side);
     void hideSticker();
     bool active() const { return m_visible; }
     /// Scale and opacity of the pop-in / hold / fade curve. Exposed rather than
@@ -49,8 +53,12 @@ private:
     void tick();
 
     QPixmap m_art;
+    const Placement m_placement;
+    QPixmap m_bubble;
+    bool m_pointsLeft = true;
     QTimer m_timer;
     QElapsedTimer m_clock;
     double m_elapsed = 0.0;
     bool m_visible = false;
+    bool m_reducedMotion = false;
 };

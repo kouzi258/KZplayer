@@ -1,6 +1,9 @@
 #include "widgets/pageinsets.h"
+#include "widgets/recordsleeve.h"
+#include "widgets/libraryart.h"
 #include "commonpage.h"
 
+#include "widgets/librarytrackview.h"
 #include "listitembox.h"
 #include "themediconbutton.h"
 #include "themeruntime.h"
@@ -14,24 +17,83 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
-#include <QMessageBox>
+#include "widgets/musicfeedback.h"
+#include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QListWidget>
+#include <utility>
 #include <QPushButton>
 #include <QSizePolicy>
+#include <QStyle>
 #include <QVBoxLayout>
 #include <QVariant>
 #include <QResizeEvent>
 
+namespace {
+class LibraryBanner final : public QFrame
+{
+public:
+    using QFrame::QFrame;
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        // A transparent QFrame can have a black Window brush even with a light theme.
+        const QColor paper(ThemeRuntime::instance().token(QStringLiteral("color.windowBg"),
+                                                          QStringLiteral("#fbfaf7")).toString());
+        const QString scene = ThemeRuntime::instance().token(QStringLiteral("scene.image")).toString();
+        const QString path = LibraryArt::image(paper, scene);
+        // Limit the crop on ultra-wide windows so the boat stays in frame.
+        const int artWidth = qMin(width(), qRound(height() * 4.8));
+        const QSize pixels = QSize(artWidth, height()) * devicePixelRatioF();
+        if (pixels.isEmpty()) return;
+        if (pixels != m_art.size() || path != m_path) {
+            m_path = path;
+            QPixmap source(path);
+            if (source.isNull() && !scene.isEmpty()) source.load(LibraryArt::image(paper, {}));
+            const auto scaled = source.scaled(pixels, Qt::KeepAspectRatioByExpanding,
+                                              Qt::SmoothTransformation);
+            m_art = scaled.copy(scaled.width() - pixels.width(),
+                                (scaled.height() - pixels.height()) / 2,
+                                pixels.width(), pixels.height());
+        }
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(rect()), 16, 16);
+        painter.setClipPath(shape);
+        const QColor base = !scene.isEmpty() ? paper
+            : paper.lightness() < 135 ? QColor("#102b40") : QColor("#f8ebd7");
+        painter.fillRect(rect(), base);
+        const int left = width() - artWidth;
+        painter.drawPixmap(QRect(left, 0, artWidth, height()), m_art);
+        const int end = qMax(left + artWidth / 2, qMin(440, width() * 2 / 3));
+        QLinearGradient veil(left, 0, end, 0);
+        veil.setColorAt(0, base);
+        QColor tint = base;
+        tint.setAlpha(220);
+        veil.setColorAt(0.45, tint);
+        tint.setAlpha(0);
+        veil.setColorAt(1, tint);
+        painter.fillRect(rect(), veil);
+    }
+
+private:
+    QPixmap m_art;
+    QString m_path;
+};
+
+}
+
 CommonPage::CommonPage(QWidget* parent)
     : ThemeAwareWidget(parent)
     , m_titleLabel(new QLabel(this))
-    , m_coverLabel(new QLabel(this))
+    , m_coverLabel(new RecordSleeve(this))
     , m_playAllButton(new ThemedIconButton(this))
     , m_extractAudioButton(new QPushButton(QStringLiteral("提取音频"), this))
-    , m_musicListWidget(new QListWidget(this))
+    , m_musicListWidget(new LibraryTrackView(this))
     , m_favoriteFilter(new QComboBox(this))
     , pageType(LOCAL_PAGE)
 {
@@ -43,11 +105,9 @@ CommonPage::CommonPage(QWidget* parent)
     m_titleLabel->setProperty("textRole", QStringLiteral("title"));
     m_titleLabel->setText(QStringLiteral("音乐"));
     m_coverLabel->setObjectName(QStringLiteral("libraryPageCover"));
-    m_coverLabel->setFixedSize(104, 104);
+    m_coverLabel->setFixedSize(146, 116);
     m_coverLabel->setAlignment(Qt::AlignCenter);
-    m_coverLabel->setText(QStringLiteral("封面"));
-    m_coverLabel->setProperty("surfaceRole", QStringLiteral("elevated"));
-    m_coverLabel->setAutoFillBackground(true);
+    m_coverLabel->setAccessibleName(tr("唱片封套"));
     ThemeRuntime::instance().registerWidget(this);
     ThemeRuntime::instance().registerWidget(m_coverLabel);
 
@@ -67,34 +127,52 @@ CommonPage::CommonPage(QWidget* parent)
     m_favoriteFilter->addItem(QStringLiteral("服务器来源"));
     m_favoriteFilter->setVisible(false);
 
-    auto* pageHeader = new QFrame(this);
+    auto* pageHeader = new LibraryBanner(this);
+    m_header = pageHeader;
     pageHeader->setObjectName(QStringLiteral("libraryPageHeader"));
-    pageHeader->setProperty("pageHeader", true);
     auto* actionLayout = new QHBoxLayout(pageHeader);
-    actionLayout->setContentsMargins(0, 0, 0, 16);
-    actionLayout->setSpacing(24);
-    m_coverLabel->hide();
-    actionLayout->addWidget(m_coverLabel);
+    actionLayout->setContentsMargins(30, 18, 20, 18);
+    actionLayout->setSpacing(18);
     auto* titleLayout = new QVBoxLayout;
-    titleLayout->setSpacing(14);
-    auto* eyebrow = new QLabel(tr("你的音乐收藏"), this);
-    eyebrow->setProperty("textRole", QStringLiteral("eyebrow"));
-    titleLayout->addWidget(eyebrow);
+    titleLayout->setSpacing(6);
+    titleLayout->addStretch();
     titleLayout->addWidget(m_titleLabel);
+    m_trackCount = new QLabel(tr("0 首歌曲"), this);
+    m_trackCount->setObjectName("libraryTrackCount");
+    m_trackCount->setProperty("textRole", QStringLiteral("secondary"));
+    titleLayout->addWidget(m_trackCount);
+    titleLayout->addSpacing(10);
     auto* buttonLayout = new QHBoxLayout;
+    buttonLayout->setSpacing(10);
+    m_importButton = new QPushButton(tr("导入音乐"), pageHeader);
+    m_importButton->setObjectName("libraryImport");
+    m_importButton->setCursor(Qt::PointingHandCursor);
+    m_importButton->setMinimumHeight(36);
+    m_playAllButton->setCursor(Qt::PointingHandCursor);
+    m_extractAudioButton->setToolTip(tr("从视频文件提取音频"));
+    connect(m_importButton, &QPushButton::clicked, this, &CommonPage::importRequested);
     buttonLayout->addWidget(m_playAllButton);
-    buttonLayout->addWidget(m_extractAudioButton);
+    buttonLayout->addWidget(m_importButton);
     buttonLayout->addWidget(m_favoriteFilter);
+    buttonLayout->addWidget(m_extractAudioButton);
     buttonLayout->addStretch(1);
     titleLayout->addLayout(buttonLayout);
-    titleLayout->addStretch(1);
+    titleLayout->addStretch();
+    actionLayout->addWidget(m_coverLabel, 0, Qt::AlignVCenter);
     actionLayout->addLayout(titleLayout, 1);
 
     auto* columnHeaderFrame = new QFrame(this);
+    m_columns = columnHeaderFrame;
     columnHeaderFrame->setObjectName(QStringLiteral("libraryColumnHeader"));
     auto* columnHeader = new QHBoxLayout(columnHeaderFrame);
     columnHeader->setContentsMargins(16, 0, 12, 0);
     columnHeader->setSpacing(8);
+    auto* numberHeader = new QLabel(QStringLiteral("#"));
+    m_numberHeader = numberHeader;
+    numberHeader->setFixedWidth(32);
+    numberHeader->setProperty("columnHeader", true);
+    numberHeader->setAlignment(Qt::AlignCenter);
+    columnHeader->addWidget(numberHeader);
     auto* nameHeader = new QLabel(QStringLiteral("歌曲"));
     auto* artistHeader = new QLabel(QStringLiteral("歌手"));
     auto* albumHeader = new QLabel(QStringLiteral("专辑"));
@@ -108,17 +186,15 @@ CommonPage::CommonPage(QWidget* parent)
     columnHeader->addWidget(nameHeader, 3);
     columnHeader->addWidget(artistHeader, 2);
     columnHeader->addWidget(albumHeader, 2);
+    auto* duration = new QLabel(tr("时长"));
+    duration->setFixedWidth(58);
+    duration->setAlignment(Qt::AlignCenter);
+    duration->setProperty("columnHeader", true);
+    columnHeader->addWidget(duration);
     auto* actionsHeader = new QWidget;
     actionsHeader->setFixedWidth(148);
     columnHeader->addWidget(actionsHeader);
 
-    m_musicListWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_musicListWidget->setObjectName(QStringLiteral("libraryMusicList"));
-    m_musicListWidget->setFrameShape(QFrame::NoFrame);
-    m_musicListWidget->setAlternatingRowColors(false);
-    m_musicListWidget->setSpacing(0);
-    m_musicListWidget->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    m_musicListWidget->setResizeMode(QListView::Adjust);
     m_musicListWidget->viewport()->installEventFilter(this);
 
     auto* listPanel = new QFrame(this);
@@ -127,23 +203,30 @@ CommonPage::CommonPage(QWidget* parent)
     listPanelLayout->setContentsMargins(0, 0, 0, 0);
     listPanelLayout->setSpacing(0);
     listPanelLayout->addWidget(columnHeaderFrame);
-    m_emptyState = new QLabel(tr("把喜欢的音乐，留在这里\n\n导入音乐，或从音乐馆开始聆听。"), listPanel);
+    m_emptyPanel = new QWidget(listPanel);
+    auto* emptyLayout = new QVBoxLayout(m_emptyPanel);
+    emptyLayout->setContentsMargins(0, 0, 0, 0);
+    emptyLayout->setSpacing(18);
+    auto* sleeve = RecordSleeve::createPlaceholder(m_emptyPanel);
+    emptyLayout->addStretch();
+    emptyLayout->addWidget(sleeve, 0, Qt::AlignHCenter);
+    m_emptyState = new QLabel(m_emptyPanel);
     m_emptyState->setObjectName(QStringLiteral("libraryEmptyState"));
     m_emptyState->setProperty("textRole", QStringLiteral("secondary"));
     m_emptyState->setAlignment(Qt::AlignCenter);
     m_emptyState->setWordWrap(true);
-    m_emptyState->setMinimumHeight(100);
-    listPanelLayout->addWidget(m_emptyState, 1);
+    emptyLayout->addWidget(m_emptyState);
+    emptyLayout->addStretch();
+    listPanelLayout->addWidget(m_emptyPanel, 1);
     m_musicListWidget->hide();
     listPanelLayout->addWidget(m_musicListWidget, 1);
 
     auto* rootLayout = new QVBoxLayout(this);
     rootLayout->setContentsMargins(28, 24, 28, 24);
     PageInsets::apply(this);
-    rootLayout->setSpacing(0);
     rootLayout->addWidget(pageHeader);
-    rootLayout->addSpacing(16);
     rootLayout->addWidget(listPanel, 1);
+    updateLibraryHeader();
 
     connect(m_playAllButton, &QPushButton::clicked, this, [this]() {
         emit playAll(pageType);
@@ -154,13 +237,13 @@ CommonPage::CommonPage(QWidget* parent)
             this,
             &CommonPage::on_extractAudioBtn_clicked);
 
-    connect(m_musicListWidget, &QListWidget::doubleClicked, this, [this](const QModelIndex& index) {
+    connect(m_musicListWidget, &QListView::doubleClicked, this, [this](const QModelIndex& index) {
         emit playMusicByIndex(this, index.row());
     });
     connect(m_favoriteFilter, &QComboBox::currentIndexChanged,
             this, [this]() {
         if (pageType == LIKE_PAGE)
-            reFresh(m_currentMusicList);
+            reFresh(m_favorites);
     });
 }
 
@@ -169,9 +252,9 @@ CommonPage::~CommonPage() = default;
 void CommonPage::resizeEvent(QResizeEvent* event)
 {
     ThemeAwareWidget::resizeEvent(event);
-    const bool compact = width() < 760;
     m_albumHeader->setVisible(m_musicListWidget->viewport()->width() >= 620);
-    m_coverLabel->setFixedSize(compact ? 80 : 104, compact ? 80 : 104);
+    m_header->setFixedHeight(qBound(156, height() / 3, 224));
+    updateCoverVisibility();
 }
 
 bool CommonPage::eventFilter(QObject* watched, QEvent* event)
@@ -186,164 +269,115 @@ void CommonPage::setMusicListType(PageType pageType)
     this->pageType = pageType;
     m_extractAudioButton->setVisible(pageType != ONLINE_PAGE);
     m_favoriteFilter->setVisible(pageType == LIKE_PAGE);
+    updateLibraryHeader();
+}
+
+void CommonPage::updateLibraryHeader()
+{
+    const int count = m_musicListWidget->count();
+    m_numberHeader->setFixedWidth(ListItemBox::numberColumnWidth(count));
+    const bool local = pageType == LOCAL_PAGE;
+    updateCoverVisibility();
+    m_importButton->setVisible(local);
+    if (m_importButton->property("primary").toBool() != (count == 0)) {
+        m_importButton->setProperty("primary", count == 0);
+        m_importButton->style()->unpolish(m_importButton);
+        m_importButton->style()->polish(m_importButton);
+    }
+    m_playAllButton->setVisible(count > 0);
+    m_playAllButton->setEnabled(count > 0);
+    m_trackCount->setText(tr("%1 首歌曲").arg(count));
+    m_columns->setVisible(count > 0);
+    m_emptyPanel->setVisible(count == 0);
+    m_musicListWidget->setVisible(count > 0);
+    if (!count) {
+        if (local)
+            m_emptyState->setText(tr("将音乐文件或文件夹拖到这里\n也可以点击上方的“导入音乐”选择文件"));
+        else if (pageType == LIKE_PAGE)
+            m_emptyState->setText(m_favoriteFilter->currentIndex() == 0
+                ? tr("还没有收藏歌曲\n点击歌曲旁的爱心，就能在这里找到它")
+                : tr("此来源下暂无收藏，试试切换到“全部”"));
+        else if (pageType == HISTORY_PAGE)
+            m_emptyState->setText(tr("播放过的歌曲会出现在这里"));
+        else
+            m_emptyState->setText(tr("暂无歌曲"));
+    }
 }
 
 void CommonPage::setCommonPageUI(const QString &text, const QString &imagePath)
 {
     m_titleLabel->setText(text);
-    m_coverLabel->setPixmap(QPixmap(imagePath));
-    m_coverLabel->setScaledContents(true);
+    setMusicImage(imagePath.isEmpty() ? QPixmap() : QPixmap(imagePath));
 }
 
-void CommonPage::addMusicToMusicPage(MusicList &musicList)
+void CommonPage::reFresh(const MusicList& musicList)
 {
-    musicOfPage.clear();
+    const int filter = m_favoriteFilter->currentIndex();
+    if (pageType == LIKE_PAGE && &musicList != &m_favorites)
+        m_favorites = musicList;
 
-    for (const auto& music : musicList)
-    {
-        switch (pageType)
-        {
+    QVector<Music> tracks;
+    tracks.reserve(musicList.size());
+    for (const auto& song : musicList) {
+        switch (pageType) {
         case LIKE_PAGE:
-            if (music.getIsLike()
-                && (m_favoriteFilter->currentIndex() == 0
-                    || (m_favoriteFilter->currentIndex() == 1 && music.hasLocalSource())
-                    || (m_favoriteFilter->currentIndex() == 2 && music.hasServerSource())))
-            {
-                musicOfPage.push_back(music.getMusicId());
-            }
+            if (!song.getIsLike() || (filter == 1 && !song.hasLocalSource())
+                || (filter == 2 && !song.hasServerSource()))
+                continue;
             break;
         case LOCAL_PAGE:
-            if (music.getMusicUrl().isLocalFile())
-            {
-                musicOfPage.push_back(music.getMusicId());
-            }
+            if (!song.getMusicUrl().isLocalFile()) continue;
             break;
         case HISTORY_PAGE:
-            if (music.getIsHistory())
-            {
-                musicOfPage.push_back(music.getMusicId());
-            }
+            if (!song.getIsHistory()) continue;
             break;
         case ONLINE_PAGE:
-            musicOfPage.push_back(music.getMusicId());
-            break;
-        default:
-            qDebug() << "Unsupported page type";
             break;
         }
+        tracks.append(song);
     }
+    m_musicListWidget->setTracks(std::move(tracks), pageType, m_mvAssets);
+    updateLibraryHeader();
 }
 
-void CommonPage::reFresh(MusicList &musicList)
+void CommonPage::updateFavorite(const QString& musicId, bool liked)
 {
-    if (&musicList != &m_currentMusicList)
-        m_currentMusicList = musicList;
-    m_musicListWidget->clear();
-    addMusicToMusicPage(m_currentMusicList);
-
-    for (const auto& musicId : musicOfPage)
-    {
-        auto it = m_currentMusicList.findMusicByMusicId(musicId);
-        if (it == m_currentMusicList.end())
-        {
-            continue;
-        }
-
-        auto* listItemBox = new ListItemBox(this);
-        listItemBox->setMusicName(it->getMusicName());
-        listItemBox->setMusicSinger(it->getMusicSinger());
-        listItemBox->setMusicAlbum(it->getMusicAlbum());
-        listItemBox->setLikeMusic(it->getIsLike());
-        if (pageType == LIKE_PAGE)
-        {
-            listItemBox->setFavoritePresentation(
-                it->getIsLike(), it->hasLocalSource(), it->hasServerSource(),
-                it->isDownloadComplete(), it->getFavoriteSyncState());
-        }
-
-        const QString itemMusicId = it->getMusicId();
-        listItemBox->setShowMvButton(m_mvAssets.contains(itemMusicId));
-        connect(listItemBox, &ListItemBox::mvRequested, this, [this, itemMusicId] { emit mvRequested(itemMusicId); });
-        const QUrl itemDownloadUrl = QUrl(it->getDownloadUrl());
-
-        if (pageType == ONLINE_PAGE)
-        {
-            listItemBox->setShowDownloadBtn(true);
-            listItemBox->setShowLogoLabel(false);
-            listItemBox->setShowExtractAudioBtn(false);
-            listItemBox->setDownloadUrl(itemDownloadUrl);
-        }
-        else if (pageType == HISTORY_PAGE)
-        {
-            listItemBox->setShowLogoLabel(true);
-            listItemBox->setSourceTag(!it->getMusicUrl().isLocalFile());
-        }
-        else
-        {
-            listItemBox->setShowLogoLabel(false);
-        }
-
-        auto* item = new QListWidgetItem(m_musicListWidget);
-        item->setSizeHint(QSize(0, listItemBox->sizeHint().height()));
-        m_musicListWidget->setItemWidget(item, listItemBox);
-
-        connect(listItemBox, &ListItemBox::setIsLike, this, [this, itemMusicId](bool isLike) {
-            emit updataLikeMusic(isLike, itemMusicId);
-        });
-
-        connect(listItemBox, &ListItemBox::addToPlaylistRequested, this, [this, itemMusicId]() {
-            emit addToPlaylistRequested(itemMusicId);
-        });
-        connect(listItemBox, &ListItemBox::keepFavoriteOnDeviceRequested,
-                this, [this, itemMusicId]() {
-            emit keepFavoriteOnDeviceRequested(itemMusicId);
-        });
-        connect(listItemBox, &ListItemBox::hideFavoriteOnDeviceRequested,
-                this, [this, itemMusicId]() {
-            emit hideFavoriteOnDeviceRequested(itemMusicId);
-        });
-
-        if (pageType == ONLINE_PAGE)
-        {
-            connect(listItemBox, &ListItemBox::downloadRequested, this, [this, itemMusicId](const QUrl& url) {
-                emit downloadRequested(url, itemMusicId);
-            });
+    if (pageType == LIKE_PAGE) {
+        if (!m_favorites.setLiked(musicId, liked)) return;
+        if (liked) {
+            reFresh(m_favorites);
+            return;
         }
     }
+    m_musicListWidget->updateFavorite(musicId, liked);
+    if (pageType == LIKE_PAGE) updateLibraryHeader();
+}
 
-    const bool empty = m_musicListWidget->count() == 0;
-    m_emptyState->setVisible(empty);
-    m_musicListWidget->setVisible(!empty);
-    m_playAllButton->setEnabled(!empty);
-    update();
+void CommonPage::setFavoritePending(const QString& musicId, bool pending)
+{
+    m_musicListWidget->setFavoritePending(musicId, pending);
 }
 
 MusicList CommonPage::visibleMusicList()
 {
-    MusicList result;
-    for (const QString& musicId : musicOfPage)
-    {
-        auto music = m_currentMusicList.findMusicByMusicId(musicId);
-        if (music != m_currentMusicList.end()) result.append(*music);
-    }
-    return result;
+    return m_musicListWidget->visibleTracks();
 }
 
 void CommonPage::setMusicImage(QPixmap pixmap)
 {
     m_coverLabel->setPixmap(pixmap);
-    m_coverLabel->setScaledContents(true);
+    updateCoverVisibility();
+}
+
+void CommonPage::updateCoverVisibility()
+{
+    m_coverLabel->setVisible(pageType != LOCAL_PAGE && width() >= 920
+                             && m_musicListWidget->count() > 0 && !m_coverLabel->pixmap().isNull());
 }
 
 QString CommonPage::getMusicIdByIndex(int index)
 {
-    if (index < 0 || index >= musicOfPage.size())
-    {
-        qDebug() << "No music at index" << index;
-        return QString();
-    }
-
-    return musicOfPage[index];
+    return m_musicListWidget->musicIdAt(index);
 }
 
 void CommonPage::on_extractAudioBtn_clicked()
@@ -361,7 +395,7 @@ void CommonPage::on_extractAudioBtn_clicked()
     QDir targetMusicDir(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("musics")));
     if (!targetMusicDir.exists() && !targetMusicDir.mkpath(QStringLiteral(".")))
     {
-        QMessageBox::warning(this,
+        MusicFeedback::warning(this,
                              QStringLiteral("提取失败"),
                              QStringLiteral("无法创建音乐目录：%1").arg(targetMusicDir.absolutePath()));
         return;
@@ -394,7 +428,7 @@ void CommonPage::on_extractAudioBtn_clicked()
 
         m_extractAudioButton->setEnabled(true);
         process->setProperty("startFailed", true);
-        QMessageBox::warning(this,
+        MusicFeedback::warning(this,
                              QStringLiteral("提取失败"),
                              QStringLiteral("无法启动 ffmpeg，请确认 ffmpeg 已安装并在 PATH 中。"));
         process->deleteLater();
@@ -415,14 +449,12 @@ void CommonPage::on_extractAudioBtn_clicked()
         if (ok)
         {
             emit localAudioExtracted(extractedAudioPath);
-            QMessageBox::information(this,
-                                     QStringLiteral("提取成功"),
-                                     QStringLiteral("音频已提取并保存到：%1").arg(extractedAudioPath));
+            MusicFeedback::notify(this, tr("音频已提取"), QDir::toNativeSeparators(extractedAudioPath));
         }
         else
         {
             const QString errorText = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
-            QMessageBox::warning(this,
+            MusicFeedback::warning(this,
                                  QStringLiteral("提取失败"),
                                  errorText.isEmpty()
                                      ? QStringLiteral("音频提取失败，请检查 ffmpeg 是否支持该视频格式。")

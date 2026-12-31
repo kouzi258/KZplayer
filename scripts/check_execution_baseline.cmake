@@ -15,6 +15,9 @@ function(assert_tree_no_match relative_root pattern)
                OUTPUT_VARIABLE search_root)
     file(GLOB_RECURSE candidate_files LIST_DIRECTORIES false
          "${search_root}/*")
+    # These are binary art / archives. Do not copy animation data into CMake
+    # strings for a source-code check. Keep unknown file types in scope.
+    list(FILTER candidate_files EXCLUDE REGEX "[.](png|apng|gif|webp|jpe?g|ico|7z|zip|mp4|woff2?|ttf)$")
     foreach(candidate IN LISTS candidate_files)
         file(READ "${candidate}" contents)
         if(contents MATCHES "${pattern}")
@@ -93,10 +96,23 @@ assert_plugin_default(
     "plugins/admin/adminplugin.json"
     "qt_music.admin" ON)
 
-file(GLOB_RECURSE production_cpp LIST_DIRECTORIES false
-     "${project_root}/*.cpp")
-list(FILTER production_cpp EXCLUDE REGEX
-     "[/\\](build|tests|VLC|Thired-party|QtMusicServerFastify|\\.git)[/\\]")
+# Prune the top-level output / SDK trees before recursion. In development
+# these can contain hundreds of thousands of generated files.
+file(GLOB root_entries RELATIVE "${project_root}" "${project_root}/*")
+file(GLOB lifecycle_sources LIST_DIRECTORIES false
+     "${project_root}/*.cpp" "${project_root}/*.h")
+foreach(entry IN LISTS root_entries)
+    if(IS_DIRECTORY "${project_root}/${entry}" AND
+       NOT entry MATCHES "^(build|output|tests|VLC|Thired-party|QtMusicServerFastify|[.]git)$")
+        file(GLOB_RECURSE sources LIST_DIRECTORIES false
+             "${project_root}/${entry}/*.cpp" "${project_root}/${entry}/*.h")
+        list(APPEND lifecycle_sources ${sources})
+    endif()
+endforeach()
+list(FILTER lifecycle_sources EXCLUDE REGEX "/(build|tests|VLC|Thired-party|QtMusicServerFastify|[.]git)/")
+list(SORT lifecycle_sources)
+set(production_cpp ${lifecycle_sources})
+list(FILTER production_cpp INCLUDE REGEX "[.]cpp$")
 
 set(playback_coordinator_constructions 0)
 set(media_cache_gateway_constructions 0)
@@ -152,7 +168,7 @@ if(NOT media_cache_gateway_constructions EQUAL 2
 endif()
 
 set(allowed_legacy_ddl_files
-    "library_core/librarycore.cpp"
+    "library_core/libraryschema.cpp"
     "library_core/musicplaylistcommands.cpp"
     "media_cache/cacheindex.cpp"
     "music_assistant/chathistorystore.cpp"
@@ -342,9 +358,6 @@ if(NOT manager_header MATCHES "resolvedCapabilities"
    OR NOT manager_header MATCHES "pluginDiagnosticsChanged")
     message(FATAL_ERROR "Plugin manager lifecycle diagnostics are incomplete")
 endif()
-file(GLOB_RECURSE lifecycle_sources "${project_root}/*.cpp" "${project_root}/*.h")
-list(FILTER lifecycle_sources EXCLUDE REGEX
-     "[/\\](build|tests|VLC|Thired-party|QtMusicServerFastify|\\.git)[/\\]")
 file(GLOB_RECURSE plugin_sources "${project_root}/plugins/*.cpp" "${project_root}/plugins/*.h")
 set(supervisor_owners 0)
 foreach(source IN LISTS lifecycle_sources)

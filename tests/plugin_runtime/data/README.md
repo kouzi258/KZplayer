@@ -1,5 +1,11 @@
 # Rock onset fixtures
 
+The four `.csv.z` files use Qt's `qCompress` format. Each file starts with
+a four-byte big-endian uncompressed length followed by a zlib stream.
+The tests read one file at a time with `qUncompress` and `QBuffer` without
+writing an extracted copy. To inspect the text with Python, use
+`zlib.decompress(path.read_bytes()[4:]).decode("utf-8")`.
+
 These CSV files contain only RMS and 32 linear FFT magnitude measurements (no audio).
 They were exported with AudioFrameAnalyzer from local 48 kHz stereo PCM on 2026-09-23:
 
@@ -14,7 +20,7 @@ Live VLC tests additionally cover real callback cadence and frame timestamps.
 
 ## Dancin beat alignment
 
-`dancin-beats.csv` contains 56–76 s of Aaron Smith/Luvli's Dancin, decoded
+`dancin-beats.csv.z` contains 56–76 s of Aaron Smith/Luvli's Dancin, decoded
 from the local MP3 to 48 kHz stereo PCM. It uses the same 1024-point production
 FFT and 33.33 ms hop. The first eight seconds include acquisition and a drum break.
 

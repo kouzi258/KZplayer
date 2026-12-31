@@ -13,7 +13,8 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QList>
-#include <QSaveFile>
+#include <QTemporaryFile>
+#include "../task_core/transferlimits.h"
 #include <QTimer>
 
 #include <algorithm>
@@ -22,7 +23,7 @@
 namespace
 {
 constexpr qsizetype kMaximumActiveFetches = 3;
-constexpr qsizetype kMaximumPrefetchFetches = 1;
+
 
 int priorityValue(CacheRequestPriority priority)
 {
@@ -1033,8 +1034,8 @@ void MediaCacheWorker::finalizeExport(quint64 requestId)
                 ? QStringLiteral("缓存分片尚未完整下载。") : storageError));
         return;
     }
-    auto output = std::make_shared<QSaveFile>(state.destinationPath);
-    if (!output->open(QIODevice::WriteOnly))
+    auto output = std::make_shared<QTemporaryFile>(state.destinationPath + QStringLiteral(".XXXXXX.part"));
+    if (!output->open())
     {
         m_offlineCacheKeys.remove(state.cacheKey);
         updateJanitorProtection();
@@ -1074,13 +1075,15 @@ void MediaCacheWorker::continueExport(quint64 requestId)
         QTimer::singleShot(0, this, [this, requestId]() { continueExport(requestId); });
         return;
     }
-    if (found->writtenBytes != found->expectedBytes || !found->output->commit())
+    if (found->writtenBytes != found->expectedBytes || !found->output->flush()
+        || !found->output->rename(found->destinationPath))
     {
         failExportAssembly(requestId, error(MediaCacheErrorCode::CacheUnavailable,
             found->output->errorString().isEmpty() ? QStringLiteral("下载文件长度不一致。")
                                                  : found->output->errorString(), false));
         return;
     }
+    found->output->setAutoRemove(false);
     const ExportAssembly state = m_assemblies.take(requestId);
     m_offlineCacheKeys.remove(state.cacheKey);
     updateJanitorProtection();
@@ -1092,7 +1095,7 @@ void MediaCacheWorker::failExportAssembly(quint64 requestId, const MediaCacheErr
 {
     const auto assembly = m_assemblies.take(requestId);
     if (!assembly.output) return;
-    assembly.output->cancelWriting();
+    assembly.output->close();
     m_offlineCacheKeys.remove(assembly.cacheKey);
     updateJanitorProtection();
     emit requestFailed(requestId, failure);
@@ -1187,6 +1190,19 @@ void MediaCacheWorker::pumpFetchQueue()
             }
         }
 
+        // Leave a slot for foreground playback. Pace background range starts
+        // instead of sleeping on the shared playback/cache event loop.
+        const int limit = TransferLimits::downloadKiB.load();
+        const qint64 delay = limit && m_backgroundClock.isValid()
+            ? m_backgroundDelayMs - m_backgroundClock.elapsed() : 0;
+        if (delay > 0 && !m_wakePending && !m_pendingGroups.isEmpty())
+        {
+            m_wakePending = true;
+            QTimer::singleShot(int(qMin<qint64>(delay, 500)), this, [this]() {
+                m_wakePending = false;
+                pumpFetchQueue();
+            });
+        }
         qsizetype selectedPosition = -1;
         int selectedPriority = -1;
         for (qsizetype position = 0;
@@ -1202,8 +1218,7 @@ void MediaCacheWorker::pumpFetchQueue()
             }
             if (group->priority
                     == CacheRequestPriority::Prefetch
-                && activePrefetches
-                       >= kMaximumPrefetchFetches)
+                && (delay > 0 || activePrefetches >= qBound(1, TransferLimits::downloadSlots.load(), 2)))
             {
                 continue;
             }
@@ -1235,6 +1250,11 @@ void MediaCacheWorker::pumpFetchQueue()
 
         const CacheMediaSource source =
             m_sources.value(group->cacheKey);
+        if (group->priority == CacheRequestPriority::Prefetch && limit > 0)
+        {
+            m_backgroundClock.start();
+            m_backgroundDelayMs = group->range.length() * 1000 / (limit * 1024LL);
+        }
         group->active = true;
         group->transferClock.start();
         m_activeGroups.insert(fetchId);

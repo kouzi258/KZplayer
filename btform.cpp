@@ -1,16 +1,18 @@
 #include "btform.h"
 
 #include "duotoneiconrenderer.h"
+#include "widgets/homebuttonmotion.h"
+#include "widgets/navigationindicator.h"
+#include "widgets/uimotion.h"
 
 #include <QEasingCurve>
 #include <QEnterEvent>
-#include <QLinearGradient>
+#include <QFocusEvent>
+#include <QHideEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPropertyAnimation>
-#include <QApplication>
 #include <QKeyEvent>
-#include <QStyle>
 
 namespace
 {
@@ -26,6 +28,7 @@ QColor mixedColor(const QColor& from, const QColor& to, qreal progress)
 
 BtForm::BtForm(QWidget* parent)
     : ThemeAwareWidget(parent)
+    , m_motion(new HomeButtonMotion(this))
     , m_hoverAnimation(new QPropertyAnimation(this,
                                                "hoverProgress",
                                                this))
@@ -51,6 +54,7 @@ void BtForm::setIconAndText(const QString& iconPath,
 {
     m_iconStem = DuotoneIconRenderer::stemFromLegacyPath(iconPath);
     m_icon = QIcon(iconPath);
+    m_hasReactionIcons = false;
     m_text = text;
     m_pageId = newPageId;
     setAccessibleName(text);
@@ -63,6 +67,8 @@ void BtForm::setIconAndText(const QIcon& icon,
 {
     m_iconStem.clear();
     m_icon = icon;
+    m_hasReactionIcons = !icon.availableSizes(QIcon::Active, QIcon::Off).isEmpty()
+                         && !icon.availableSizes(QIcon::Active, QIcon::On).isEmpty();
     m_text = text;
     m_pageId = newPageId;
     setAccessibleName(text);
@@ -91,6 +97,7 @@ void BtForm::setActive(bool active)
         return;
     }
     m_active = active;
+    if (auto* marker = NavigationIndicator::forEntry(this)) marker->select(this, active);
     animateTo(m_activeAnimation, active ? 1.0 : 0.0);
 }
 
@@ -139,10 +146,11 @@ void BtForm::paintEvent(QPaintEvent* event)
     const QColor accent = themeColor(
         QStringLiteral("color.accent"),
         palette().color(QPalette::Highlight));
-    QColor background = text;
+    const qreal emphasis = qMax(m_activeProgress, 0.85 * m_hoverProgress);
+    QColor background = mixedColor(text, accent, emphasis);
     background.setAlpha(qRound(
-        4.0 + 17.0 * m_activeProgress
-        + 10.0 * m_hoverProgress));
+        3.0 + 25.0 * m_activeProgress
+        + 15.0 * m_hoverProgress));
 
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -154,40 +162,38 @@ void BtForm::paintEvent(QPaintEvent* event)
         painter.setBrush(background);
         painter.drawRoundedRect(backgroundRect, 7, 7);
     }
+    m_motion->paintRipple(painter, backgroundRect, 7, accent);
+    const auto* marker = m_active ? NavigationIndicator::forEntry(this) : nullptr;
+    if (m_active && m_activeProgress > 0.001 && (!marker || !marker->sliding())) {
+        painter.save();
+        painter.setOpacity(m_activeProgress);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(accent);
+        painter.drawRoundedRect(QRectF(backgroundRect.left(), height() / 2.0 - 7, 3, 14), 1.5, 1.5);
+        painter.restore();
+    }
 
-    const qreal iconScale = 1.0;
-    const int iconExtent = qRound(20.0 * iconScale);
-    const QRect iconRect(16 - (iconExtent - 20) / 2,
-                         (height() - iconExtent) / 2,
-                         iconExtent,
-                         iconExtent);
-    bool drewDuotoneIcon = false;
-    if (!m_iconStem.isEmpty())
-    {
-        QPixmap pixmap = DuotoneIconRenderer::render(
-            m_iconStem,
-            iconRect.size(),
-            palette(),
-            devicePixelRatioF());
-        if (!pixmap.isNull())
-        {
+    const QRect iconRect(16, (height() - 20) / 2, 20, 20);
+    const QColor ink = mixedColor(secondary, accent, emphasis);
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    m_motion->transformIcon(painter, QRectF(iconRect).center(), m_iconStem, m_hoverProgress, accent);
+    if (!DuotoneIconRenderer::paintHomeSymbol(painter, iconRect, m_iconStem, ink, m_motion->phase(), m_hoverProgress)) {
+        QPixmap pixmap;
+        if (!m_iconStem.isEmpty())
+            pixmap = DuotoneIconRenderer::render(m_iconStem, iconRect.size(), palette(), devicePixelRatioF());
+        if (pixmap.isNull() && !m_icon.isNull())
+            pixmap = m_icon.pixmap(QSize(32, 32), devicePixelRatioF());
+        if (!pixmap.isNull()) {
             QPainter tint(&pixmap);
-            tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            tint.fillRect(pixmap.rect(), mixedColor(secondary, text, m_activeProgress));
+            tint.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+            if (m_iconStem.isEmpty()) tint.setOpacity(1.0 - qMax(m_activeProgress, m_hoverProgress));
+            tint.fillRect(pixmap.rect(), ink);
             tint.end();
-            painter.drawPixmap(iconRect.topLeft(), pixmap);
-            drewDuotoneIcon = true;
+            painter.drawPixmap(iconRect, pixmap);
         }
     }
-    if (!drewDuotoneIcon && !m_icon.isNull())
-    {
-        QPixmap pixmap = m_icon.pixmap(iconRect.size());
-        QPainter tint(&pixmap);
-        tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
-        tint.fillRect(pixmap.rect(), m_active ? accent : secondary);
-        tint.end();
-        painter.drawPixmap(iconRect, pixmap);
-    }
+    painter.restore();
 
     QFont labelFont = font();
     labelFont.setPixelSize(14);
@@ -196,7 +202,17 @@ void BtForm::paintEvent(QPaintEvent* event)
             ? QFont::DemiBold
             : QFont::Normal);
     painter.setFont(labelFont);
-    painter.setPen(mixedColor(secondary, text, m_activeProgress));
+    // The right-hand flourish only uses whitespace. Never reflow or shorten a label on hover.
+    const int labelWidth = painter.fontMetrics().horizontalAdvance(m_text);
+    if (m_hasReactionIcons && labelWidth <= width() - 149) {
+        m_motion->paintReaction(painter, QPointF(width() - 79, height() / 2.0),
+                                m_icon, m_hoverProgress, accent);
+    }
+    if (m_hoverProgress > 0 && labelWidth <= width() - 112) {
+        m_motion->paintRecord(painter, QPointF(width() - 23, height() / 2.0), m_hoverProgress,
+                              text, palette().color(QPalette::Window), accent);
+    }
+    painter.setPen(mixedColor(secondary, text, emphasis));
     painter.drawText(QRect(48, 0, width() - 60, height()),
                      Qt::AlignVCenter | Qt::AlignLeft,
                      painter.fontMetrics().elidedText(m_text, Qt::ElideRight, qMax(0, width() - 60)));
@@ -235,8 +251,29 @@ void BtForm::enterEvent(QEnterEvent* event)
 
 void BtForm::leaveEvent(QEvent* event)
 {
-    animateTo(m_hoverAnimation, 0.0);
+    if (!m_motion->keyboardFocus()) animateTo(m_hoverAnimation, 0.0);
     ThemeAwareWidget::leaveEvent(event);
+}
+
+void BtForm::focusInEvent(QFocusEvent* event)
+{
+    if (m_motion->keyboardFocus()) animateTo(m_hoverAnimation, 1.0);
+    ThemeAwareWidget::focusInEvent(event);
+}
+
+void BtForm::focusOutEvent(QFocusEvent* event)
+{
+    if (!underMouse()) animateTo(m_hoverAnimation, 0.0);
+    ThemeAwareWidget::focusOutEvent(event);
+}
+
+void BtForm::hideEvent(QHideEvent* event)
+{
+    m_hoverAnimation->stop();
+    m_activeAnimation->stop();
+    setHoverProgress(0.0);
+    setActiveProgress(m_active ? 1.0 : 0.0);
+    ThemeAwareWidget::hideEvent(event);
 }
 
 void BtForm::animateTo(QPropertyAnimation* animation, qreal value)
@@ -246,8 +283,7 @@ void BtForm::animateTo(QPropertyAnimation* animation, qreal value)
         return;
     }
     animation->stop();
-    if (!style()->styleHint(QStyle::SH_Widget_Animate, nullptr, this)
-        || (qApp && qApp->property("qtMusicReducedMotion").toBool())) {
+    if (!UiMotion::enabled(this)) {
         if (animation == m_hoverAnimation) setHoverProgress(value);
         else setActiveProgress(value);
         return;

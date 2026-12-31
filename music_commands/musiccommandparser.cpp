@@ -2,7 +2,7 @@
 #include "musiccommandcatalog.h"
 #include <QJsonDocument>
 #include <QRegularExpression>
-bool parseCommandLine(const QString& text, MusicCommandRequest* request, QString* error)
+bool parseCommandLine(const QString& text, MusicCommandRequest* request, QString* error, const QJsonArray& catalog)
 {
     if (error) error->clear();
     if (request) *request = {};
@@ -22,7 +22,7 @@ bool parseCommandLine(const QString& text, MusicCommandRequest* request, QString
         if (!document.isObject()) return fail(QStringLiteral("INVALID_SYNTAX"));
         arguments = document.object();
     }
-    const QString code = validateMusicCommand(match.captured(1), arguments);
+    const QString code = validateMusicCommand(match.captured(1), arguments, catalog);
     if (!code.isEmpty()) return fail(code);
     request->command = match.captured(1);
     request->arguments = arguments;

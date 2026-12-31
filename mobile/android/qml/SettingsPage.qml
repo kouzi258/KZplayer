@@ -33,7 +33,7 @@ ColumnLayout {
             ColumnLayout {
                 width: appearance.availableWidth
                 spacing: 18
-                Label { text: "让界面合你心意"; font.pixelSize: 24; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                PageHeading { text: "外观"; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Switch {
                     text: "深色主题"
                     checked: root.session.dark

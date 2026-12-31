@@ -1,0 +1,14 @@
+{
+  "id": "qt_music.volume_control",
+  "name": "音量控制",
+  "version": "1.0.0",
+  "description": "让助手调整播放器音量、静音与恢复声音。停用本插件不会禁用播放器原有的音量滑块。",
+  "author": "QtMusic",
+  "defaultEnabled": true,
+  "requires": [
+    {
+      "capability": "host.music-commands",
+      "version": ">=1.0.0 <2.0.0"
+    }
+  ]
+}

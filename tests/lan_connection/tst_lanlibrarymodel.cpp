@@ -39,6 +39,31 @@ class LanLibraryModelTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void selectionChangesScopeSearchAndFavoriteState()
+    {
+        LanLibraryModel model;
+        LanLibrarySnapshot snapshot;
+        snapshot.servers = {server("A","A",LanLibraryServerState::Online),
+                            server("B","B",LanLibraryServerState::Online)};
+        for (const QString id : {QString("A"),QString("B")})
+            snapshot.tracks.append(track(id, "one", "Fog", "Lin", "Spring"));
+        snapshot.activeServerId="A";
+        model.setSnapshot(snapshot);
+        model.setFavorite("one",true);
+        QVERIFY(model.snapshot().tracks[0].favorite);
+        QVERIFY(!model.snapshot().tracks[1].favorite);
+        model.setSearchText("  spRIng ");
+        snapshot.activeServerId="B";
+        model.setSnapshot(snapshot);
+        QCOMPARE(model.activeServer(),QString("B"));
+        QCOMPARE(model.visibleTracks().size(),1);
+        QCOMPARE(model.visibleTracks()[0].media.requestContextId,QString("B"));
+        snapshot.servers.clear();
+        model.setSnapshot(snapshot);
+        QVERIFY(model.activeServer().isEmpty());
+        QVERIFY(model.visibleTracks().isEmpty());
+    }
+
     void groupsOnlineServersBeforeDiscoveredAndOffline();
     void projectsOnlyTheSelectedServerAndSearchMatch();
     void dropsASelectionThatNoLongerExists();

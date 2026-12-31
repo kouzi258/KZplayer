@@ -174,7 +174,7 @@ QIcon PlaylistPlugin::widgetIcon() const
 
 QString PlaylistPlugin::widgetIconStem() const
 {
-    return QStringLiteral("music");
+    return QStringLiteral("playlist");
 }
 
 void PlaylistPlugin::onSelectMusicRequested(const QString& eventType, const QVariantMap& data)

@@ -2,7 +2,7 @@
   "id": "qt_music.music_assistant",
   "name": "音乐助手",
   "version": "0.1.0",
-  "description": "音乐工具双通道：搜索、标签、播放、歌单创建和加歌；尚未接入模型 API。",
+  "description": "用日常语言操作播放器，按需调用已启用的插件。支持本机指令和模型对话，可查看命令与执行反馈。",
   "author": "QtMusic",
   "defaultEnabled": false,
   "navigationPlacement": "my_music",

@@ -5,7 +5,8 @@
 
 #include <QObject>
 #include <QSharedPointer>
-#include <QSet>
+#include <QHash>
+#include <functional>
 
 class ILanConnectionService;
 class QNetworkAccessManager;
@@ -40,7 +41,7 @@ public:
 
     void fetchSnapshot(const QString& serverId, int pageSize = 500);
     int pendingOperationCount() const;
-    void cancelPendingOperations();
+    void cancelPendingOperations(const QString& serverId = {});
     void fetchChanges(
         const QString& serverId,
         qint64 sinceRevision,
@@ -61,9 +62,14 @@ signals:
     void failed(const QString& serverId, const QString& message);
 
 private:
+    struct CatalogOperation;
     struct SnapshotOperation;
     struct ChangesOperation;
 
+    bool prepareOperation(CatalogOperation& operation, const QString& serverId, int pageSize);
+    void requestPage(const CatalogOperation& operation,
+                     const QUrl& url,
+                     std::function<void(const QByteArray&)> onPage);
     bool resolveServer(
         const QString& serverId,
         QUrl* baseUrl,
@@ -77,7 +83,7 @@ private:
     ILanConnectionService* m_connectionService = nullptr;
     QNetworkAccessManager* m_network = nullptr;
     int m_protocolVersion = 1;
-    QSet<QNetworkReply*> m_replies;
+    QHash<QNetworkReply*, QString> m_replies;
     bool m_cancelling = false;
 };
 

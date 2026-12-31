@@ -1,4 +1,5 @@
 #include "plugincapabilityregistry.h"
+#include "plugincapabilityselection_p.h"
 
 #include <QHash>
 #include <QSet>
@@ -60,7 +61,10 @@ bool identicalProvisions(const QList<PluginCapabilityProvision>& left,
     }
     return true;
 }
+}
 
+namespace CapabilitySelection
+{
 QString candidateKey(const PluginCapabilityProvider& provider)
 {
     return provider.capabilityId + QLatin1Char('\x1f')
@@ -90,12 +94,18 @@ bool providerLess(const PluginCapabilityProvider& left,
            && right.origin == PluginCapabilityProviderOrigin::Prospective;
 }
 
-PluginCapabilityResolution resolveCandidates(
+PluginCapabilityResolution resolveSorted(
     const PluginCapabilityRequirement& requirement,
-    QList<PluginCapabilityProvider> candidates,
+    const QList<PluginCapabilityProvider>& candidates,
     bool hasKnownInactive)
 {
     PluginCapabilityResolution result;
+    if (requirement.capabilityId.trimmed().isEmpty())
+    {
+        result.failure = PluginCapabilityResolutionFailure::InvalidRequirement;
+        result.diagnostic = QStringLiteral("Capability ID cannot be empty");
+        return result;
+    }
     PluginVersionRange range;
     QString error;
     if (!PluginVersionRange::parse(requirement.versionRange, &range, &error))
@@ -106,7 +116,6 @@ PluginCapabilityResolution resolveCandidates(
         return result;
     }
 
-    const bool hasCapability = !candidates.isEmpty();
     for (const PluginCapabilityProvider& provider : candidates)
     {
         if (range.contains(provider.version))
@@ -114,12 +123,9 @@ PluginCapabilityResolution resolveCandidates(
             result.compatibleProviders.append(provider);
         }
     }
-    std::sort(result.compatibleProviders.begin(),
-              result.compatibleProviders.end(),
-              providerLess);
     if (result.compatibleProviders.isEmpty())
     {
-        if (hasCapability)
+        if (!candidates.isEmpty())
         {
             result.failure = PluginCapabilityResolutionFailure::Incompatible;
             result.diagnostic = QStringLiteral(
@@ -157,6 +163,9 @@ PluginCapabilityResolution resolveCandidates(
     return result;
 }
 }
+
+using CapabilitySelection::candidateKey;
+using CapabilitySelection::providerLess;
 
 bool PluginCapabilityRegistry::stageGeneration(
     const QString& providerId,
@@ -332,7 +341,7 @@ PluginCapabilityResolution PluginCapabilityRegistry::resolve(
             hasInactive = true;
         }
     }
-    return resolveCandidates(requirement, candidates, hasInactive);
+    return CapabilitySelection::resolveSorted(requirement, candidates, hasInactive);
 }
 
 PluginCapabilityResolution PluginCapabilityRegistry::resolveForPlanning(
@@ -366,5 +375,7 @@ PluginCapabilityResolution PluginCapabilityRegistry::resolveForPlanning(
             deduplicated.insert(key, provider);
         }
     }
-    return resolveCandidates(requirement, deduplicated.values(), hasInactive);
+    auto candidates = deduplicated.values();
+    std::sort(candidates.begin(), candidates.end(), providerLess);
+    return CapabilitySelection::resolveSorted(requirement, candidates, hasInactive);
 }

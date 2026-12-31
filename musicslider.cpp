@@ -7,6 +7,7 @@ MusicSlider::MusicSlider(QWidget* parent)
     : ThemeAwareWidget(parent)
 {
     setCursor(Qt::PointingHandCursor);
+    setAttribute(Qt::WA_Hover);
     setMinimumHeight(20);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 }
@@ -44,10 +45,6 @@ void MusicSlider::paintEvent(QPaintEvent* event)
     const QColor accent = themeColor(
         QStringLiteral("color.accent"),
         palette().color(QPalette::Highlight));
-    const QColor panel = themeColor(
-        QStringLiteral("color.elevatedBg"),
-        palette().color(QPalette::AlternateBase));
-
     const qreal centerY = height() / 2.0;
     const QRectF trackRect(8, centerY - 2, qMax(0, width() - 16), 4);
     const qreal progressWidth = trackRect.width() * m_ratio;
@@ -68,9 +65,9 @@ void MusicSlider::paintEvent(QPaintEvent* event)
     }
 
     const qreal handleX = trackRect.left() + progressWidth;
-    painter.setBrush(panel);
-    painter.setPen(QPen(accent, 2));
-    painter.drawEllipse(QPointF(handleX, centerY), 5, 5);
+    painter.setBrush(accent);
+    const qreal radius = underMouse() ? 6.0 : 4.0;
+    painter.drawEllipse(QPointF(handleX, centerY), radius, radius);
 }
 
 void MusicSlider::mouseMoveEvent(QMouseEvent* event)

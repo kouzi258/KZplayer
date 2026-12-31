@@ -21,7 +21,7 @@ public:
     ~MusicAssistantPlugin() override;
     QString name() const override { return QStringLiteral("音乐助手"); }
     QString version() const override { return QStringLiteral("0.1.0"); }
-    QString description() const override { return QStringLiteral("音乐助手命令与反馈通道；当前支持 /help 和 /status。"); }
+    QString description() const override { return QStringLiteral("用日常语言控制音乐，调用已启用的插件并查看执行结果。"); }
     QString author() const override { return QStringLiteral("QtMusic"); }
     QStringList dependencies() const override { return {}; }
     void setCore(IBasePlugin* core) override;
@@ -39,7 +39,7 @@ public:
     QWidget* widget() const override;
     QString widgetTitle() const override { return name(); }
     QIcon widgetIcon() const override;
-    QString widgetIconStem() const override { return QStringLiteral("music"); }
+    QString widgetIconStem() const override { return QStringLiteral("assistant"); }
     bool canHotReload() const override { return true; }
     bool beginQuiesce(const QDeadlineTimer&) override;
     int pendingOperationCount() const override;
@@ -50,12 +50,17 @@ private:
     void releaseClient();
     void buildPage();
     void refreshInput();
+    void refreshChat();
+    void collectChatFeedback(bool local);
     IBasePlugin* m_core = nullptr;
     QPointer<QObject> m_coreObject;
     QPointer<QWidget> m_page;
     QPointer<CommandTerminalPanel> m_command;
     QPointer<FeedbackTerminalPanel> m_feedback;
     QPointer<MusicCommandClient> m_client;
+    QPointer<QObject> m_chat;
+    quint64 m_chatCursor = 0;
+    bool m_waitingForReply = false;
     bool m_running = false;
     bool m_quiescing = false;
 };

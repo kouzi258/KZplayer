@@ -84,6 +84,9 @@ private:
     void setState(const QString& serverId,
                   LanConnectionState state,
                   const QString& message = {});
+    bool hasPendingRequest(const QString& serverId) const;
+    void trackRequest(QNetworkReply* reply, const PendingRequest& pending);
+    void discardRequests(const QString& serverId);
     void guardTls(QNetworkReply* reply);
     void finishRequest(QNetworkReply* reply);
     QUrl endpoint(const QUrl& base, const QString& path) const;

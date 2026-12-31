@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json",
     "check:architecture": "tsx scripts/checkArchitecture.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:tests": "tsc -p tsconfig.tests.json",
     "test": "tsx --test tests/*.test.ts",
     "test:catalog": "tsx --test tests/mediaCatalogRepository.test.ts tests/mediaCatalogScanner.test.ts",
     "test:range": "tsx --test tests/byteRangeParser.test.ts",

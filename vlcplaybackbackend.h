@@ -2,14 +2,16 @@
 #define VLCPLAYBACKBACKEND_H
 
 #include "playbackbackend.h"
+#include "interface/IPlaybackRate.h"
 #include "audio_output/audiooutputtypes.h"
 
 class QTimer;
 struct VlcEventSnapshot;
 
-class VlcPlaybackBackend final : public IPlaybackBackend
+class VlcPlaybackBackend final : public IPlaybackBackend, public IPlaybackRate
 {
     Q_OBJECT
+    Q_INTERFACES(IPlaybackRate)
 
 public:
     explicit VlcPlaybackBackend(QObject* parent = nullptr);
@@ -22,6 +24,8 @@ public:
     void stop() override;
     void seek(qint64 positionMs) override;
     void setVolume(int volume) override;
+    double playbackRate() const override;
+    bool setPlaybackRate(double rate) override;
     void setMuted(bool muted) override;
 
     QVector<AudioOutputDevice> enumerateAudioOutputDevices(

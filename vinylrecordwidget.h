@@ -24,17 +24,26 @@ public:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void enterEvent(QEnterEvent*) override;
+    void leaveEvent(QEvent*) override;
+    bool eventFilter(QObject*, QEvent*) override;
+    void onThemeChanged() override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 
 private:
     void updateAnimationState();
+    void prepareJacket(int side);
+    void updateReveal();
 
 private:
     QTimer* m_rotationTimer;
     QVariantAnimation* m_stopAnimation;
     QVariantAnimation* m_coverTransition;
+    QVariantAnimation* m_slide;
     QElapsedTimer m_elapsed;
+    QPixmap m_jacket;
+    qreal m_reveal=.16;
     QPixmap m_cover;
     QPixmap m_previousCover;
     qreal m_angle = 0.0;

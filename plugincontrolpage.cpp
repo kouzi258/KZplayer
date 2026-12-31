@@ -6,7 +6,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
-#include <QMessageBox>
+#include "widgets/musicfeedback.h"
 #include <QPushButton>
 #include <QAbstractItemView>
 #include <QTableWidget>
@@ -39,8 +39,10 @@ PluginControlPage::PluginControlPage(QWidget* parent)
 
     auto* titleLabel = new QLabel(QStringLiteral("插件管理"), this);
     titleLabel->setObjectName(QStringLiteral("pluginTitle"));
+    titleLabel->setProperty("textRole", "title");
     m_summaryLabel = new QLabel(QStringLiteral("插件系统尚未刷新"), this);
     m_summaryLabel->setObjectName(QStringLiteral("pluginSummary"));
+    m_summaryLabel->setProperty("textRole", "secondary");
 
     auto* topRow = new QHBoxLayout;
     topRow->addWidget(titleLabel);
@@ -300,7 +302,7 @@ void PluginControlPage::runPluginAction(const PluginAdminModel::ActionResult& re
     refresh();
     if (!result.ok)
     {
-        QMessageBox::warning(this,
+        MusicFeedback::warning(this,
                              QStringLiteral("插件管理"),
                              result.errorMessage.isEmpty() ? QStringLiteral("操作失败") : result.errorMessage);
     }

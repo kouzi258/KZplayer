@@ -17,6 +17,8 @@ public:
     void setAccountId(const QString& accountId);
     QString accountId() const;
     bool setFavorite(const HostMediaTrack& track, bool liked, QString* errorMessage = nullptr);
+    FavoriteWriteResult trySetFavorite(
+        const HostMediaTrack& track, bool liked, QString* errorMessage = nullptr);
     bool keepFavoriteOnDevice(const QString& mediaId, QString* errorMessage = nullptr);
     bool hideFavoriteOnDevice(const QString& mediaId, QString* errorMessage = nullptr);
     bool createOrUpdatePlaylist(

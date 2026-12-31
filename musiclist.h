@@ -1,41 +1,45 @@
 #ifndef MUSICLIST_H
 #define MUSICLIST_H
 
-#include <QVector>
-#include <QList>
-#include <QUrl>
-#include <QSet>
-
-
 #include "music.h"
 
-typedef QVector<Music>::iterator iterator;
+#include <QHash>
+#include <QSet>
+#include <QVector>
 
-// 管理所有的歌曲对应Music对象
+// Song identity and source changes go through the list. Mutable iterators would
+// let callers change an ID or URL without invalidating the corresponding index.
 class MusicList
 {
 public:
-    MusicList();
+    using const_iterator = QVector<Music>::const_iterator;
 
-    void addMusicsByUrl(const QList<QUrl>& musicUrls);
+    const_iterator begin() const { return musicList.cbegin(); }
+    const_iterator end() const { return musicList.cend(); }
+    const_iterator findMusicByMusicId(const QString& musicId) const;
+    qsizetype size() const { return musicList.size(); }
+    const Music& at(qsizetype index) const { return musicList.at(index); }
+    quint64 catalogRevision() const { return musicList.isEmpty() ? 0 : m_revision; }
 
-    iterator findMusicByMusicId(const QString& musicId);
-
-    iterator begin();
-    iterator end();
-    
     void clear();
     void append(const Music& music);
+    void upsert(const Music& music);
+    bool setLiked(const QString& musicId, bool liked);
     void touchHistory(const Music& music);
     bool containsLocalPath(const QString& filePath) const;
 
+    void addMusicsByUrl(const QList<QUrl>& musicUrls);
     void scanFromFolder(const QString& folderPath);
     void readFromDB(bool historyOnly = false);
     void writeToDB();
-private:
-    QVector<Music> musicList;
 
-    QSet<QString> musicPaths;    // 为了防止歌曲文件重复加载
+private:
+    void catalogChanged();
+
+    QVector<Music> musicList;
+    QHash<QString, qsizetype> m_byId;
+    QSet<QString> musicPaths;
+    quint64 m_revision = 0;
 };
 
 #endif // MUSICLIST_H

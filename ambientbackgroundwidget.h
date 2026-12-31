@@ -26,6 +26,9 @@ protected:
 
 private:
     void updateTargetColors(bool animated);
+    void updateScene();
+    QPixmap m_scene;
+    qreal m_energy=0.;
     QVector<QColor> sampledColors() const;
 
 private:

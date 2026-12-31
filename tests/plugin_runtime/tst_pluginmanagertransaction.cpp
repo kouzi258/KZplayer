@@ -2,6 +2,7 @@
 #include "pluginwidgethost.h"
 #include "interface/IPluginWidget.h"
 #include <QFile>
+#include <QPluginLoader>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QStackedWidget>
@@ -93,6 +94,9 @@ void PluginManagerTransactionTest::upgrade()
         QVERIFY(manager.pluginInfo(id).activeGeneration != original.activeGeneration);
         QCOMPARE(manager.pluginInfo(id).version, QString("2.0.0"));
         QCOMPARE(stack.currentWidget(), manager.pluginWidget(id)->widget());
+        auto* loader = manager.findChild<QPluginLoader*>();
+        QVERIFY(loader && loader->isLoaded());
+        QVERIFY(!loader->loadHints().testFlag(QLibrary::PreventUnloadHint));
     }
     else
     {
@@ -128,6 +132,10 @@ void PluginManagerTransactionTest::busyColdUnloadRetainsGeneration()
     QString error;
     const QString id("test.transaction");
     QVERIFY2(manager.loadPlugin(source, &error), qPrintable(error));
+    auto* loader = manager.findChild<QPluginLoader*>();
+    QVERIFY(loader && loader->isLoaded());
+    const auto cached = loader->fileName();
+    QVERIFY(cached != source && QFile::exists(cached));
     QPointer<QObject> instance(dynamic_cast<QObject*>(manager.pluginWidget(id)));
     QPointer<QWidget> page(manager.pluginWidget(id)->widget());
     QVERIFY(page && instance);
@@ -136,10 +144,13 @@ void PluginManagerTransactionTest::busyColdUnloadRetainsGeneration()
     QVERIFY(!error.isEmpty());
     QVERIFY(page && instance);
     QCOMPARE(manager.pluginInfo(id).state, PluginManager::PluginState::Failed);
+    QVERIFY(QFile::exists(cached));
     page->setProperty("pending", 0);
     QVERIFY2(manager.unloadPlugin(id, &error, true), qPrintable(error));
     QVERIFY(page.isNull());
     QVERIFY(instance.isNull());
+    QVERIFY(!QFile::exists(cached));
+    QVERIFY(QFile::exists(source));
     QCOMPARE(manager.pluginInfo(id).activeGeneration, quint64(0));
 }
 

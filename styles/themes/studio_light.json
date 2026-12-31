@@ -3,13 +3,13 @@
   "id": "studio_light",
   "displayName": "Studio Light",
   "colors": {
-    "window": "#FAF9F5",
+    "window": "#FCFBF8",
     "panel": "#FFFFFF",
-    "elevated": "#EEEDE8",
-    "accent": "#B45F43",
-    "accentSecondary": "#7B8072",
-    "textPrimary": "#30302E",
-    "textSecondary": "#73736C",
+    "elevated": "#F4F1EA",
+    "accent": "#AF482C",
+    "accentSecondary": "#38716F",
+    "textPrimary": "#292824",
+    "textSecondary": "#6F6A61",
     "border": "#DEDDD6",
     "frameBorder": "#CDCBC3",
     "divider": "#E8E7E0",
@@ -22,7 +22,7 @@
     "playerRecordSpindle": "#F6F8FB",
     "buttonHover": "rgba(48, 48, 46, 9)",
     "listHover": "rgba(48, 48, 46, 7)",
-    "listSelected": "rgba(48, 48, 46, 16)",
+    "listSelected": "rgba(158, 80, 56, 26)",
     "danger": "#C63D3D",
     "dangerText": "#A92F2F",
     "dangerBackground": "rgba(198, 61, 61, 22)",
@@ -30,16 +30,16 @@
   },
   "metrics": {
     "radiusSm": 9,
-    "radiusMd": 14,
-    "radiusLg": 20,
+    "radiusMd": 12,
+    "radiusLg": 18,
     "spacingSm": 8,
     "spacingMd": 16,
     "spacingLg": 28,
     "controlHeightMd": 38
   },
   "fonts": {
-    "display": "Microsoft YaHei",
-    "body": "Microsoft YaHei",
+    "display": "SimSun",
+    "body": "Microsoft YaHei UI",
     "utility": "Consolas"
   }
 }

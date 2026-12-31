@@ -1,5 +1,6 @@
 #pragma once
 #include "interface/IBaseEventBus.h"
+#include "pluginvaluecopy.h"
 #include <QPointer>
 #include <QList>
 
@@ -11,7 +12,8 @@ public:
     QList<Receiver> receivers;
     bool publish(const QString& type, const QVariantMap& payload = {}) override { return publish(type, payload, PublishMode::Sync); }
     bool publish(const QString& type, const QVariantMap& payload, PublishMode) override {
-        events.append({type, payload});
+        // Recorded event names are inspected even after the sender is unloaded.
+        events.append({PluginValueCopy::string(type), PluginValueCopy::map(payload)});
         const auto snapshot = receivers;
         for (const auto& receiver : snapshot) if (receiver.type == type && receiver.object)
             QMetaObject::invokeMethod(receiver.object, receiver.method.constData(), Qt::DirectConnection,
@@ -21,7 +23,7 @@ public:
     void subscribe(const QString& type, const Subscription& value) override {
         QByteArray method(value.slot); if (method.startsWith('1') || method.startsWith('2')) method.remove(0, 1);
         method = method.left(method.indexOf('('));
-        receivers.append({type, value.receiver, method});
+        receivers.append({PluginValueCopy::string(type), value.receiver, method});
     }
     void unsubscribe(const QString& type, QObject* object) override {
         for (qsizetype i = receivers.size(); i > 0; --i)

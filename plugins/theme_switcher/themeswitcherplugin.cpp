@@ -1,5 +1,7 @@
 #include "widgets/pageinsets.h"
+#include "widgets/libraryart.h"
 #include "themeswitcherplugin.h"
+#include "qtmusic_tool_readme.h"
 #include "themehelper.h"
 #include "widgets/pagetransitioncontroller.h"
 
@@ -11,16 +13,71 @@
 #include <QGridLayout>
 #include <QScrollArea>
 #include <QFileDialog>
-#include <QMessageBox>
+#include "widgets/musicfeedback.h"
 #include <QWidget>
 #include <QPainter>
+#include <QPainterPath>
+#include <QImageReader>
 #include <QEvent>
 #include <QTimer>
+#include <algorithm>
+
+namespace {
+QImage readScene(const QString& path)
+{
+    QImageReader reader(path);
+    const auto size = reader.size();
+    if (size.isValid()) reader.setScaledSize(size.scaled(224, 80, Qt::KeepAspectRatioByExpanding));
+    return reader.read();
+}
+
+QIcon themePreview(const QtMusicTheme::ThemeConfig& theme, const QImage& image = {})
+{
+    QPixmap preview(244, 136);
+    preview.fill(Qt::transparent);
+    preview.setDevicePixelRatio(2);
+    QPainter p(&preview);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    QPainterPath clip;
+    clip.addRoundedRect(QRectF(1, 1, 112, 66), 7, 7);
+    p.setClipPath(clip);
+    p.fillPath(clip, theme.backgroundColor);
+    if (!image.isNull())
+        p.drawImage(QRectF(1, 1, 112, 40), image,
+                    QRectF(image.width() - 224, (image.height() - 80) / 2, 224, 80));
+    else {
+        QLinearGradient colors(0, 0, 112, 40);
+        colors.setColorAt(0, theme.accentColor);
+        colors.setColorAt(1, theme.accentSecondaryColor);
+        p.fillRect(QRectF(1, 1, 112, 40), colors);
+    }
+    p.setPen(Qt::NoPen);
+    p.setBrush(theme.accentColor);
+    p.drawEllipse(QPointF(14, 54), 7, 7);
+    p.setBrush(theme.backgroundColor);
+    p.drawPolygon(QPolygonF{{12, 51}, {17, 54}, {12, 57}});
+    p.fillRect(QRectF(27, 50, 35, 2), theme.textColor);
+    p.fillRect(QRectF(27, 56, 24, 2), theme.textSecondaryColor);
+    p.setBrush(theme.accentColor);
+    p.drawEllipse(QPointF(90, 54), 4, 4);
+    p.setBrush(theme.accentSecondaryColor);
+    p.drawEllipse(QPointF(102, 54), 4, 4);
+    p.setClipping(false);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(theme.borderColor, 0.8));
+    p.drawPath(clip);
+    p.end();
+    return QIcon(preview);
+}
+}
 
 ThemeSwitcherPlugin::ThemeSwitcherPlugin(QObject* parent)
     : QObject(parent)
     , m_core(nullptr)
 {
+    m_previewTimer.setSingleShot(true);
+    m_previewTimer.setInterval(8);
+    connect(&m_previewTimer, &QTimer::timeout, this, &ThemeSwitcherPlugin::loadNextPreview);
 }
 
 ThemeSwitcherPlugin::~ThemeSwitcherPlugin()
@@ -58,18 +115,54 @@ bool ThemeSwitcherPlugin::startPlugin()
     {
         themeManager()->registerWidget(QStringLiteral("qt_music.theme_switcher"), m_page);
     }
-    rebuildThemeChoices();
+    // initialize() already builds the thumbnails. A different host may
+    // provide a new list on restart.
+    const auto themes = themeManager() ? themeManager()->availableThemes() : QStringList();
+    if (m_themeOrder != themes)
+        rebuildThemeChoices();
+    m_running = true;
     refreshState();
     return true;
 }
 
 bool ThemeSwitcherPlugin::stopPlugin()
 {
+    m_running = false;
     return true;
+}
+
+QByteArray ThemeSwitcherPlugin::toolReadme() const { return QByteArray(qtMusicToolReadme); }
+
+QJsonObject ThemeSwitcherPlugin::invokeTool(const QString& command, const QJsonObject& args, QString* error)
+{
+    auto* themes = themeManager();
+    if (!m_running || !m_page || !themes) { *error = "PLUGIN_TOOL_UNAVAILABLE"; return {}; }
+    const auto available = themes->availableThemes();
+    if (command == "plugin.theme.set") {
+        const auto id = args.value("id").toString();
+        if (!available.contains(id)) { *error = "THEME_UNAVAILABLE"; return {}; }
+        applyTheme(id);
+        if (themes->currentTheme() != id) { *error = "THEME_UNAVAILABLE"; return {}; }
+    } else if (command != "plugin.theme.list") {
+        *error = "UNKNOWN_COMMAND";
+        return {};
+    }
+    const auto current = themes->currentTheme();
+    auto message = tr("当前主题为%1。").arg(displayNameForTheme(current).section(" · ", 0, 0));
+    if (command == "plugin.theme.list") {
+        QStringList labels;
+        for (const auto& id : available) labels << displayNameForTheme(id).section(" · ", 0, 0);
+        message += tr("可选主题有%1。").arg(labels.join("、"));
+    }
+    return {{"id",current},{"message",message}};
 }
 
 void ThemeSwitcherPlugin::cleanup()
 {
+    m_running = false;
+    m_previewTimer.stop();
+    m_pendingScenes.clear();
+    m_themeOrder.clear();
     m_themeButtons.clear();
     m_choicesLayout = nullptr;
     if (m_page)
@@ -120,11 +213,6 @@ void ThemeSwitcherPlugin::buildPage()
     auto* title = new QLabel(QStringLiteral("主题中心"));
     title->setObjectName(QStringLiteral("themeSwitcherTitle"));
     title->setProperty("textRole", QStringLiteral("title"));
-    auto* subtitle = new QLabel(
-        QStringLiteral("选择喜欢的颜色，让每个页面都合你的心意。"));
-    subtitle->setObjectName(QStringLiteral("themeSwitcherSubtitle"));
-    subtitle->setProperty("textRole", QStringLiteral("secondary"));
-    subtitle->setWordWrap(true);
     m_currentLabel = new QLabel;
     m_currentLabel->setObjectName(QStringLiteral("themeSwitcherCurrent"));
     m_currentLabel->setProperty("textRole", QStringLiteral("secondary"));
@@ -133,7 +221,7 @@ void ThemeSwitcherPlugin::buildPage()
     choices->setObjectName(QStringLiteral("themeSwitcherChoices"));
     m_choicesLayout = new QGridLayout(choices);
     m_choicesLayout->setContentsMargins(0, 0, 0, 0);
-    m_choicesLayout->setSpacing(18);
+    m_choicesLayout->setSpacing(14);
     m_choicesLayout->setColumnStretch(0,1);
     m_choicesLayout->setColumnStretch(1,1);
     m_choicesLayout->setAlignment(Qt::AlignTop);
@@ -154,10 +242,8 @@ void ThemeSwitcherPlugin::buildPage()
     connect(background,&QPushButton::clicked,this,&ThemeSwitcherPlugin::chooseBackgroundImage);
     heading->addWidget(background);
     layout->addLayout(heading);
-    layout->addWidget(subtitle);
-    layout->addSpacing(10);
-    layout->addWidget(scroll,1);
     layout->addWidget(m_currentLabel);
+    layout->addWidget(scroll,1);
 
     rebuildThemeChoices();
     PageTransitionController::watch(page);
@@ -170,6 +256,8 @@ void ThemeSwitcherPlugin::rebuildThemeChoices()
         return;
     }
 
+    m_previewTimer.stop();
+    m_pendingScenes.clear();
     m_themeButtons.clear();
     m_themeOrder.clear();
     while (QLayoutItem* item = m_choicesLayout->takeAt(0))
@@ -199,24 +287,16 @@ void ThemeSwitcherPlugin::rebuildThemeChoices()
         button->setProperty("themeChoice", true);
         button->setProperty("themeId", normalizedId);
         button->setCheckable(true);
-        button->setMinimumHeight(110);
+        button->setFixedHeight(108);
         button->setCursor(Qt::PointingHandCursor);
-        const auto palette = QtMusicTheme::themeById(normalizedId);
-        QPixmap preview(144, 88); preview.fill(Qt::transparent); preview.setDevicePixelRatio(2);
-        {
-            QPainter painter(&preview); painter.setRenderHint(QPainter::Antialiasing);
-            painter.setPen(QPen(palette.borderColor, 1));
-            painter.setBrush(palette.backgroundColor);
-            painter.drawRoundedRect(QRectF(1, 1, 70, 42), 5, 5);
-            painter.fillRect(QRectF(2, 9, 16, 28), palette.panelColor);
-            painter.fillRect(QRectF(23, 14, 41, 3), palette.accentColor);
-            painter.fillRect(QRectF(23, 22, 28, 2), palette.textSecondaryColor);
-            painter.fillRect(QRectF(23, 28, 34, 2), palette.dividerColor);
-            painter.setPen(Qt::NoPen); painter.setBrush(palette.accentColor);
-            painter.drawEllipse(QPointF(36, 38), 2, 2);
-        }
-        button->setIcon(QIcon(preview));
-        button->setIconSize(QSize(72,44));
+        const auto theme = QtMusicTheme::themeById(normalizedId);
+        button->setIcon(themePreview(theme));
+        const auto path = LibraryArt::image(theme.backgroundColor, theme.sceneImage);
+        auto entry = std::find_if(m_pendingScenes.begin(), m_pendingScenes.end(),
+            [&](const auto& batch) { return batch.first == path; });
+        if (entry == m_pendingScenes.end()) m_pendingScenes.append({path, QStringList{normalizedId}});
+        else entry->second.append(normalizedId);
+        button->setIconSize(QSize(122,68));
         button->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
         m_choicesLayout->addWidget(button,choiceIndex/2,choiceIndex%2);
         ++choiceIndex;
@@ -230,13 +310,27 @@ void ThemeSwitcherPlugin::rebuildThemeChoices()
         });
     }
     reflowChoices();
+    if (m_page->isVisible() && !m_pendingScenes.isEmpty()) m_previewTimer.start();
+}
+
+void ThemeSwitcherPlugin::loadNextPreview()
+{
+    if (!m_page || !m_page->isVisible() || m_pendingScenes.isEmpty()) return;
+    // Draw the palettes immediately. Decode at most one distinct landscape
+    // per tick, sharing it across variants and starting with the first card.
+    const auto batch = m_pendingScenes.takeFirst();
+    const auto image = readScene(batch.first);
+    for (const auto& id : batch.second)
+        if (auto* button = m_themeButtons.value(id).data())
+            button->setIcon(themePreview(QtMusicTheme::themeById(id), image));
+    if (!m_pendingScenes.isEmpty()) m_previewTimer.start();
 }
 
 void ThemeSwitcherPlugin::reflowChoices()
 {
     if (!m_page || !m_choicesLayout) return;
     auto* scroll = m_page->findChild<QScrollArea*>(QStringLiteral("themeChoicesScroll"));
-    const int columns = scroll && scroll->viewport()->width() >= 700 ? 2 : 1;
+    const int columns = scroll && scroll->viewport()->width() >= 650 ? 2 : 1;
     while (auto* item = m_choicesLayout->takeAt(0)) delete item;
     m_choicesLayout->setColumnStretch(1, columns == 2 ? 1 : 0);
     int index=0;
@@ -248,6 +342,10 @@ void ThemeSwitcherPlugin::reflowChoices()
 
 bool ThemeSwitcherPlugin::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == m_page) {
+        if (event->type() == QEvent::Show && !m_pendingScenes.isEmpty()) m_previewTimer.start();
+        if (event->type() == QEvent::Hide) m_previewTimer.stop();
+    }
     if (event->type() == QEvent::Resize) QTimer::singleShot(0, this, [this] { reflowChoices(); });
     return QObject::eventFilter(watched,event);
 }
@@ -269,8 +367,15 @@ void ThemeSwitcherPlugin::chooseBackgroundImage()
     if (file.isEmpty()) return;
     QString error;
     if (!themeManager()->setBackgroundImage(file,&error)) {
-        QMessageBox::warning(m_page,QStringLiteral("无法更换背景图"),error);
+        MusicFeedback::warning(m_page,QStringLiteral("无法更换背景图"),error);
         return;
+    }
+    const auto id = themeManager()->currentTheme();
+    if (auto* button = m_themeButtons.value(id).data()) {
+        for (auto& batch : m_pendingScenes) batch.second.removeAll(id);
+        m_pendingScenes.removeIf([](const auto& batch) { return batch.second.isEmpty(); });
+        const auto theme = QtMusicTheme::themeById(id);
+        button->setIcon(themePreview(theme, readScene(LibraryArt::image(theme.backgroundColor, theme.sceneImage))));
     }
     refreshState();
 }
@@ -281,11 +386,8 @@ void ThemeSwitcherPlugin::refreshState()
     const QString themeId = snapshot.themeId.isEmpty() ? QStringLiteral("unknown") : snapshot.themeId;
     if (m_currentLabel)
     {
-        m_currentLabel->setText(
-            QStringLiteral("当前主题：%1")
-                .arg(snapshot.displayName.isEmpty()
-                         ? displayNameForTheme(themeId)
-                         : snapshot.displayName));
+        m_currentLabel->setText(QStringLiteral("正在使用「%1」")
+            .arg(displayNameForTheme(themeId).section(QStringLiteral(" · "), 0, 0)));
     }
     setChoiceState(themeId);
 }
@@ -312,8 +414,8 @@ QString ThemeSwitcherPlugin::displayNameForTheme(
     const QString& themeId) const
 {
     if (themeId == QStringLiteral("midnight_forest")) return QStringLiteral("午夜森林 · 松绿与柔金");
-    if (themeId == QStringLiteral("stage_dark")) return QStringLiteral("暗色舞台 · 炭灰与柔和杏色");
-    if (themeId == QStringLiteral("studio_light")) return QStringLiteral("明亮工作室 · 暖白与陶土色");
+    if (themeId == QStringLiteral("stage_dark")) return QStringLiteral("月下行舟 · 深蓝与琥珀色");
+    if (themeId == QStringLiteral("studio_light")) return QStringLiteral("湖畔日落 · 暖白与陶土色");
     if (themeId == QStringLiteral("warm_paper")) return QStringLiteral("暖纸 · 奶油纸色与陶土红");
     if (themeId == QStringLiteral("cyberpunk")) return QStringLiteral("赛博朋克 · 雨夜都市 / 霓虹玻璃");
     if (themeId == QStringLiteral("tavern_adventure")) return QStringLiteral("酒馆冒险 · 深木棕与烛光金");

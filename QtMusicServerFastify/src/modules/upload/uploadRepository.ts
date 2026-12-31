@@ -17,8 +17,10 @@ export interface UploadSqlPool {
 }
 
 export interface UploadRepository {
+  reserveIntake(record: UploadRecord, sinceIso: string, limit: number): Promise<boolean>;
   create(record: UploadRecord): Promise<UploadRecord>;
   findById(uploadId: string): Promise<UploadRecord | null>;
+  pendingCount(): Promise<number>;
   listPending(limit: number, offset: number): Promise<UploadRecord[]>;
   countAcceptedSince(userId: string, sinceIso: string): Promise<number>;
   completeIntake(

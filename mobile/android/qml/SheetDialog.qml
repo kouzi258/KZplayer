@@ -27,11 +27,10 @@ Dialog {
             spacing: 0
         }
     }
-    header: Label {
+    header: PageHeading {
         text: control.title
         textFormat: Text.PlainText
         font.pixelSize: 22
-        font.weight: Font.DemiBold
         color: control.colors.textPrimary
         padding: 20
         bottomPadding: 8

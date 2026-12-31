@@ -4,6 +4,8 @@
 #include "mediasourceresolver.h"
 #include "media_cache/mediacachetypes.h"
 #include "playbackbackend.h"
+#include "interface/IPlaybackBoundary.h"
+#include <QPointer>
 #include "playbackqueue.h"
 #include "playbackrecoverycontroller.h"
 #include "audio_output/audiooutputtypes.h"
@@ -97,9 +99,10 @@ class ILanConnectionService;
 struct MediaCacheError;
 class QTimer;
 
-class PlaybackCoordinator final : public QObject
+class PlaybackCoordinator final : public QObject, public IPlaybackBoundary
 {
     Q_OBJECT
+    Q_INTERFACES(IPlaybackBoundary)
 
 public:
     explicit PlaybackCoordinator(QObject* parent);
@@ -132,6 +135,9 @@ public:
     void previous();
     void next();
     void playIndex(int index);
+    bool armEndStop(QObject* owner) override;
+    bool endStopArmed(const QObject* owner) const override;
+    void cancelEndStop(QObject* owner) override;
     void cyclePlaybackMode();
     void setPlaybackMode(PlaybackMode mode);
     void seekTo(qint64 positionMs);
@@ -263,6 +269,7 @@ private:
     MediaCacheGateway* m_cacheGateway = nullptr;
     NextTrackPrefetcher* m_prefetcher = nullptr;
     PlaybackQueue m_queue;
+    QPointer<QObject> m_endStopOwner;
     PlaybackSnapshot m_snapshot;
     PlayableMedia m_activeMedia;
     quint64 m_sessionId = 0;

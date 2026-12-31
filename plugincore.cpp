@@ -1,4 +1,5 @@
 #include "plugincore.h"
+#include "pluginvaluecopy.h"
 
 #include "themehelper.h"
 #include "themeruntime.h"
@@ -34,7 +35,7 @@ void BasicLogManager::logWarning(const QString& tag, const QString& message) { a
 void BasicLogManager::logError(const QString& tag, const QString& message) { append(LogLevel::ERROR, tag, message); }
 void BasicLogManager::setLogLevel(LogLevel level) { m_level = level; }
 LogLevel BasicLogManager::getLogLevel() const { return m_level; }
-void BasicLogManager::setLogFilePath(const QString& path) { m_logFilePath = path; }
+void BasicLogManager::setLogFilePath(const QString& path) { m_logFilePath = PluginValueCopy::string(path); }
 QString BasicLogManager::getLogFilePath() const { return m_logFilePath; }
 void BasicLogManager::clearLogs() { m_entries.clear(); }
 
@@ -68,8 +69,8 @@ void BasicLogManager::append(LogLevel level, const QString& tag, const QString& 
     LogEntry entry;
     entry.timestamp = QDateTime::currentDateTime().toString(Qt::ISODate);
     entry.level = level;
-    entry.tag = tag;
-    entry.message = message;
+    entry.tag = PluginValueCopy::string(tag);
+    entry.message = PluginValueCopy::string(message);
     m_entries.append(entry);
 
     qInfo() << "[Plugin]" << tag << message;
@@ -302,15 +303,16 @@ QString BasicThemeManager::loadFile(const QString& relativePath) const
     return QString::fromUtf8(file.readAll());
 }
 
-void BasicThemeManager::registerWidget(const QString& ownerId, QWidget* widget)
+void BasicThemeManager::registerWidget(const QString&, QWidget* widget)
 {
-    m_listeners[ownerId].append(QPointer<QWidget>(widget));
-    if (widget)
-    {
-        widget->setProperty("themeApiVersion", QtMusicTheme::ThemeApiVersion);
-        widget->setProperty("themeId", m_currentTheme);
-        ThemeRuntime::instance().registerWidget(widget);
-    }
+    if (!widget) return;
+    // Theme updates target the widgets themselves. An owner id may be a
+    // literal in a DLL that is later unloaded and loaded at a new address.
+    m_listeners.removeIf([](const auto& listener) { return listener.isNull(); });
+    if (!m_listeners.contains(widget)) m_listeners.append(widget);
+    widget->setProperty("themeApiVersion", QtMusicTheme::ThemeApiVersion);
+    widget->setProperty("themeId", m_currentTheme);
+    ThemeRuntime::instance().registerWidget(widget);
 }
 
 ThemeSnapshot BasicThemeManager::snapshotForTheme(const QString& themeName) const
@@ -333,41 +335,22 @@ ThemeSnapshot BasicThemeManager::snapshotForTheme(const QString& themeName) cons
 
 void BasicThemeManager::markRegisteredWidgets()
 {
-    for (auto it = m_listeners.begin(); it != m_listeners.end(); ++it)
+    m_listeners.removeIf([](const auto& listener) { return listener.isNull(); });
+    const auto widgets = m_listeners;
+    for (const auto& widget : widgets)
     {
-        auto& widgets = it.value();
-        for (auto widgetIt = widgets.begin(); widgetIt != widgets.end();)
-        {
-            QWidget* widget = widgetIt->data();
-            if (!widget)
-            {
-                widgetIt = widgets.erase(widgetIt);
-                continue;
-            }
-            widget->setProperty("themeApiVersion", QtMusicTheme::ThemeApiVersion);
-            widget->setProperty("themeId", m_currentTheme);
-            ++widgetIt;
-        }
+        if (widget) widget->setProperty("themeApiVersion", QtMusicTheme::ThemeApiVersion);
+        if (widget) widget->setProperty("themeId", m_currentTheme);
     }
 }
 
 void BasicThemeManager::refreshRegisteredWidgets()
 {
-    for (auto it = m_listeners.begin(); it != m_listeners.end(); ++it)
+    const auto widgets = m_listeners;
+    for (const auto& widget : widgets)
     {
-        auto& widgets = it.value();
-        for (auto widgetIt = widgets.begin(); widgetIt != widgets.end();)
-        {
-            QWidget* widget = widgetIt->data();
-            if (!widget)
-            {
-                widgetIt = widgets.erase(widgetIt);
-                continue;
-            }
-            ThemeRuntime::instance().registerWidget(widget);
-            widget->update();
-            ++widgetIt;
-        }
+        if (widget) ThemeRuntime::instance().registerWidget(widget);
+        if (widget) widget->update();
     }
 }
 

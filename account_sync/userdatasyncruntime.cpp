@@ -200,7 +200,7 @@ void UserDataSyncRuntime::handleSessionChanged()
         m_coordinator->setAccountId(identity.isEmpty() ? QString() : session.userId);
     const quint64 generation = m_sessionGeneration;
     refreshSnapshot();
-    notifyObservers();
+    emit snapshotChanged();
     if (generation != m_sessionGeneration
         || m_accountSession->snapshot().state != session.state) return;
     if (session.state == AccountSessionState::SignedIn
@@ -286,7 +286,7 @@ void UserDataSyncRuntime::beginSynchronization(bool retainAuthorizationRetry)
         // No cursor advances and no pending mutations leave the device until ready.
         m_snapshot.errorMessage.clear();
         refreshSnapshot();
-        notifyObservers();
+        emit snapshotChanged();
         return;
     }
     m_coordinator->setAccountId(session.userId);
@@ -296,7 +296,7 @@ void UserDataSyncRuntime::beginSynchronization(bool retainAuthorizationRetry)
     m_snapshot.errorMessage.clear();
     const quint64 generation = m_sessionGeneration;
     refreshSnapshot();
-    notifyObservers();
+    emit snapshotChanged();
     if (generation != m_sessionGeneration || !m_snapshot.synchronizing) return;
     uploadPending();
 }
@@ -339,7 +339,7 @@ bool UserDataSyncRuntime::setFavorite(
     m_coordinator->setAccountId(sessionIdentity(session).isEmpty() ? QString() : session.userId);
     const bool changed = m_coordinator->setFavorite(track, liked, errorMessage);
     refreshSnapshot();
-    notifyObservers();
+    emit snapshotChanged();
     if (changed && !m_coordinator->accountId().isEmpty()) synchronize();
     return changed;
 }
@@ -351,7 +351,7 @@ bool UserDataSyncRuntime::keepFavoriteOnDevice(
     const bool changed = m_coordinator
         && m_coordinator->keepFavoriteOnDevice(mediaId, errorMessage);
     refreshSnapshot();
-    notifyObservers();
+    emit snapshotChanged();
     return changed;
 }
 
@@ -362,7 +362,7 @@ bool UserDataSyncRuntime::hideFavoriteOnDevice(
     const bool changed = m_coordinator
         && m_coordinator->hideFavoriteOnDevice(mediaId, errorMessage);
     refreshSnapshot();
-    notifyObservers();
+    emit snapshotChanged();
     return changed;
 }
 
@@ -444,7 +444,7 @@ bool UserDataSyncRuntime::updateInboxMessage(
         if (changed)
         {
             refreshSnapshot();
-            notifyObservers();
+            emit snapshotChanged();
             synchronize();
         }
         return changed;
@@ -476,7 +476,7 @@ bool UserDataSyncRuntime::markAllInboxRead(QString* errorMessage)
     if (changed)
     {
         refreshSnapshot();
-        notifyObservers();
+        emit snapshotChanged();
         synchronize();
     }
     return ok;
@@ -484,7 +484,9 @@ bool UserDataSyncRuntime::markAllInboxRead(QString* errorMessage)
 
 void UserDataSyncRuntime::observe(QObject* context, std::function<void()> observer)
 {
-    if (context && observer) m_observers.append({context, std::move(observer)});
+    // The context owns the connection. Release plugin callbacks before DLL unload.
+    if (context && observer)
+        connect(this, &UserDataSyncRuntime::snapshotChanged, context, std::move(observer));
 }
 
 void UserDataSyncRuntime::uploadPending()
@@ -827,7 +829,7 @@ void UserDataSyncRuntime::finish()
     m_snapshot.synchronizing = false;
     m_snapshot.errorMessage.clear();
     refreshSnapshot();
-    notifyObservers();
+    emit snapshotChanged();
     if (m_repeatRequested)
     {
         m_repeatRequested = false;
@@ -843,7 +845,7 @@ void UserDataSyncRuntime::fail(const QString& message)
     m_inboxMessages.clear();
     m_inboxPages.clear();
     refreshSnapshot();
-    notifyObservers();
+    emit snapshotChanged();
 }
 
 void UserDataSyncRuntime::refreshSnapshot()
@@ -853,21 +855,4 @@ void UserDataSyncRuntime::refreshSnapshot()
     m_snapshot.cursor = m_coordinator->cursor();
     m_snapshot.pendingCount = m_coordinator->pendingCount();
     m_snapshot.unreadInboxCount = unreadInboxCount();
-}
-
-void UserDataSyncRuntime::notifyObservers()
-{
-    QList<Observer> callbacks;
-    for (qsizetype index = m_observers.size(); index > 0; --index)
-    {
-        const qsizetype current = index - 1;
-        if (m_observers.at(current).context.isNull())
-        {
-            m_observers.removeAt(current);
-            continue;
-        }
-        callbacks.append(m_observers.at(current));
-    }
-    for (const auto& observer : callbacks)
-        if (observer.context) observer.callback();
 }

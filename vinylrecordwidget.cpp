@@ -4,7 +4,9 @@
 #include <QHideEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QRadialGradient>
+#include "widgets/libraryart.h"
+#include "widgets/uimotion.h"
+#include <QDynamicPropertyChangeEvent>
 #include <QEasingCurve>
 #include <QShowEvent>
 #include <QSizePolicy>
@@ -19,13 +21,23 @@ VinylRecordWidget::VinylRecordWidget(QWidget* parent)
     , m_stopAnimation(new QVariantAnimation(this))
     , m_coverTransition(new QVariantAnimation(this))
 {
-    setMinimumSize(220, 220);
+    setMinimumSize(130,120);
+    setObjectName("immersiveRecord");
+    qApp->installEventFilter(this);
+    m_slide=new QVariantAnimation(this);
+    m_slide->setEasingCurve(QEasingCurve::OutQuint);
+    m_slide->setDuration(570);
+    connect(m_slide,&QVariantAnimation::valueChanged,this,[this](const QVariant& value) {
+        m_reveal=value.toReal();
+        update();
+    });
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_rotationTimer->setTimerType(Qt::PreciseTimer);
-    m_rotationTimer->setInterval(33);
+    m_rotationTimer->setInterval(20);
+    m_rotationTimer->setObjectName("recordSpin");
     connect(m_rotationTimer, &QTimer::timeout, this, [this]() {
         const qint64 elapsedMs = qMax<qint64>(0, m_elapsed.restart());
-        m_angle = std::fmod(m_angle + elapsedMs * 0.015, 360.0);
+        m_angle = std::fmod(m_angle + elapsedMs * 0.032, 360.0);
         update();
     });
     m_stopAnimation->setDuration(280);
@@ -37,7 +49,7 @@ VinylRecordWidget::VinylRecordWidget(QWidget* parent)
         m_angle = std::fmod(value.toReal(), 360.0);
         update();
     });
-    m_coverTransition->setDuration(220);
+    m_coverTransition->setDuration(480);
     m_coverTransition->setEasingCurve(QEasingCurve::InOutCubic);
     connect(m_coverTransition,
             &QVariantAnimation::valueChanged,
@@ -62,9 +74,10 @@ void VinylRecordWidget::setCoverPixmap(const QPixmap& cover)
     }
 
     m_coverTransition->stop();
-    if (isVisible() && !m_cover.isNull() && !cover.isNull())
+    m_previousCover = m_jacket;
+    m_jacket = {};
+    if (m_animationEnabled && UiMotion::enabled(this) && !m_previousCover.isNull())
     {
-        m_previousCover = m_cover;
         m_cover = cover;
         m_coverTransitionProgress = 0.0;
         m_coverTransition->setStartValue(0.0);
@@ -87,10 +100,11 @@ void VinylRecordWidget::setPlaying(bool playing)
     }
     const bool wasPlaying = m_playing;
     m_playing = playing;
-    if (!playing && wasPlaying && m_animationEnabled && isVisible())
+    if (!playing && wasPlaying && m_animationEnabled && UiMotion::enabled(this))
     {
         m_rotationTimer->stop();
         m_stopAnimation->stop();
+        updateReveal();
         m_stopAnimation->setStartValue(m_angle);
         m_stopAnimation->setEndValue(m_angle + 9.0);
         m_stopAnimation->start();
@@ -108,6 +122,7 @@ void VinylRecordWidget::setAnimationEnabled(bool enabled)
     m_animationEnabled = enabled;
     if (!enabled)
     {
+        updateReveal();
         m_rotationTimer->stop();
         m_stopAnimation->stop();
         m_coverTransition->stop();
@@ -135,155 +150,181 @@ void VinylRecordWidget::setAudioEnergy(qreal rms, qreal peak)
 
 QSize VinylRecordWidget::sizeHint() const
 {
-    return QSize(390, 390);
+    return QSize(560,380);
 }
 
-void VinylRecordWidget::paintEvent(QPaintEvent* event)
+// Cache the stationary print at the actual screen scale. The groove reflections
+// can then move independently without resampling a full-resolution cover every frame.
+void VinylRecordWidget::prepareJacket(int side)
 {
-    Q_UNUSED(event);
+    const int px=qMax(1,qRound(side*devicePixelRatioF()));
+    if (m_jacket.width()==px && m_jacket.devicePixelRatioF()==devicePixelRatioF()) return;
+    const QColor paper=themeColor("color.windowBg",palette().color(QPalette::Window));
+    const QColor ink=themeColor("color.accent",palette().color(QPalette::Highlight));
+    QPixmap source=m_cover;
+    if (source.isNull()) {
+        const QString scene=themeSnapshot().tokens.value("scene.image").toString();
+        source=QPixmap(LibraryArt::image(paper,scene));
+    }
+    m_jacket=QPixmap(px,px);
+    m_jacket.setDevicePixelRatio(devicePixelRatioF());
+    m_jacket.fill(Qt::transparent);
+    QPainter p(&m_jacket);
+    p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+    QRectF r(0,0,side,side);
+    QPainterPath clip;
+    clip.addRoundedRect(r,side*.043,side*.043);
+    p.setClipPath(clip);
+    p.fillRect(r,ink);
+    if (!source.isNull()) {
+        const qreal extent=qMin(source.width(),source.height());
+        const qreal crop=m_cover.isNull() && themeSnapshot().tokens.value("scene.image").toString().isEmpty()
+            ? (paper.lightness()<135 ? .77 : .845) : .5;
+        p.drawPixmap(r,source,QRectF((source.width()-extent)*crop,(source.height()-extent)*.5,extent,extent));
+    } else {
+        p.setPen(QPen(QColor(255,249,227,190),side*.006));
+        for(int i=0;i<16;++i) p.drawEllipse(r.center(),side*(.04+.04*i),side*(.04+.04*i));
+    }
+    QLinearGradient spine(0,0,side,0);
+    spine.setColorAt(0,QColor(15,10,7,104));
+    spine.setColorAt(.015,QColor(255,253,240,44));
+    spine.setColorAt(.038,QColor(255,253,240,17));
+    spine.setColorAt(.044,QColor(12,11,12,40));
+    spine.setColorAt(.05,Qt::transparent);
+    spine.setColorAt(.92,Qt::transparent);
+    spine.setColorAt(1,QColor(8,9,12,36));
+    p.fillRect(r,spine);
+    QLinearGradient gloss(0,0,side*.88,side);
+    gloss.setColorAt(0,QColor(255,253,240,35));
+    gloss.setColorAt(.6,Qt::transparent);
+    gloss.setColorAt(1,QColor(0,0,12,36));
+    p.fillRect(r,gloss);
+    p.setPen(QPen(QColor(255,255,255,92),1.4));
+    p.drawPath(clip);
+}
 
-    const qreal diameter = qMax<qreal>(
-        0.0,
-        qMin(width(), height()) - 28.0);
-    const QRectF discRect(
-        (width() - diameter) / 2.0,
-        (height() - diameter) / 2.0,
-        diameter,
-        diameter);
-    if (discRect.isEmpty())
-    {
+void VinylRecordWidget::paintEvent(QPaintEvent*)
+{
+    const int side=qFloor(qMin((width()-34.)/1.49,height()-38.));
+    if (side<8) return;
+    prepareJacket(side);
+    const qreal pulse=m_animationEnabled && !qApp->property("qtMusicReducedMotion").toBool()
+        ? m_audioRms*.017+m_audioPeak*.008 : 0.;
+    const qreal handover=std::sin(m_coverTransitionProgress*3.14159265);
+    const qreal reveal=m_reveal-.19*handover;
+    const qreal radius=side*(.479+pulse);
+    const QPointF jacketCenter(width()*.5-side*reveal*.5,height()*.5-4);
+    const QPointF spindle=jacketCenter+QPointF(side*reveal,0.);
+    const QRectF jacket(jacketCenter.x()-side*.5,jacketCenter.y()-side*.5,side,side);
+
+    QPainter p(this);
+    p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+    p.setPen(Qt::NoPen);
+    for(int i=15;i>0;--i) {
+        p.setBrush(QColor(15,20,27,2+(15-i)/3));
+        p.drawEllipse(spindle+QPointF(1,9),radius+i*.85,radius+i*.85);
+        p.drawRoundedRect(jacket.adjusted(-i,9-i,i,9+i),side*.043+i,side*.043+i);
+    }
+    const QColor accent=themeColor("color.accent",palette().color(QPalette::Highlight));
+    const bool dark=palette().color(QPalette::Window).lightness()<135;
+    const QColor label=dark?QColor("#e48054"):accent.lighter(120);
+    p.save();
+    p.translate(spindle);
+    p.scale(radius/100.,radius/100.);
+    QConicalGradient sheen(QPointF(0,0),-19);
+    const QColor black("#13141a"), glint("#4c4d53");
+    sheen.setColorAt(0.,black); sheen.setColorAt(.085,QColor("#292a30"));
+    sheen.setColorAt(.154,glint); sheen.setColorAt(.225,QColor("#202127"));
+    sheen.setColorAt(.34,QColor("#111117")); sheen.setColorAt(.50,black);
+    sheen.setColorAt(.64,glint); sheen.setColorAt(.77,QColor("#23232a"));
+    sheen.setColorAt(.91,QColor("#111117")); sheen.setColorAt(1.,black);
+    p.setPen(QPen(QColor("#17171b"),1));
+    p.setBrush(sheen);
+    p.drawEllipse(QPointF(),100,100);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(255,255,255,88),.68));
+    p.drawEllipse(QPointF(),98.6,98.6);
+    for(int i=0;i<42;++i) {
+        const qreal r=39+i*1.4;
+        p.setPen(QPen(i%7==0?QColor(254,243,225,49):QColor(235,237,240,19),i%7==0?.65:.39));
+        p.drawEllipse(QPointF(),r,r);
+    }
+    p.rotate(m_angle);
+    p.setPen(QPen(QColor(255,249,229,85),.8,Qt::SolidLine,Qt::RoundCap));
+    p.drawArc(QRectF(-87,-87,174,174),24*16,33*16);
+    p.drawArc(QRectF(-67,-67,134,134),192*16,29*16);
+    p.drawArc(QRectF(-57,-57,114,114),43*16,13*16);
+    p.setPen(QPen(QColor(10,11,16),2));
+    p.setBrush(label);
+    p.drawEllipse(QPointF(),34,34);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor("#ffe3ac"));
+    p.drawPie(QRectF(-33,-33,66,66),0,180*16);
+    p.setBrush(label.darker(135));
+    p.drawRoundedRect(QRectF(-12,-22,24,4),2,2);
+    p.setBrush(QColor(255,242,224,218));
+    p.drawRoundedRect(QRectF(-8,17,16,1.7),.85,.85);
+    p.drawRoundedRect(QRectF(-5,21,10,1.5),.75,.75);
+    p.setPen(QPen(QColor(255,255,255,100),1));
+    p.setBrush(QColor("#202024"));
+    p.drawEllipse(QPointF(),4,4);
+    p.restore();
+
+    QLinearGradient shade(jacket.right()-1,0,jacket.right()+side*.10,0);
+    shade.setColorAt(0,QColor(4,4,12,138)); shade.setColorAt(1,Qt::transparent);
+    p.save();
+    QPainterPath disc;
+    disc.addEllipse(spindle,radius,radius);
+    p.setClipPath(disc);
+    p.fillRect(QRectF(jacket.right()-1,jacket.top(),side*.11,side),shade);
+    p.restore();
+
+    if (!m_previousCover.isNull() && m_coverTransitionProgress<1.) {
+        p.drawPixmap(jacket,m_previousCover,m_previousCover.rect());
+        p.setOpacity(m_coverTransitionProgress);
+    }
+    p.drawPixmap(jacket,m_jacket,m_jacket.rect());
+}
+
+void VinylRecordWidget::onThemeChanged()
+{
+    m_jacket=QPixmap();
+    update();
+}
+
+void VinylRecordWidget::enterEvent(QEnterEvent* event)
+{
+    ThemeAwareWidget::enterEvent(event);
+    updateReveal();
+}
+
+void VinylRecordWidget::leaveEvent(QEvent* event)
+{
+    ThemeAwareWidget::leaveEvent(event);
+    updateReveal();
+}
+
+bool VinylRecordWidget::eventFilter(QObject* object,QEvent* event)
+{
+    if (object==qApp && event->type()==QEvent::DynamicPropertyChange
+        && static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName()=="qtMusicReducedMotion")
+        updateAnimationState();
+    return false;
+}
+
+void VinylRecordWidget::updateReveal()
+{
+    const bool motion=m_animationEnabled && UiMotion::enabled(this);
+    const qreal goal=motion && underMouse()?.502:(m_playing?.437:.28);
+    m_slide->stop();
+    if (!motion || qAbs(goal-m_reveal)<.001) {
+        m_reveal=goal;
+        update();
         return;
     }
-
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-
-    QColor shadow = themeColor(
-        QStringLiteral("color.textPrimary"),
-        palette().color(QPalette::Shadow));
-    shadow.setAlpha(42);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(shadow);
-    painter.drawEllipse(discRect.translated(0, 10));
-
-    if (m_audioPeak > 0.02)
-    {
-        QColor pulse = themeColor(
-            QStringLiteral("color.accent"),
-            palette().color(QPalette::Highlight));
-        pulse.setAlphaF(qBound(
-            0.0,
-            m_audioPeak * 0.28,
-            0.28));
-        painter.setPen(QPen(pulse,
-                            2.0 + m_audioPeak * 4.0));
-        painter.setBrush(Qt::NoBrush);
-        const qreal glowInset =
-            4.0 - m_audioPeak * 3.0;
-        painter.drawEllipse(
-            discRect.adjusted(glowInset,
-                              glowInset,
-                              -glowInset,
-                              -glowInset));
-    }
-
-    painter.save();
-    painter.translate(discRect.center());
-    const qreal pulseScale =
-        1.0 + m_audioRms * 0.018 + m_audioPeak * 0.008;
-    painter.scale(pulseScale, pulseScale);
-    painter.rotate(m_angle);
-    painter.translate(-discRect.center());
-
-    const QColor accent = themeColor(
-        QStringLiteral("color.accent"),
-        palette().color(QPalette::Highlight));
-    const QColor secondary = themeColor(
-        QStringLiteral("color.accentSecondary"),
-        palette().color(QPalette::LinkVisited));
-    const QColor recordBase = themeColor(
-        QStringLiteral("color.playerRecordBase"),
-        QColor(QStringLiteral("#0A0E13")));
-    const QColor recordHighlight = themeColor(
-        QStringLiteral("color.playerRecordHighlight"),
-        QColor(QStringLiteral("#283440")));
-    const QColor spindle = themeColor(
-        QStringLiteral("color.playerRecordSpindle"),
-        QColor(QStringLiteral("#EEF3F7")));
-
-    QConicalGradient sheen(discRect.center(), 20);
-    sheen.setColorAt(0.0, recordBase);
-    sheen.setColorAt(0.18, recordHighlight);
-    sheen.setColorAt(0.36, recordBase.darker(112));
-    sheen.setColorAt(0.62, accent.darker(320));
-    sheen.setColorAt(0.82, recordHighlight.darker(120));
-    sheen.setColorAt(1.0, recordBase);
-    painter.setBrush(sheen);
-    painter.setPen(QPen(QColor(255, 255, 255, 34), 1.0));
-    painter.drawEllipse(discRect);
-
-    for (int ring = 1; ring <= 14; ++ring)
-    {
-        const qreal inset = diameter * (0.035 + ring * 0.022);
-        QColor groove = ring % 3 == 0 ? secondary : QColor(Qt::white);
-        groove.setAlpha(ring % 3 == 0 ? 30 : 18);
-        painter.setPen(QPen(groove, 0.8));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawEllipse(discRect.adjusted(inset, inset, -inset, -inset));
-    }
-
-    const qreal labelDiameter = diameter * 0.42;
-    const QRectF labelRect(
-        discRect.center().x() - labelDiameter / 2.0,
-        discRect.center().y() - labelDiameter / 2.0,
-        labelDiameter,
-        labelDiameter);
-    QPainterPath clip;
-    clip.addEllipse(labelRect);
-    painter.setClipPath(clip);
-    if (!m_cover.isNull())
-    {
-        const auto drawCover = [&painter, &labelRect](
-                                   const QPixmap& pixmap,
-                                   qreal opacity) {
-            if (pixmap.isNull() || opacity <= 0.0)
-            {
-                return;
-            }
-            const QPixmap scaled = pixmap.scaled(
-                labelRect.size().toSize(),
-                Qt::KeepAspectRatioByExpanding,
-                Qt::SmoothTransformation);
-            const QPointF topLeft(
-                labelRect.center().x() - scaled.width() / 2.0,
-                labelRect.center().y() - scaled.height() / 2.0);
-            painter.save();
-            painter.setOpacity(opacity);
-            painter.drawPixmap(topLeft, scaled);
-            painter.restore();
-        };
-        drawCover(m_previousCover,
-                  1.0 - m_coverTransitionProgress);
-        drawCover(m_cover, m_coverTransitionProgress);
-    }
-    else
-    {
-        QRadialGradient labelGradient(labelRect.center(),
-                                      labelDiameter / 2.0);
-        labelGradient.setColorAt(0.0, secondary.lighter(145));
-        labelGradient.setColorAt(0.58, accent);
-        labelGradient.setColorAt(1.0, accent.darker(160));
-        painter.fillPath(clip, labelGradient);
-    }
-    painter.setClipping(false);
-
-    painter.setPen(QPen(QColor(255, 255, 255, 92), 1.0));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawEllipse(labelRect);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(spindle);
-    painter.drawEllipse(discRect.center(), diameter * 0.016, diameter * 0.016);
-    painter.restore();
+    m_slide->setStartValue(m_reveal);
+    m_slide->setEndValue(goal);
+    m_slide->start();
 }
 
 void VinylRecordWidget::showEvent(QShowEvent* event)
@@ -294,6 +335,7 @@ void VinylRecordWidget::showEvent(QShowEvent* event)
 
 void VinylRecordWidget::hideEvent(QHideEvent* event)
 {
+    m_slide->stop();
     m_rotationTimer->stop();
     m_stopAnimation->stop();
     m_coverTransition->stop();
@@ -304,7 +346,14 @@ void VinylRecordWidget::hideEvent(QHideEvent* event)
 
 void VinylRecordWidget::updateAnimationState()
 {
-    if (m_playing && m_animationEnabled && isVisible())
+    updateReveal();
+    if (!m_animationEnabled || !UiMotion::enabled(this)) {
+        m_stopAnimation->stop();
+        m_coverTransition->stop();
+        m_previousCover={};
+        m_coverTransitionProgress=1.;
+    }
+    if (m_playing && m_animationEnabled && UiMotion::enabled(this))
     {
         m_stopAnimation->stop();
         m_elapsed.restart();

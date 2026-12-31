@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QPointer>
+#include <QRandomGenerator>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
@@ -233,6 +234,40 @@ void MusicToolService::execute(QObject *owner, QObject *operation,
             {{"page", request.arguments.value("page")}, {"opened", opened}});
         return;
     }
+    if (request.command == "seek") {
+        seek(operation, request, checked);
+        return;
+    }
+    if (request.command == "queue.list") {
+        queueList(request, checked);
+        return;
+    }
+    if (request.command == "favorite.set") {
+        if (!m_context.playback || !m_context.favorite) {
+            checked("failed", "PROVIDER_UNAVAILABLE", {}); return;
+        }
+        const auto before = m_context.playback();
+        if (request.expectedControlRevision != qint64(before.controlRevision)) {
+            checked("superseded", "STALE_CONTEXT", {}); return;
+        }
+        if (!before.hasCurrent || before.currentItem.musicId.isEmpty()) {
+            checked("failed", "NO_CURRENT_TRACK", {}); return;
+        }
+        const bool liked = request.arguments.value("liked").toBool();
+        if (!m_context.favorite(before.currentItem, liked)) {
+            checked("failed", "FAVORITE_FAILED", {}); return;
+        }
+        checked("succeeded", "OK", {{"title", before.currentItem.title.left(512)}, {"liked", liked}});
+        return;
+    }
+    if (request.command == "volume.adjust" && m_context.playback) {
+        auto absolute = request;
+        absolute.command = QStringLiteral("volume.set");
+        const int volume = m_context.playback().volume + request.arguments.value("delta").toInt();
+        absolute.arguments = {{"value", qBound(0, volume, 100)}};
+        configure(operation, absolute, checked);
+        return;
+    }
     if (request.command == "volume.set" || request.command == "mute.set" || request.command == "mode.set") {
         configure(operation, request, checked);
         return;
@@ -245,6 +280,29 @@ void MusicToolService::execute(QObject *owner, QObject *operation,
     if (request.command == "search" || request.command.startsWith("tags."))
     {
         search(owner, operation, request, checked);
+        return;
+    }
+    if (request.command == "track.current") {
+        if (!m_context.playback || request.expectedControlRevision != controlRevision()) {
+            checked("superseded", "STALE_CONTEXT", {}); return;
+        }
+        const auto now = m_context.playback();
+        if (!now.hasCurrent || now.currentItem.musicId.isEmpty()) {
+            checked("failed", "NO_CURRENT_TRACK", {}); return;
+        }
+        const auto &item = now.currentItem;
+        LibraryTrack track;
+        track.assetId = item.musicId;
+        track.entryId = item.libraryEntryId;
+        track.title = item.title;
+        track.artist = item.artist;
+        track.album = item.album;
+        track.sourceUrl = item.url;
+        track.quality = item.quality;
+        track.requestContextId = item.requestContextId;
+        track.durationMs = item.durationMs;
+        track.available = true;
+        checked("succeeded", "OK", trackData(session(owner), track));
         return;
     }
     if (request.command == "track.get")
@@ -264,11 +322,53 @@ void MusicToolService::execute(QObject *owner, QObject *operation,
         playlist(owner, request, checked);
         return;
     }
-    if (request.command == "play" || request.command == "pause" || request.command == "resume"
+    if (request.command == "play" || request.command == "queue.play" || request.command == "library.play"
+        || request.command == "pause" || request.command == "resume"
         || request.command == "stop" || request.command == "next" || request.command == "previous")
         transport(owner, operation, request, checked);
     else checked("failed", "UNKNOWN_COMMAND", {});
 }
+void MusicToolService::queueList(const MusicCommandRequest &request, Completion done)
+{
+    if (!m_context.queue) { done("failed", "PROVIDER_UNAVAILABLE", {}); return; }
+    const auto queue = m_context.queue();
+    const int offset = request.arguments.value("offset").toInt();
+    const int limit = request.arguments.value("limit").toInt(10);
+    QJsonArray rows;
+    for (int i = offset; i < queue.items.size() && i < offset + limit; ++i) {
+        const auto &item = queue.items.at(i);
+        rows.append(QJsonObject{{"number", i + 1}, {"current", queue.currentIndex == i},
+            {"title", item.title.left(128)}, {"artist", item.artist.left(128)}});
+    }
+    done("succeeded", "OK", {{"total", queue.items.size()}, {"tracks", rows}});
+}
+
+void MusicToolService::seek(QObject *operation, const MusicCommandRequest &request, Completion done)
+{
+    if (!m_context.playback || !m_context.configurePlayback || !m_context.observePlayback) {
+        done("failed", "PROVIDER_UNAVAILABLE", {}); return;
+    }
+    const auto before = m_context.playback();
+    if (request.expectedControlRevision != qint64(before.controlRevision)) {
+        done("superseded", "STALE_CONTEXT", {}); return;
+    }
+    if (!before.hasCurrent) { done("failed", "NO_CURRENT_TRACK", {}); return; }
+    if (before.durationMs <= 0 || before.seeking ||
+        (before.status != PlaybackStatus::Playing && before.status != PlaybackStatus::Paused)) {
+        done("failed", "SEEK_UNAVAILABLE", {}); return;
+    }
+    const auto args = request.arguments;
+    qint64 target = args.value("seconds").toInteger() * 1000;
+    if (args.contains("percent"))
+        target = qRound64(before.durationMs * (args.value("percent").toDouble() / 100.0));
+    if (args.contains("deltaSeconds"))
+        target = qMax<qint64>(0, before.positionMs + args.value("deltaSeconds").toInteger() * 1000);
+    if (target > before.durationMs) { done("failed", "SEEK_OUT_OF_RANGE", {}); return; }
+    auto normalized = request;
+    normalized.arguments = {{"positionMs", target}};
+    configure(operation, normalized, done);
+}
+
 void MusicToolService::configure(QObject *operation, const MusicCommandRequest &request, Completion done)
 {
     if (!m_context.playback || !m_context.configurePlayback || !m_context.observePlayback) {
@@ -277,15 +377,23 @@ void MusicToolService::configure(QObject *operation, const MusicCommandRequest &
     if (request.expectedControlRevision != controlRevision()) {
         done("superseded", "STALE_CONTEXT", {}); return;
     }
+    const auto sessionId = m_context.playback().sessionId;
     m_context.configurePlayback(request.command, request.arguments);
     operation->setProperty("submitted", true);
     const auto submitted = m_context.playback();
-    const auto check = [this, done, submitted, request] {
+    const auto check = [this, done, submitted, request, sessionId] {
         const auto now = m_context.playback();
         auto result = statusData();
         result.insert("submitted", true);
-        if (now.controlRevision != submitted.controlRevision || now.sessionId != submitted.sessionId) {
+        if (now.controlRevision != submitted.controlRevision || now.sessionId != sessionId) {
             done("superseded", "SUPERSEDED", result); return;
+        }
+        if (request.command == "seek") {
+            if (now.status == PlaybackStatus::Failed || !now.errorText.isEmpty())
+                done("failed", "SEEK_UNAVAILABLE", result);
+            else if (!now.seeking && qAbs(now.positionMs - request.arguments.value("positionMs").toInteger()) <= 500)
+                done("succeeded", "OK", result);
+            return;
         }
         const bool matches = request.command == "volume.set"
             ? now.volume == request.arguments.value("value").toInt()
@@ -762,8 +870,10 @@ void MusicToolService::playlist(QObject *owner, const MusicCommandRequest &r, Co
     {
         QJsonArray rows;
         QList<LibraryPlaylist> visible;
+        const auto wanted = r.arguments.value("name").toString().trimmed();
         for (const auto &p : library->playlists(&error))
-            if (ids.contains(p.playlistId))
+            if (ids.contains(p.playlistId)
+                && (wanted.isEmpty() || !p.name.trimmed().compare(wanted, Qt::CaseInsensitive)))
                 visible.append(p);
         for (int i = offset; i < qMin(visible.size(), qsizetype(offset + limit)); ++i)
         {
@@ -932,10 +1042,39 @@ void MusicToolService::transport(QObject *owner, QObject *operation, const Music
         return;
     }
     QVector<PlaybackQueueItem> queue;
-    if (r.command == "play")
+    if (r.command == "library.play") {
+        auto *library = m_context.library;
+        if (!library || !library->isReady()) { done("failed", "LIBRARY_UNAVAILABLE", {}); return; }
+        const auto view = r.arguments.value("view").toString();
+        QString error;
+        const auto tracks = library->tracks(view == "favorites" ? LibraryView::Favorites :
+            view == "recent" ? LibraryView::Recent : LibraryView::Local, &error);
+        if (!error.isEmpty()) { done("failed", "DATABASE_ERROR", {}); return; }
+        int count = 0;
+        for (const auto &song : tracks) {
+            if (!song.available || song.sourceUrl.isEmpty() || !song.sourceUrl.isValid()) continue;
+            if (view == "sample") {
+                // Reservoir sampling keeps only one candidate, even for a large library.
+                if (!QRandomGenerator::global()->bounded(++count)) queue = {queueItem(song)};
+            } else {
+                if (queue.size() >= 1000) { done("failed", "PLAYLIST_TOO_LARGE", {}); return; }
+                queue.append(queueItem(song));
+            }
+        }
+        if (queue.isEmpty()) { done("failed", "EMPTY_PLAYLIST", {}); return; }
+    }
+    else if (r.command == "play")
     {
         auto &s = session(owner);
-        if (r.arguments.contains("trackRef"))
+        if (r.arguments.contains("selectionRef")) {
+            const auto tracks = s.selections.value(r.arguments.value("selectionRef").toString());
+            if (tracks.isEmpty()) { done("failed", "UNKNOWN_REFERENCE", {}); return; }
+            for (const auto &track : tracks) {
+                if (!playable(track)) { done("failed", "TRACK_UNAVAILABLE", {}); return; }
+                queue.append(queueItem(track));
+            }
+        }
+        else if (r.arguments.contains("trackRef"))
         {
             const QString ref = r.arguments.value("trackRef").toString();
             if (!s.tracks.contains(ref))
@@ -997,12 +1136,22 @@ void MusicToolService::transport(QObject *owner, QObject *operation, const Music
             }
         }
     }
+    else if (r.command == "queue.play") {
+        if (!m_context.queue || !m_context.playIndex) {
+            done("failed", "PROVIDER_UNAVAILABLE", {}); return;
+        }
+        if (r.arguments.value("number").toInt() > m_context.queue().items.size()) {
+            done("failed", "QUEUE_OUT_OF_RANGE", {}); return;
+        }
+    }
     else if (!m_context.playback().hasCurrent)
     {
         done("failed", "NO_CURRENT_TRACK", {});
         return;
     }
-    m_context.control(r.command, queue);
+    const int index = r.command == "queue.play" ? r.arguments.value("number").toInt() - 1 : -1;
+    if (index >= 0) m_context.playIndex(index);
+    else m_context.control(r.command == "library.play" ? QStringLiteral("play") : r.command, queue);
     operation->setProperty("submitted", true);
     const auto submitted = m_context.playback();
     const auto expected = submitted.controlRevision;
@@ -1010,7 +1159,7 @@ void MusicToolService::transport(QObject *owner, QObject *operation, const Music
     const auto target = r.command == "pause"  ? PlaybackStatus::Paused
                         : r.command == "stop" ? PlaybackStatus::Stopped
                                               : PlaybackStatus::Playing;
-    const auto check = [this, done, expected, targetSession, target] {
+    const auto check = [this, done, expected, targetSession, target, index] {
         const auto now = m_context.playback();
         auto data = statusData();
         data.insert("submitted", true);
@@ -1024,7 +1173,7 @@ void MusicToolService::transport(QObject *owner, QObject *operation, const Music
             done("failed", "PLAYBACK_FAILED", data);
             return;
         }
-        if (now.status == target)
+        if (now.status == target && (index < 0 || (now.hasCurrent && index == now.currentIndex)))
             done("succeeded", target == PlaybackStatus::Playing ? "PLAYING" : "OK", data);
     };
     m_context.observePlayback(operation, check);

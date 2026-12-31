@@ -19,7 +19,8 @@ enum class UserTaskState
     Running,
     Succeeded,
     Failed,
-    Cancelled
+    Cancelled,
+    Paused
 };
 
 struct UserTaskSnapshot

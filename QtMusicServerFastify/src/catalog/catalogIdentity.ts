@@ -10,6 +10,7 @@ const contentTypes = new Map<string, string>([
   ['.mp3', 'audio/mpeg'],
   ['.mpga', 'audio/mpeg'],
   ['.ogg', 'audio/ogg'],
+  ['.opus', 'audio/opus'],
   ['.wav', 'audio/wav'],
   ['.wma', 'audio/x-ms-wma']
 ]);
@@ -25,10 +26,11 @@ export function catalogMediaId(relativePath: string): string {
 export function catalogVersionTag(
   relativePath: string,
   fileSize: number,
-  modifiedMs: number
+  modifiedMs: number,
+  contentHash: string
 ): string {
   return sha256(
-    `qtmusic-catalog-version-v1\0${relativePath}\0${fileSize}\0${modifiedMs}`
+    `qtmusic-catalog-version-v2\0${relativePath}\0${fileSize}\0${modifiedMs}\0${contentHash}`
   );
 }
 

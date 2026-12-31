@@ -34,18 +34,20 @@ MusicList LibraryProjectionAdapter::toMusicList(
             result.append(toMusic(track));
             continue;
         }
-        existing->setSourcePresence(
-            existing->hasLocalSource() || track.hasLocalSource,
-            existing->hasServerSource() || track.hasServerSource);
-        existing->setDownloadComplete(
-            existing->isDownloadComplete() || track.downloadComplete);
-        if (!existing->getMusicUrl().isLocalFile() && track.sourceUrl.isLocalFile())
+        Music merged = *existing;
+        merged.setSourcePresence(
+            merged.hasLocalSource() || track.hasLocalSource,
+            merged.hasServerSource() || track.hasServerSource);
+        merged.setDownloadComplete(
+            merged.isDownloadComplete() || track.downloadComplete);
+        if (!merged.getMusicUrl().isLocalFile() && track.sourceUrl.isLocalFile())
         {
-            existing->setMusicUrl(track.sourceUrl);
-            existing->setLibraryEntryId(track.entryId);
+            merged.setMusicUrl(track.sourceUrl);
+            merged.setLibraryEntryId(track.entryId);
         }
-        if (existing->getDownloadUrl().isEmpty() && track.downloadUrl.isValid())
-            existing->setDownloadUrl(track.downloadUrl.toString());
+        if (merged.getDownloadUrl().isEmpty() && track.downloadUrl.isValid())
+            merged.setDownloadUrl(track.downloadUrl.toString());
+        result.upsert(merged);
     }
     return result;
 }

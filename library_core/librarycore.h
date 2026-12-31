@@ -85,7 +85,7 @@ public:
         QString* errorMessage = nullptr) const;
 
     static QList<LibraryRootSpec> defaultRoots(
-        const QString& applicationDirectory);
+        const QString& applicationDirectory, bool portable = false);
 
 private:
     QString m_databasePath;

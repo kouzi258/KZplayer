@@ -14,11 +14,13 @@ import type {
   User
 } from './types.js';
 
+export type StoreScope = 'inbox' | 'playlists' | 'themes' | 'favorites';
+
 export interface Store {
   health(): Promise<boolean>;
-  read(): Promise<DatabaseShape>;
+  read(scope?: StoreScope): Promise<DatabaseShape>;
   write(data: DatabaseShape): Promise<void>;
-  update<T>(mutator: (data: DatabaseShape) => T | Promise<T>): Promise<T>;
+  update<T>(mutator: (data: DatabaseShape) => T | Promise<T>, scope?: StoreScope): Promise<T>;
   users(): Promise<User[]>;
   tokens(): Promise<Token[]>;
   music(): Promise<MusicRecord[]>;

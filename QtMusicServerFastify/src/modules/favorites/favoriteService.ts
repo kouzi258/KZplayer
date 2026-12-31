@@ -39,7 +39,7 @@ export class FavoriteService {
         quality: String(input.quality ?? ''),
         createdAt: nowIso()
       });
-    });
+    }, 'favorites');
   }
 
   async remove(userId: string, scope: string, musicId: string): Promise<void> {
@@ -47,6 +47,6 @@ export class FavoriteService {
       data.favorites = data.favorites.filter(
         (item) => !(item.userId === userId && item.scope === scope && item.musicId === musicId)
       );
-    });
+    }, 'favorites');
   }
 }

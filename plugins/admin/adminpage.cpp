@@ -1,4 +1,6 @@
 #include "widgets/pageinsets.h"
+#include "widgets/catalogscene.h"
+#include "widgets/elidedlabel.h"
 #include "adminpage.h"
 #include "widgets/pagetransitioncontroller.h"
 
@@ -7,12 +9,10 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QInputDialog>
+#include "widgets/musicfeedback.h"
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPushButton>
-#include <QStyle>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTabWidget>
@@ -50,7 +50,39 @@ QString uploadStateText(const QString& state)
     if (state == "published") return QObject::tr("已入库");
     if (state == "rejected") return QObject::tr("已拒绝");
     if (state == "failed") return QObject::tr("处理失败");
+    if (state == "publishing_failed") return QObject::tr("入库失败");
+    if (state == "rejecting_failed") return QObject::tr("拒绝失败");
     return state;
+}
+
+const QTableWidgetItem* selectedRecord(const QTableWidget* table)
+{
+    const auto* item = table->item(table->currentRow(),0);
+    return item && item->isSelected() ? item : nullptr;
+}
+
+QString selectedId(const QTableWidget* table)
+{
+    const auto* item = selectedRecord(table);
+    return item ? item->data(Qt::UserRole).toString() : QString{};
+}
+
+// Never let a selection move to an unrelated record when a server refresh
+// reorders the list or removes the previously selected row.
+void restoreSelection(QTableWidget* table, const QString& id)
+{
+    if (!id.isEmpty()) {
+        for (int row=0; row<table->rowCount(); ++row) {
+            const auto* item = table->item(row,0);
+            if (item && item->data(Qt::UserRole).toString()==id) {
+                table->setCurrentCell(row,qMax(0,table->currentColumn()),
+                    QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+                return;
+            }
+        }
+    }
+    table->clearSelection();
+    table->setCurrentIndex({});
 }
 }
 
@@ -63,30 +95,38 @@ AdminPage::AdminPage(QWidget* parent)
     layout->setContentsMargins(24, 20, 24, 20);
     layout->setSpacing(12);
     PageInsets::apply(this);
-    auto* title = new QLabel(tr("服务器管理"), this);
+    auto* header = new QWidget(this);
+    m_scene = new CatalogScene(CatalogScene::Kind::Mixer,header);
+    auto* title = new QLabel(tr("服务器管理"),header);
     title->setObjectName(QStringLiteral("pageTitle"));
     title->setProperty("textRole", QStringLiteral("title"));
-    auto* heading = new QHBoxLayout;
-    heading->addWidget(title, 1);
-    layout->addLayout(heading);
-
-    auto* serverRow = new QHBoxLayout;
-    m_serverId = new QLabel(this);
+    m_serverId = new ElidedLabel(header);
     m_serverId->setObjectName(QStringLiteral("adminServerIdentity"));
-    m_serverId->setTextFormat(Qt::PlainText);
-    m_serverId->setWordWrap(true);
-    auto* statusButton = new QPushButton(tr("刷新管理状态"), this);
+    auto* statusButton = new QPushButton(tr("刷新状态"),header);
     statusButton->setObjectName(QStringLiteral("adminStatusButton"));
-    serverRow->addWidget(m_serverId, 1);
-    heading->addWidget(statusButton);
-    m_serverId->setProperty("textRole", QStringLiteral("secondary"));
-    layout->addLayout(serverRow);
+    statusButton->setProperty("primary",true);
+    m_scene->layoutCompact(title,m_serverId,statusButton);
+    layout->addWidget(header);
     m_status = new QLabel(this);
     m_status->setProperty("textRole", QStringLiteral("secondary"));
     m_status->setTextFormat(Qt::PlainText);
     m_status->setWordWrap(true);
     layout->addWidget(m_status);
 
+    m_signInHint = new QWidget(this);
+    auto* hintLayout = new QVBoxLayout(m_signInHint);
+    hintLayout->setSpacing(10);
+    auto* hint = new QLabel(tr("需要管理员权限"),m_signInHint);
+    hint->setProperty("textRole",QStringLiteral("sectionTitle"));
+    auto* detail = new QLabel(tr("在局域网音乐中连接服务器，再到音乐馆登录管理员账户。"),m_signInHint);
+    detail->setProperty("textRole",QStringLiteral("secondary"));
+    detail->setWordWrap(true);
+    detail->setAlignment(Qt::AlignCenter);
+    hintLayout->addStretch();
+    hintLayout->addWidget(hint,0,Qt::AlignHCenter);
+    hintLayout->addWidget(detail);
+    hintLayout->addStretch();
+    layout->addWidget(m_signInHint,1);
     m_managementGroup = new QGroupBox(this);
     m_managementGroup->setObjectName(QStringLiteral("adminManagementGroup"));
     auto* management = new QVBoxLayout(m_managementGroup);
@@ -95,7 +135,7 @@ AdminPage::AdminPage(QWidget* parent)
     m_managementTabs->setObjectName(QStringLiteral("adminManagementTabs"));
     management->addWidget(m_managementTabs, 1);
 
-    m_uploadReviewGroup = new QGroupBox(tr("音乐上传审核"), m_managementGroup);
+    m_uploadReviewGroup = new QGroupBox(m_managementGroup);
     m_uploadReviewGroup->setObjectName(QStringLiteral("adminUploadReviewGroup"));
     auto* uploadLayout = new QVBoxLayout(m_uploadReviewGroup);
     auto* uploadActions = new QHBoxLayout;
@@ -109,17 +149,13 @@ AdminPage::AdminPage(QWidget* parent)
     m_uploadApproveButton->setObjectName(QStringLiteral("adminUploadApproveButton"));
     m_uploadRejectButton->setObjectName(QStringLiteral("adminUploadRejectButton"));
     m_uploadRetryButton->setObjectName(QStringLiteral("adminUploadRetryButton"));
-    m_uploadRefreshButton->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
-    m_uploadPreviewButton->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
-    m_uploadApproveButton->setIcon(style()->standardIcon(QStyle::SP_DialogApplyButton));
-    m_uploadRejectButton->setIcon(style()->standardIcon(QStyle::SP_DialogCancelButton));
-    m_uploadRetryButton->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    m_uploadApproveButton->setProperty("primary",true);
     uploadActions->addWidget(m_uploadRefreshButton);
     uploadActions->addWidget(m_uploadPreviewButton);
-    uploadActions->addWidget(m_uploadApproveButton);
-    uploadActions->addWidget(m_uploadRejectButton);
-    uploadActions->addWidget(m_uploadRetryButton);
     uploadActions->addStretch();
+    uploadActions->addWidget(m_uploadRetryButton);
+    uploadActions->addWidget(m_uploadRejectButton);
+    uploadActions->addWidget(m_uploadApproveButton);
     uploadLayout->addLayout(uploadActions);
     m_uploads = new QTableWidget(0, 7, m_uploadReviewGroup);
     m_uploads->setObjectName(QStringLiteral("adminUploadTable"));
@@ -134,7 +170,7 @@ AdminPage::AdminPage(QWidget* parent)
     uploadLayout->addWidget(m_uploads);
     m_managementTabs->addTab(m_uploadReviewGroup, tr("音乐审核"));
 
-    m_tagReviewGroup = new QGroupBox(tr("标签审核"), m_managementGroup);
+    m_tagReviewGroup = new QGroupBox(m_managementGroup);
     m_tagReviewGroup->setObjectName(QStringLiteral("adminTagReviewGroup"));
     auto* tagLayout = new QVBoxLayout(m_tagReviewGroup);
     auto* tagActions = new QHBoxLayout;
@@ -176,6 +212,8 @@ AdminPage::AdminPage(QWidget* parent)
     m_usersButton = new QPushButton(tr("刷新用户"), m_managementGroup);
     m_devicesButton = new QPushButton(tr("刷新设备"), m_managementGroup);
     m_revokeDeviceButton = new QPushButton(tr("撤销所选设备"), m_managementGroup);
+    m_revokeDeviceButton->setObjectName(QStringLiteral("adminRevokeDevice"));
+    m_revokeDeviceButton->setEnabled(false);
     auto* createToggle = new QPushButton(tr("新建用户"), accountsPage);
     createToggle->setObjectName(QStringLiteral("adminToggleCreateUser"));
     createToggle->setCheckable(true);
@@ -234,6 +272,7 @@ AdminPage::AdminPage(QWidget* parent)
     m_users->setHorizontalHeaderLabels({tr("用户"), tr("显示名称"), tr("角色")});
     m_users->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     m_devices = new QTableWidget(0, 3, m_managementGroup);
+    m_devices->setObjectName(QStringLiteral("adminDeviceTable"));
     m_devices->setHorizontalHeaderLabels({tr("设备"), tr("名称"), tr("最后在线")});
     m_devices->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     auto* accountTables = new QTabWidget(accountsPage);
@@ -252,6 +291,9 @@ AdminPage::AdminPage(QWidget* parent)
     showAccountSection(0);
     for (auto* table : {m_uploads, m_tagProposals, m_users, m_devices}) {
         table->setMinimumHeight(100);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
         table->verticalHeader()->hide();
         table->verticalHeader()->setDefaultSectionSize(48);
         table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -274,7 +316,7 @@ AdminPage::AdminPage(QWidget* parent)
         const QString password = m_newPassword->text();
         if (m_newUsername->text().trimmed().size() < 3 || password.size() < 10)
         {
-            QMessageBox::information(
+            MusicFeedback::information(
                 this, tr("创建用户"), tr("用户名至少 3 个字符，密码至少 10 个字符。"));
             return;
         }
@@ -288,10 +330,10 @@ AdminPage::AdminPage(QWidget* parent)
     connect(m_newPassword, &QLineEdit::returnPressed, m_createUserButton, &QPushButton::click);
     connect(m_devicesButton, &QPushButton::clicked,
             this, &AdminPage::devicesRequested);
+    connect(m_devices, &QTableWidget::itemSelectionChanged, this, &AdminPage::updateDeviceAction);
     connect(m_revokeDeviceButton, &QPushButton::clicked, this, [this]() {
-        const int row = m_devices->currentRow();
-        if (row >= 0 && m_devices->item(row, 0))
-            emit revokeDeviceRequested(m_devices->item(row, 0)->text());
+        const QString id = selectedId(m_devices);
+        if (!id.isEmpty() && m_revokeDeviceButton->isEnabled()) emit revokeDeviceRequested(id);
     });
     connect(m_uploadRefreshButton, &QPushButton::clicked,
             this, &AdminPage::uploadsRequested);
@@ -304,23 +346,28 @@ AdminPage::AdminPage(QWidget* parent)
         if (!uploadId.isEmpty()) emit approveUploadRequested(uploadId, operationId());
     });
     connect(m_uploadRejectButton, &QPushButton::clicked, this, [this]() {
+        const QString id = selectedUploadId(), server = m_activeServer;
         bool accepted = false;
-        const QString reason = QInputDialog::getMultiLineText(
-            this, tr("拒绝上传"), tr("拒绝原因"), {}, &accepted).trimmed();
-        if (accepted) requestRejectForCurrent(reason);
+        const QString reason = MusicFeedback::text(
+            this, tr("拒绝上传"), tr("拒绝原因"), {}, &accepted, true).trimmed();
+        if (accepted && server == m_activeServer && id == selectedUploadId())
+            requestRejectForCurrent(reason);
     });
     connect(m_uploadRetryButton, &QPushButton::clicked, this, [this]() {
         const QString uploadId = selectedUploadId();
+        const QString server = m_activeServer, state = selectedUploadState();
         if (uploadId.isEmpty()) return;
         QString reason;
         if (selectedUploadState() == QStringLiteral("rejecting_failed"))
         {
             bool accepted = false;
-            reason = QInputDialog::getMultiLineText(
-                this, tr("重试拒绝"), tr("拒绝原因"), {}, &accepted).trimmed();
+            reason = MusicFeedback::text(
+                this, tr("重试拒绝"), tr("拒绝原因"), {}, &accepted, true).trimmed();
             if (!accepted || reason.isEmpty()) return;
         }
-        emit retryUploadRequested(uploadId, operationId(), reason);
+        if (server == m_activeServer && uploadId == selectedUploadId()
+            && state == selectedUploadState() && m_uploadRetryButton->isEnabled())
+            emit retryUploadRequested(uploadId, operationId(), reason);
     });
     connect(m_uploads, &QTableWidget::itemSelectionChanged, this, [this]() {
         updateUploadActions(m_busy);
@@ -339,11 +386,13 @@ AdminPage::AdminPage(QWidget* parent)
     });
     connect(m_tagMergeButton, &QPushButton::clicked, this, [this]() {
         const QString id = selectedTagProposalId();
+        const QString server = m_activeServer;
         if (id.isEmpty()) return;
         bool accepted = false;
-        const QString key = QInputDialog::getText(
-            this, tr("合并标签"), tr("目标标签键"), QLineEdit::Normal, {}, &accepted).trimmed();
-        if (!accepted || key.isEmpty()) return;
+        const QString key = MusicFeedback::text(
+            this, tr("合并标签"), tr("目标标签键"), {}, &accepted).trimmed();
+        if (!accepted || key.isEmpty() || server != m_activeServer
+            || id != selectedTagProposalId() || !m_tagMergeButton->isEnabled()) return;
         MusicTagReviewDecision decision;
         decision.kind = MusicTagReviewDecision::Kind::Merge;
         decision.targetTagKey = key;
@@ -354,11 +403,13 @@ AdminPage::AdminPage(QWidget* parent)
     });
     connect(m_tagRejectButton, &QPushButton::clicked, this, [this]() {
         const QString id = selectedTagProposalId();
+        const QString server = m_activeServer;
         if (id.isEmpty()) return;
         bool accepted = false;
-        const QString reason = QInputDialog::getMultiLineText(
-            this, tr("拒绝标签"), tr("拒绝原因"), {}, &accepted).trimmed();
-        if (!accepted || reason.isEmpty()) return;
+        const QString reason = MusicFeedback::text(
+            this, tr("拒绝标签"), tr("拒绝原因"), {}, &accepted, true).trimmed();
+        if (!accepted || reason.isEmpty() || server != m_activeServer
+            || id != selectedTagProposalId() || !m_tagRejectButton->isEnabled()) return;
         MusicTagReviewDecision decision;
         decision.kind = MusicTagReviewDecision::Kind::Reject;
         decision.reason = reason;
@@ -375,16 +426,34 @@ AdminPage::AdminPage(QWidget* parent)
     });
 }
 
+void AdminPage::updateDeviceAction()
+{
+    const auto* item = selectedRecord(m_devices);
+    m_revokeDeviceButton->setEnabled(m_canRevoke && !m_busy && item
+        && !item->data(Qt::UserRole).toString().isEmpty() && !item->data(Qt::UserRole+1).toBool());
+}
+
 void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
 {
+    const bool sameServer = snapshot.authorized && snapshot.serverId == m_activeServer;
+    const QString uploadId = sameServer ? selectedUploadId() : QString{};
+    const QString deviceId = sameServer ? selectedId(m_devices) : QString{};
+    const QString userId = sameServer ? selectedId(m_users) : QString{};
+    m_activeServer = snapshot.authorized ? snapshot.serverId : QString{};
     m_busy = snapshot.busy;
-    m_serverId->setText(snapshot.authorized
-        ? tr("当前服务器：%1").arg(snapshot.serverId) : QString{});
-    findChild<QPushButton*>(QStringLiteral("adminStatusButton"))->setEnabled(
-        snapshot.authorized && !snapshot.busy);
+    m_scene->setConnected(snapshot.authorized);
+    m_scene->setBusy(m_busy);
+    m_serverId->setText(!snapshot.authorized ? tr("音乐审核、用户与设备")
+        : snapshot.serverId.isEmpty() ? tr("已连接服务器") : tr("当前服务器 · %1").arg(snapshot.serverId));
+    m_serverId->setToolTip(m_serverId->text());
+    auto* refresh = findChild<QPushButton*>(QStringLiteral("adminStatusButton"));
+    refresh->setVisible(snapshot.authorized);
+    refresh->setEnabled(snapshot.authorized && !snapshot.busy);
+    m_signInHint->setVisible(!snapshot.authorized);
     m_status->setText(!snapshot.errorMessage.isEmpty()
         ? snapshot.errorMessage
         : snapshot.statusMessage);
+    m_status->setVisible(!m_status->text().isEmpty());
     m_managementGroup->setVisible(snapshot.authorized);
     const bool previousReviewAvailable = m_uploadReviewAvailable;
     m_uploadReviewAvailable = snapshot.authorized
@@ -401,13 +470,12 @@ void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
     updateCreateUserEnabled();
     m_devicesButton->setEnabled(!snapshot.busy
         && snapshot.capabilities.contains(QStringLiteral("devices")));
-    m_revokeDeviceButton->setEnabled(!snapshot.busy
-        && snapshot.capabilities.contains(QStringLiteral("device-revoke")));
+    m_canRevoke = snapshot.authorized && snapshot.capabilities.contains(QStringLiteral("device-revoke"));
 
     const QList<ServerAdminUpload> uploads = snapshot.authorized ? snapshot.uploads : QList<ServerAdminUpload>{};
     const QList<ServerAdminUser> users = snapshot.authorized ? snapshot.users : QList<ServerAdminUser>{};
     const QList<ServerAdminDevice> devices = snapshot.authorized ? snapshot.devices : QList<ServerAdminDevice>{};
-    if (!snapshot.authorized)
+    if (!sameServer)
     {
         m_newUsername->clear();
         m_newDisplayName->clear();
@@ -435,6 +503,7 @@ void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
         m_uploads->item(row, 3)->setToolTip(upload.submittedAt);
     }
     refreshUploadTagSummaries();
+    restoreSelection(m_uploads, m_uploadReviewAvailable ? uploadId : QString{});
     updateUploadActions(snapshot.busy);
 
     m_users->setRowCount(users.size());
@@ -442,23 +511,38 @@ void AdminPage::render(const ServerAdministrationSnapshot& snapshot)
     {
         const ServerAdminUser& user = users.at(row);
         m_users->setItem(row, 0, new QTableWidgetItem(user.username));
+        m_users->item(row, 0)->setData(Qt::UserRole, user.userId);
         m_users->setItem(row, 1, new QTableWidgetItem(user.displayName));
-        m_users->setItem(row, 2, new QTableWidgetItem(user.roles.join(QStringLiteral(", "))));
+        auto roles = user.roles;
+        for (auto& role : roles) {
+            if (role == "admin") role=tr("管理员");
+            else if (role == "user") role=tr("用户");
+            else if (role == "owner") role=tr("所有者");
+        }
+        if (user.disabled) roles << tr("已停用");
+        m_users->setItem(row, 2, new QTableWidgetItem(roles.join(QStringLiteral(" · "))));
+        m_users->item(row, 2)->setToolTip(user.roles.join(QStringLiteral(", ")));
     }
+    restoreSelection(m_users, userId);
     m_devices->setRowCount(devices.size());
     for (int row = 0; row < devices.size(); ++row)
     {
         const ServerAdminDevice& device = devices.at(row);
         m_devices->setItem(row, 0, new QTableWidgetItem(device.deviceId));
+        m_devices->item(row, 0)->setData(Qt::UserRole, device.deviceId);
+        m_devices->item(row, 0)->setData(Qt::UserRole+1, device.revoked);
         m_devices->setItem(row, 1, new QTableWidgetItem(device.displayName));
-        m_devices->setItem(row, 2, new QTableWidgetItem(displayTime(device.lastSeen)));
+        m_devices->setItem(row, 2, new QTableWidgetItem(device.revoked ? tr("已撤销") : displayTime(device.lastSeen)));
         m_devices->item(row, 2)->setToolTip(device.lastSeen);
     }
+    restoreSelection(m_devices, deviceId);
+    updateDeviceAction();
 }
 
 void AdminPage::renderTags(const MusicTagServiceSnapshot& snapshot,
                            bool serverCapabilityAvailable)
 {
+    const auto previousId = selectedTagProposalId();
     m_tagSnapshot = managementControlsVisible() ? snapshot : MusicTagServiceSnapshot{};
     m_serverTagCapabilityAvailable = serverCapabilityAvailable;
     const bool visible = managementControlsVisible() && snapshot.canModerate && serverCapabilityAvailable;
@@ -477,6 +561,7 @@ void AdminPage::renderTags(const MusicTagServiceSnapshot& snapshot,
         m_tagProposals->setItem(row, 2, new QTableWidgetItem(proposal.uploadId));
         m_tagProposals->setItem(row, 3, new QTableWidgetItem(proposal.proposerAccountId));
     }
+    restoreSelection(m_tagProposals, previousId);
     const bool selected = !selectedTagProposalId().isEmpty();
     m_tagAcceptButton->setEnabled(visible && !snapshot.busy && selected);
     m_tagMergeButton->setEnabled(visible && !snapshot.busy && selected);
@@ -510,30 +595,25 @@ bool AdminPage::requestRejectForCurrent(const QString& reason)
 {
     const QString uploadId = selectedUploadId();
     const QString normalizedReason = reason.trimmed();
-    if (uploadId.isEmpty() || normalizedReason.isEmpty()) return false;
+    if (uploadId.isEmpty() || normalizedReason.isEmpty() || !m_uploadRejectButton->isEnabled()) return false;
     emit rejectUploadRequested(uploadId, operationId(), normalizedReason);
     return true;
 }
 
 QString AdminPage::selectedUploadId() const
 {
-    const int row = m_uploads->currentRow();
-    const QTableWidgetItem* item = row >= 0 ? m_uploads->item(row, 0) : nullptr;
-    return item ? item->data(Qt::UserRole).toString() : QString{};
+    return selectedId(m_uploads);
 }
 
 QString AdminPage::selectedUploadState() const
 {
-    const int row = m_uploads->currentRow();
-    const QTableWidgetItem* item = row >= 0 ? m_uploads->item(row, 0) : nullptr;
+    const auto* item = selectedRecord(m_uploads);
     return item ? item->data(Qt::UserRole + 1).toString() : QString{};
 }
 
 QString AdminPage::selectedTagProposalId() const
 {
-    const int row = m_tagProposals->currentRow();
-    const QTableWidgetItem* item = row >= 0 ? m_tagProposals->item(row, 0) : nullptr;
-    return item ? item->data(Qt::UserRole).toString() : QString{};
+    return selectedId(m_tagProposals);
 }
 
 void AdminPage::refreshUploadTagSummaries()

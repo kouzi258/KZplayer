@@ -25,7 +25,7 @@ FeedbackTerminalPanel::FeedbackTerminalPanel(QWidget* parent)
     auto* title = new QLabel(QStringLiteral("执行反馈"),this);
     title->setProperty("textRole",QStringLiteral("title"));
     layout->addWidget(title);
-    auto* hint = new QLabel(QStringLiteral("反馈独立接收。隐藏窗口不会取消命令；本窗口保留最近 500 条事件。"), this);
+    auto* hint = new QLabel(QStringLiteral("保留本页最近 500 条事件。对话只显示工具名、来源和执行结果，手动命令可查看详细数据。"), this);
     hint->setTextFormat(Qt::PlainText);
     hint->setWordWrap(true);
     hint->setProperty("textRole",QStringLiteral("secondary"));
@@ -78,8 +78,14 @@ FeedbackTerminalPanel::FeedbackTerminalPanel(QWidget* parent)
 
 void FeedbackTerminalPanel::appendEvent(const MusicCommandEvent& event)
 {
-    m_events.append(event);
-    if (m_events.size() > 500) m_events.removeFirst();
+    appendEvents({event});
+}
+
+void FeedbackTerminalPanel::appendEvents(const QList<MusicCommandEvent>& events)
+{
+    if (events.isEmpty()) return;
+    m_events.append(events);
+    while (m_events.size() > 500) m_events.removeFirst();
     renderEvents();
 }
 

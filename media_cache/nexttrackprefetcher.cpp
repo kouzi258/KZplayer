@@ -31,7 +31,7 @@ void NextTrackPrefetcher::setLanConnectionService(
     ILanConnectionService* service)
 {
     if (auto* resolver = qobject_cast<DefaultMediaSourceResolver*>(
-            m_resolver))
+            m_resolver.data()))
     {
         resolver->setLanConnectionService(service);
     }
@@ -43,7 +43,7 @@ void NextTrackPrefetcher::schedule(
 {
     cancel();
     const QString scheme = item.url.scheme().toLower();
-    if (generation == 0
+    if (!m_resolver || !m_gateway || generation == 0
         || !item.url.isValid()
         || (scheme != QStringLiteral("http")
             && scheme != QStringLiteral("https")))
@@ -59,10 +59,10 @@ void NextTrackPrefetcher::schedule(
 void NextTrackPrefetcher::cancel()
 {
     const quint64 cutoff = nextRequestId();
-    m_resolver->cancelBefore(cutoff);
-    m_gateway->cancelPrefetch();
     m_activeRequestId = 0;
     m_generation = 0;
+    if (m_resolver) m_resolver->cancelBefore(cutoff);
+    if (m_gateway) m_gateway->cancelPrefetch();
 }
 
 void NextTrackPrefetcher::onMediaResolved(
@@ -77,7 +77,7 @@ void NextTrackPrefetcher::onMediaResolved(
     const quint64 generation = m_generation;
     m_activeRequestId = 0;
     m_generation = 0;
-    m_gateway->prefetchMedia(generation, media);
+    if (m_gateway) m_gateway->prefetchMedia(generation, media);
 }
 
 void NextTrackPrefetcher::onResolveFailed(

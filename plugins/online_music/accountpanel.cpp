@@ -1,4 +1,5 @@
 #include "accountpanel.h"
+#include "widgets/elidedlabel.h"
 #include "widgets/pagetransitioncontroller.h"
 
 #include <QCheckBox>
@@ -12,10 +13,10 @@
 #include <QVBoxLayout>
 
 AccountPanel::AccountPanel(QWidget* parent)
-    : QWidget(parent)
+    : QFrame(parent)
     , m_stack(new QStackedWidget(this))
-    , m_serverLabel(new QLabel(this))
-    , m_accountLabel(new QLabel(this))
+    , m_serverLabel(new ElidedLabel(this))
+    , m_accountLabel(new ElidedLabel(this))
     , m_syncLabel(new QLabel(this))
     , m_errorLabel(new QLabel(this))
     , m_username(new QLineEdit(this))
@@ -28,7 +29,7 @@ AccountPanel::AccountPanel(QWidget* parent)
     , m_cancelButton(new QPushButton(tr("取消登录"), this))
 {
     setObjectName(QStringLiteral("onlineAccountPanel"));
-    setProperty("surfaceRole", QStringLiteral("elevated"));
+    setProperty("surfaceRole", QStringLiteral("panel"));
     m_serverLabel->setProperty("textRole", QStringLiteral("secondary"));
     m_syncLabel->setProperty("textRole", QStringLiteral("secondary"));
     m_errorLabel->setProperty("textRole", QStringLiteral("danger"));
@@ -37,7 +38,7 @@ AccountPanel::AccountPanel(QWidget* parent)
         label->setTextFormat(Qt::PlainText);
     m_serverLabel->setObjectName(QStringLiteral("accountServerLabel"));
     m_accountLabel->setObjectName(QStringLiteral("accountIdentityLabel"));
-    m_accountLabel->setWordWrap(true);
+    m_accountLabel->setMinimumWidth(96);
     m_syncLabel->setObjectName(QStringLiteral("accountSyncLabel"));
     m_errorLabel->setObjectName(QStringLiteral("accountErrorLabel"));
     m_username->setObjectName(QStringLiteral("accountUsername"));
@@ -57,18 +58,15 @@ AccountPanel::AccountPanel(QWidget* parent)
     m_loginButton->setProperty("primary", true);
 
     auto* signedOut = new QWidget(m_stack);
-    auto* signedOutLayout = new QVBoxLayout(signedOut);
-    signedOutLayout->setContentsMargins(0, 0, 0, 0);
-    signedOutLayout->setSpacing(8);
-    signedOutLayout->addWidget(m_serverLabel);
-    auto* credentials = new QHBoxLayout;
+    auto* credentials = new QHBoxLayout(signedOut);
+    credentials->setContentsMargins(0, 0, 0, 0);
     credentials->setSpacing(8);
     credentials->addWidget(m_username, 1);
     credentials->addWidget(m_password, 1);
     credentials->addWidget(m_remember);
     credentials->addWidget(m_loginButton);
     credentials->addWidget(m_cancelButton);
-    signedOutLayout->addLayout(credentials);
+
 
     auto* signedIn = new QWidget(m_stack);
     auto* signedInLayout = new QHBoxLayout(signedIn);
@@ -86,22 +84,22 @@ AccountPanel::AccountPanel(QWidget* parent)
     m_stack->addWidget(signedOut);
     m_stack->addWidget(signedIn);
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(14, 10, 14, 10);
+    root->setContentsMargins(12, 7, 9, 7);
     root->setSpacing(5);
-    root->addWidget(m_stack);
-    root->addWidget(m_errorLabel);
-    auto* connectionButton = new QPushButton(tr("连接 / 切换服务器"), this);
-    connectionButton->setObjectName(QStringLiteral("accountConnectionButton"));
-    auto* footer = new QHBoxLayout;
-    auto* hint = new QLabel(tr("收藏、歌单和通知随账户同步。"), this);
-    hint->setWordWrap(true);
-    hint->setProperty("textRole", QStringLiteral("secondary"));
-    footer->addWidget(hint, 1);
-    m_registrationButton = new QPushButton(tr("注册账户"), this);
+    auto* bar = new QHBoxLayout;
+    bar->setSpacing(8);
+    m_connectionButton = new QPushButton(this);
+    m_connectionButton->setObjectName(QStringLiteral("accountConnectionButton"));
+    m_registrationButton = new QPushButton(tr("注册"), this);
     m_registrationButton->setObjectName(QStringLiteral("accountRegisterButton"));
-    footer->addWidget(m_registrationButton);
-    footer->addWidget(connectionButton);
-    root->addLayout(footer);
+    m_registrationButton->setProperty("quietAction", true);
+    m_serverLabel->setMinimumWidth(82);
+    bar->addWidget(m_serverLabel, 1);
+    bar->addWidget(m_stack, 4);
+    bar->addWidget(m_registrationButton);
+    bar->addWidget(m_connectionButton);
+    root->addLayout(bar);
+    root->addWidget(m_errorLabel);
 
     connect(m_loginButton, &QPushButton::clicked, this, &AccountPanel::submitLogin);
     connect(m_password, &QLineEdit::returnPressed, this, &AccountPanel::submitLogin);
@@ -117,13 +115,14 @@ AccountPanel::AccountPanel(QWidget* parent)
             this, &AccountPanel::retrySyncRequested);
     connect(m_inboxButton, &QPushButton::clicked, this, &AccountPanel::inboxRequested);
     connect(m_cancelButton, &QPushButton::clicked, this, &AccountPanel::logoutRequested);
-    connect(connectionButton, &QPushButton::clicked, this, &AccountPanel::connectionSettingsRequested);
+    connect(m_connectionButton, &QPushButton::clicked, this, &AccountPanel::connectionSettingsRequested);
     connect(m_registrationButton, &QPushButton::clicked, this, &AccountPanel::openRegistration);
+    setServerId({});
     render({}, {});
     PageTransitionController::install(m_stack);
 }
 
-void AccountPanel::setServerId(const QString& serverId)
+void AccountPanel::setServerId(const QString& serverId, const QString& name)
 {
     const QString nextServer = serverId.trimmed();
     if (nextServer != m_serverId)
@@ -139,12 +138,16 @@ void AccountPanel::setServerId(const QString& serverId)
     m_serverId = nextServer;
     m_serverLabel->setText(m_serverId.isEmpty()
         ? tr("尚未连接服务器")
-        : tr("服务器：%1").arg(m_serverId));
+        : name.isEmpty() ? m_serverId : name);
+    m_serverLabel->setToolTip(m_serverId);
+    m_connectionButton->setText(m_serverId.isEmpty() ? tr("连接服务器") : tr("切换服务器"));
     updateLoginEnabled();
 }
 
 void AccountPanel::updateLoginEnabled()
 {
+    m_serverLabel->setVisible(!m_signedIn);
+    m_stack->setVisible(m_signedIn || !m_serverId.isEmpty());
     m_loginButton->setEnabled(!m_serverId.isEmpty() && !m_authenticating && !m_refreshing
         && !m_username->text().trimmed().isEmpty() && !m_password->text().isEmpty());
     m_registrationButton->setVisible(m_registrationAvailable && !m_signedIn && !m_serverId.isEmpty());
@@ -297,8 +300,8 @@ void AccountPanel::render(const AccountSessionSnapshot& account,
     const QString name = account.displayName.isEmpty() ? account.userId : account.displayName;
     const QString role = account.roles.contains(QStringLiteral("owner")) ? tr("所有者")
         : account.roles.contains(QStringLiteral("admin")) ? tr("管理员") : tr("用户");
-    m_accountLabel->setText(tr("%1 · %2\n服务器：%3").arg(name, role, account.serverId));
-    m_accountLabel->setToolTip(tr("用户 ID：%1").arg(account.userId));
+    m_accountLabel->setText(tr("%1 · %2   /   %3").arg(name, role, account.serverId));
+    m_accountLabel->setToolTip(tr("%1\n用户 ID：%2").arg(m_accountLabel->text(), account.userId));
     const bool matchingSync = !account.userId.isEmpty() && sync.accountId == account.userId;
     const QString syncError = matchingSync ? sync.errorMessage : QString();
     m_syncLabel->setText(recoverable ? tr("连接中断，点击重试恢复会话")

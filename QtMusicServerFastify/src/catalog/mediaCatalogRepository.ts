@@ -1,6 +1,8 @@
 import type {
   CatalogChangePage,
   CatalogObservation,
+  CatalogDelta,
+  CatalogStats,
   CatalogReconcileResult,
   CatalogSnapshot,
   CatalogTrack
@@ -8,7 +10,13 @@ import type {
 
 export interface MediaCatalogRepository {
   initialize(): Promise<void>;
-  reconcile(observations: readonly CatalogObservation[]): Promise<CatalogReconcileResult>;
+  fingerprints(): Map<string, string>;
+  recent(limit: number): CatalogTrack[];
+  stats(): CatalogStats;
+  reconcile(
+    observations: readonly CatalogObservation[],
+    delta?: CatalogDelta
+  ): Promise<CatalogReconcileResult>;
   snapshot(limit: number, offset: number): Promise<CatalogSnapshot>;
   search(query: string, limit: number, offset: number): Promise<CatalogSnapshot>;
   changesSince(revision: number, limit: number): Promise<CatalogChangePage>;

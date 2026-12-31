@@ -5,19 +5,21 @@
 #include "interface/IPluginWidget.h"
 #include "interface/IPluginWidgetPresentation.h"
 #include "interface/IMvPlayerService.h"
+#include "interface/IPluginMusicTools.h"
 #include <QPointer>
 
 class MvPlayerPage;
 
 class MvPlayerPlugin final : public QObject, public IBasePlugin,
                              public IPluginWidget, public IPluginWidgetPresentation,
-                             public IPluginLifecycleParticipant, public IMvPlayerService
+                             public IPluginLifecycleParticipant, public IMvPlayerService, public IPluginToolReadme
 {
     Q_OBJECT
     Q_PLUGIN_METADATA(IID IBASEPLUGIN_IID FILE "mvplayerplugin.json")
-    Q_INTERFACES(IBasePlugin IPluginWidget IPluginWidgetPresentation IPluginLifecycleParticipant IMvPlayerService)
+    Q_INTERFACES(IBasePlugin IPluginWidget IPluginWidgetPresentation IPluginLifecycleParticipant IMvPlayerService IPluginToolReadme)
 public:
     explicit MvPlayerPlugin(QObject* parent = nullptr);
+    QByteArray toolReadme() const override;
     ~MvPlayerPlugin() override;
     QString name() const override { return QStringLiteral("MV 播放器"); }
     QString version() const override { return QStringLiteral("1.1.0"); }
@@ -39,7 +41,7 @@ public:
     QWidget* widget() const override;
     QString widgetTitle() const override { return name(); }
     QIcon widgetIcon() const override;
-    QString widgetIconStem() const override { return QStringLiteral("play"); }
+    QString widgetIconStem() const override { return QStringLiteral("mv"); }
     bool canHotReload() const override { return true; }
     bool beginQuiesce(const QDeadlineTimer&) override;
     int pendingOperationCount() const override;

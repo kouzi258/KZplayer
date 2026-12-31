@@ -1,69 +1,72 @@
-#ifndef DOWNLOADPAGE_H
-#define DOWNLOADPAGE_H
+#pragma once
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QWidget>
-#include <QMap>
-#include <QLabel>
-#include <QProgressBar>
-#include <QString>
 
+class QLabel;
+class QListWidget;
+class QListWidgetItem;
 class QPushButton;
-class QVBoxLayout;
-class QScrollArea;
+class QLineEdit;
+class QTimer;
+class QProgressBar;
 
-class DownloadPage : public QWidget
+struct TransferRow
+{
+    QString id, title, path, state, detail;
+    bool upload = false;
+    qint64 bytes = 0, total = 0;
+    double fraction = 0;
+};
+
+class DownloadPage final : public QWidget
 {
     Q_OBJECT
-
 public:
     explicit DownloadPage(QWidget* parent = nullptr);
-
-    void setDownloadDirectory(const QString& path);
-    QString downloadDirectory() const;
-
-    void addOrUpdateTask(const QString& musicId,
-                         const QString& title,
-                         const QString& sourceUrl,
-                         const QString& savePath);
-    void updateTaskProgress(const QString& musicId, qint64 current, qint64 total);
-    void updateTaskStatus(const QString& musicId, const QString& statusText);
-    void markTaskFinished(const QString& musicId, const QString& statusText);
+    void setDownloadDirectory(const QString& directory);
+    QString downloadDirectory() const { return m_directory; }
+    void updateRow(const TransferRow& row);
+    void removeRow(const QString& id);
+    void resetUploads();
+    void showNotice(const QString& message);
+    void applySettings();
 
 signals:
     void backRequested();
     void openDirectoryRequested(const QString& path);
-
-private slots:
-    void onBackClicked();
-    void onOpenDirectoryClicked();
+    void actionRequested(const QString& id, bool upload, const QString& action);
+    void uploadRequested(const QStringList& paths);
+    void playlistRequested();
+    void limitsChanged(int downloads, int uploads, int downloadKiB, int uploadKiB);
 
 private:
-    struct TaskWidgets
+    struct Entry
     {
-        QWidget* card = nullptr;
-        QLabel* titleLabel = nullptr;
-        QLabel* sourceLabel = nullptr;
-        QLabel* pathLabel = nullptr;
-        QLabel* statusLabel = nullptr;
-        QProgressBar* progressBar = nullptr;
+        TransferRow data;
+        QListWidgetItem* item = nullptr;
+        qint64 sampled = 0, lastBytes = 0;
+        double speed = 0;
     };
+    void refresh();
+    void paintEntry(Entry& entry);
+    void runBatch(const QString& action);
+    void settingsDialog();
+    void selectFiles(bool directory);
+    void request(const QString& id, const QString& action);
+    bool matches(const TransferRow& row) const;
 
-    TaskWidgets createTaskWidgets(const QString& musicId);
-    TaskWidgets* findTaskWidgets(const QString& musicId);
-    void refreshEmptyState();
-    void refreshSummary();
-
-private:
-    QLabel* titleLabel;
-    QLabel* summaryLabel;
-    QLabel* directoryLabel;
-    QLabel* emptyLabel;
-    QPushButton* backButton;
-    QPushButton* openDirButton;
-    QWidget* listContainer;
-    QVBoxLayout* tasksLayout;
-    QString downloadDir;
-    QMap<QString, TaskWidgets> taskWidgets;
+    QString m_directory;
+    QHash<QString, Entry> m_rows;
+    QElapsedTimer m_clock;
+    QListWidget* m_list;
+    QProgressBar* m_overall;
+    QLabel *m_summary, *m_empty, *m_notice;
+    QLineEdit* m_search;
+    QTimer* m_refresh;
+    QPushButton* m_folder;
+    QList<QPushButton*> m_filters;
+    int m_filter = 0;
+    int m_downloads = 2, m_uploads = 2, m_downloadKiB = 0, m_uploadKiB = 0;
 };
-
-#endif // DOWNLOADPAGE_H

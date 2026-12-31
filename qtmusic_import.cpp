@@ -1,5 +1,6 @@
 ﻿#include "qtmusic.h"
 #include "qtmusicshell.h"
+#include "library_core/audioformats.h"
 #include "qtmusic_helpers.h"
 #include "interface/PluginEvents.h"
 #include "library_core/libraryscancontroller.h"
@@ -11,9 +12,8 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QMessageBox>
+#include "widgets/musicfeedback.h"
 #include <QMimeData>
-#include <QProgressDialog>
 #include <QUrl>
 
 using namespace QtMusicInternal;
@@ -155,24 +155,11 @@ void QtMusic::importLocalMusicPaths(const QStringList& paths, int targetPlaylist
 
     if (!userTaskRuntime)
     {
-        QMessageBox::warning(this,
+        MusicFeedback::warning(this,
                              QStringLiteral("导入音乐"),
                              QStringLiteral("持久化任务调度器不可用，当前模式禁止写入曲库。"));
         return;
     }
-
-    auto* progressDialog = new QProgressDialog(
-        QStringLiteral("正在准备导入音乐..."),
-        QStringLiteral("取消"),
-        0,
-        0,
-        this);
-    progressDialog->setWindowTitle(QStringLiteral("导入本地音乐"));
-    progressDialog->setWindowModality(Qt::ApplicationModal);
-    progressDialog->setMinimumDuration(0);
-    progressDialog->setAutoClose(false);
-    progressDialog->setAutoReset(false);
-    progressDialog->show();
 
     QString submitError;
     const QString taskId = userTaskRuntime->submitManagedImport(
@@ -182,35 +169,22 @@ void QtMusic::importLocalMusicPaths(const QStringList& paths, int targetPlaylist
         &submitError);
     if (taskId.isEmpty())
     {
-        progressDialog->deleteLater();
-        QMessageBox::warning(this, QStringLiteral("导入音乐"), submitError);
+        MusicFeedback::warning(this, QStringLiteral("导入音乐"), submitError);
         return;
     }
 
-    connect(progressDialog, &QProgressDialog::canceled, this,
-            [this, taskId]() {
-                if (userTaskRuntime)
-                {
-                    userTaskRuntime->cancel(taskId, nullptr);
-                }
-            });
+    auto* progressDialog = new MusicFeedback::ImportStatus(this, [this,taskId] {
+        return userTaskRuntime && userTaskRuntime->cancel(taskId, nullptr);
+    });
     connect(userTaskRuntime, &UserTaskRuntime::taskChanged, progressDialog,
-            [progressDialog, taskId](const UserTaskSnapshot& task) {
-        if (task.taskId != taskId)
-        {
+            [this, progressDialog, taskId](const UserTaskSnapshot& task) {
+        if (task.taskId != taskId) return;
+        if (task.state == UserTaskState::Cancelled) {
+            progressDialog->finish();
+            MusicFeedback::notify(this, tr("已取消导入"), {}, MusicFeedback::Tone::Info);
             return;
         }
-        const int current = task.progressCurrent;
-        const int total = task.progressTotal;
-        progressDialog->setMaximum(total);
-        progressDialog->setValue(current);
-        if (total <= 0)
-        {
-            progressDialog->setLabelText(QStringLiteral("正在收集音频文件..."));
-            return;
-        }
-        progressDialog->setLabelText(
-            QStringLiteral("正在导入音乐：%1 / %2").arg(current).arg(total));
+        progressDialog->updateProgress(task.progressCurrent,task.progressTotal);
     });
     connect(userTaskRuntime, &UserTaskRuntime::importFinished, progressDialog,
             [this, progressDialog, taskId](const QString& completedTaskId,
@@ -221,12 +195,11 @@ void QtMusic::importLocalMusicPaths(const QStringList& paths, int targetPlaylist
         {
             return;
         }
-        progressDialog->hide();
-        progressDialog->deleteLater();
+        progressDialog->finish();
         Q_UNUSED(completedPlaylistId);
         if (!warning.isEmpty())
         {
-            QMessageBox::warning(this,
+            MusicFeedback::warning(this,
                                  QStringLiteral("导入完成"),
                                  QStringLiteral("已导入 %1 首音乐，部分文件未能导入。\n%2")
                                      .arg(importedPaths.size())
@@ -234,15 +207,11 @@ void QtMusic::importLocalMusicPaths(const QStringList& paths, int targetPlaylist
         }
         else if (!importedPaths.isEmpty())
         {
-            QMessageBox::information(this,
-                                     QStringLiteral("导入完成"),
-                                     QStringLiteral("已导入 %1 首音乐。").arg(importedPaths.size()));
+            MusicFeedback::notify(this, tr("导入完成"), tr("已导入 %1 首音乐").arg(importedPaths.size()));
         }
         else
         {
-            QMessageBox::information(this,
-                                     QStringLiteral("导入音乐"),
-                                     QStringLiteral("没有找到可导入的音频文件。"));
+            MusicFeedback::notify(this, tr("没有找到可导入的音频文件"), {}, MusicFeedback::Tone::Info);
         }
     });
     connect(userTaskRuntime, &UserTaskRuntime::taskFailed, progressDialog,
@@ -251,9 +220,8 @@ void QtMusic::importLocalMusicPaths(const QStringList& paths, int targetPlaylist
         {
             return;
         }
-        progressDialog->hide();
-        progressDialog->deleteLater();
-        QMessageBox::warning(this, QStringLiteral("导入失败"), message);
+        progressDialog->finish();
+        MusicFeedback::warning(this, QStringLiteral("导入失败"), message);
     });
 }
 
@@ -264,7 +232,7 @@ void QtMusic::on_addLocal_clicked()
         this,
         QStringLiteral("导入本地音乐"),
         QDir::homePath(),
-        QStringLiteral("音频文件 (*.mp3 *.flac *.wav *.m4a *.ogg *.aac *.wma *.mpga);;所有文件 (*.*)"));
+        tr("音频文件 (%1);;所有文件 (*.*)").arg(AudioFormats::nameFilters().join(' ')));
 
     importLocalMusicPaths(filePaths);
 }

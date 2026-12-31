@@ -157,12 +157,13 @@ PlaybackCoordinator::~PlaybackCoordinator()
     }
     disconnect(m_recoveryController, nullptr, this, nullptr);
     m_recoveryController->cancel();
+    // The prefetcher cancels cache work in its destructor. QObject would
+    // otherwise destroy the earlier-created gateway first.
+    auto* prefetcher = m_prefetcher;
+    m_prefetcher = nullptr;
+    delete prefetcher;
     if (m_cacheGateway)
     {
-        if (m_prefetcher)
-        {
-            m_prefetcher->cancel();
-        }
         m_cacheGateway->shutdown();
     }
 }
@@ -268,6 +269,7 @@ void PlaybackCoordinator::replaceQueue(
     const QVector<PlaybackQueueItem>& items,
     int currentIndex)
 {
+    m_endStopOwner.clear();
     noteControlIntent();
     cancelAudioOutputReopen(
         QStringLiteral("播放队列已被替换。"));
@@ -297,6 +299,7 @@ void PlaybackCoordinator::replaceQueue(
 
 void PlaybackCoordinator::clearQueue()
 {
+    m_endStopOwner.clear();
     noteControlIntent();
     cancelAudioOutputReopen(
         QStringLiteral("播放队列已清空。"));
@@ -315,6 +318,7 @@ void PlaybackCoordinator::clearQueue()
 void PlaybackCoordinator::restoreQueue(const QVector<PlaybackQueueItem>& items,
                                        int currentIndex, qint64 positionMs)
 {
+    m_endStopOwner.clear();
     noteControlIntent();
     cancelAudioOutputReopen(QStringLiteral("正在恢复播放队列。"));
     m_snapshotPublishingSuspended = true;
@@ -418,8 +422,31 @@ void PlaybackCoordinator::pause()
     m_backend->pause();
 }
 
+bool PlaybackCoordinator::armEndStop(QObject* owner)
+{
+    if (!owner || !m_queue.hasCurrent() || (m_endStopOwner && m_endStopOwner != owner)
+        || (m_snapshot.status != PlaybackStatus::Playing && m_snapshot.status != PlaybackStatus::Paused
+            && m_snapshot.status != PlaybackStatus::Buffering)) return false;
+    m_endStopOwner = owner;
+    planNextTrackPrefetch();
+    return true;
+}
+
+bool PlaybackCoordinator::endStopArmed(const QObject* owner) const
+{
+    return owner && owner == m_endStopOwner.data();
+}
+
+void PlaybackCoordinator::cancelEndStop(QObject* owner)
+{
+    if (!endStopArmed(owner)) return;
+    m_endStopOwner.clear();
+    if (m_snapshot.status == PlaybackStatus::Playing) planNextTrackPrefetch();
+}
+
 void PlaybackCoordinator::stop()
 {
+    m_endStopOwner.clear();
     m_restoredPositionMs = -1;
     m_adaptiveBufferTimer->stop();
     m_adaptiveSeekGuard.invalidate();
@@ -866,6 +893,7 @@ void PlaybackCoordinator::selectIndex(
     }
 
     cancelRecovery();
+    m_endStopOwner.clear();
     m_queue.setCurrentIndex(index);
     syncQueueSnapshot();
     publishQueueSnapshot();
@@ -1019,6 +1047,7 @@ void PlaybackCoordinator::planNextTrackPrefetch()
     const bool weakNetwork = automaticPlayback()
         && (m_activeMedia.qualityProfile == QStringLiteral("speech-saver") || (measured > 0 && measured < 192));
     if (!m_prefetcher
+        || m_endStopOwner
         || weakNetwork
         || m_queue.size() <= 1
         || m_snapshot.mode == PlaybackMode::RepeatOne)
@@ -1716,6 +1745,11 @@ void PlaybackCoordinator::onBackendMediaEnded(
     m_snapshot.status = PlaybackStatus::Ended;
     cancelRecovery();
     publishSnapshot();
+    if (!acceptsSession(sessionId)) return;
+    if (m_endStopOwner) {
+        stop();
+        return;
+    }
     if (m_snapshot.mode == PlaybackMode::RepeatOne)
     {
         beginCurrentResolution(TransportIntent::Play);

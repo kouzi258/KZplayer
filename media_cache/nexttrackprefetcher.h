@@ -5,6 +5,7 @@
 #include "playbackqueue.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QtGlobal>
 
 class MediaCacheGateway;
@@ -37,8 +38,8 @@ private slots:
 private:
     quint64 nextRequestId();
 
-    IMediaSourceResolver* m_resolver = nullptr;
-    MediaCacheGateway* m_gateway = nullptr;
+    QPointer<IMediaSourceResolver> m_resolver;
+    QPointer<MediaCacheGateway> m_gateway;
     quint64 m_nextRequestId = 1;
     quint64 m_activeRequestId = 0;
     quint64 m_generation = 0;

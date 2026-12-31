@@ -9,6 +9,7 @@
 
 #include <functional>
 
+enum class LanConnectionState;
 class ILanConnectionService;
 class LanCatalogClient;
 class LibraryCore;
@@ -52,6 +53,7 @@ signals:
 
 private:
     void onConnectionChanged();
+    void clearServerSync(const QString& serverId);
     void publishSnapshot();
     void setStatus(const QString& serverId,
                    const QString& message);
@@ -62,6 +64,7 @@ private:
     LibraryCore* m_library = nullptr;
     LanCatalogClient* m_catalog = nullptr;
     QString m_activeServerId;
+    QHash<QString, LanConnectionState> m_lastStates;
     QSet<QString> m_syncingServers;
     QHash<QString, QString> m_statusMessages;
     QString m_preferredQualityProfile;

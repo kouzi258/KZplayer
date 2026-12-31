@@ -16,7 +16,7 @@ export class ThemeService {
         this.theme('study', '学习', '学习', 30),
         this.theme('piano', '钢琴', '钢琴', 40)
       );
-    });
+    }, 'themes');
   }
 
   async list(): Promise<ThemeRecord[]> {
@@ -27,7 +27,7 @@ export class ThemeService {
   }
 
   async music(themeKey: string, limit: number, offset: number): Promise<CatalogTrack[]> {
-    const data = await this.store.read();
+    const data = await this.store.read('themes');
     const ids = data.musicThemes
       .filter((link) => link.themeKey === themeKey)
       .sort((a, b) => b.weight - a.weight)

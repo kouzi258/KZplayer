@@ -87,10 +87,10 @@ LanLibraryRuntime::LanLibraryRuntime(
     {
         connect(m_catalog, &LanCatalogClient::snapshotReady,
                 this, [this](const RemoteCatalogSnapshot& snapshot) {
+            if (!m_syncingServers.remove(snapshot.serverId)) return;
             QString error;
             const bool applied = m_library
                 && m_library->applyRemoteSnapshot(snapshot, &error);
-            m_syncingServers.remove(snapshot.serverId);
             setStatus(snapshot.serverId,
                       applied
                           ? tr("已同步 %1 首歌曲").arg(snapshot.entries.size())
@@ -99,10 +99,10 @@ LanLibraryRuntime::LanLibraryRuntime(
         });
         connect(m_catalog, &LanCatalogClient::revisionReady,
                 this, [this](const RemoteCatalogRevision& revision) {
+            if (!m_syncingServers.remove(revision.serverId)) return;
             QString error;
             const bool applied = m_library
                 && m_library->applyRemoteRevision(revision, &error);
-            m_syncingServers.remove(revision.serverId);
             setStatus(revision.serverId,
                       applied
                           ? tr("目录已更新到 revision %1")
@@ -113,7 +113,7 @@ LanLibraryRuntime::LanLibraryRuntime(
         connect(m_catalog, &LanCatalogClient::failed,
                 this, [this](const QString& serverId,
                              const QString& message) {
-            m_syncingServers.remove(serverId);
+            if (!m_syncingServers.remove(serverId)) return;
             setStatus(serverId, message);
             publishSnapshot();
         });
@@ -127,7 +127,6 @@ LanLibrarySnapshot LanLibraryRuntime::lanLibrarySnapshot() const
         && m_library
         && m_library->isReady();
     snapshot.activeServerId = m_activeServerId;
-    snapshot.syncing = m_syncingServers.contains(m_activeServerId);
     snapshot.preferredQualityProfile = m_preferredQualityProfile;
 
     QList<LibraryTrack> projected;
@@ -199,11 +198,9 @@ LanLibrarySnapshot LanLibraryRuntime::lanLibrarySnapshot() const
         return left.displayName.localeAwareCompare(right.displayName) < 0;
     });
 
-    if (snapshot.activeServerId.isEmpty()
-        && !snapshot.servers.isEmpty())
-    {
+    if (snapshot.activeServerId.isEmpty() && !snapshot.servers.isEmpty())
         snapshot.activeServerId = snapshot.servers.first().serverId;
-    }
+    snapshot.syncing = m_syncingServers.contains(snapshot.activeServerId);
     snapshot.statusMessage = libraryError.isEmpty()
         ? m_statusMessages.value(snapshot.activeServerId)
         : libraryError;
@@ -232,7 +229,7 @@ void LanLibraryRuntime::resumeRequests(QObject* owner)
     if (found == m_suspensions.end()) return;
     disconnect(found.value());
     m_suspensions.erase(found);
-    if (acceptingRequests()) publishSnapshot();
+    if (acceptingRequests()) onConnectionChanged();
 }
 
 int LanLibraryRuntime::pendingOperationCount() const
@@ -312,13 +309,20 @@ void LanLibraryRuntime::forget(const QString& serverId)
     {
         return;
     }
+    clearServerSync(serverId);
     m_connections->forget(serverId);
     if (m_library)
     {
         m_library->markRemoteServerOffline(serverId);
     }
-    m_statusMessages.remove(serverId);
     publishSnapshot();
+}
+
+void LanLibraryRuntime::clearServerSync(const QString& serverId)
+{
+    m_statusMessages.remove(serverId);
+    if (m_syncingServers.remove(serverId) && m_catalog)
+        m_catalog->cancelPendingOperations(serverId);
 }
 
 void LanLibraryRuntime::synchronize(const QString& serverId)
@@ -344,15 +348,10 @@ void LanLibraryRuntime::synchronize(const QString& serverId)
 
     m_syncingServers.insert(serverId);
     setStatus(serverId, tr("正在同步远端目录…"));
-    publishSnapshot();
     QString error;
     const qint64 revision = m_library->remoteCatalogRevision(
         serverId, &error);
-    if (!error.isEmpty() || revision < 0)
-    {
-        m_catalog->fetchSnapshot(serverId);
-    }
-    else if (revision == 0)
+    if (!error.isEmpty() || revision <= 0)
     {
         m_catalog->fetchSnapshot(serverId);
     }
@@ -360,6 +359,7 @@ void LanLibraryRuntime::synchronize(const QString& serverId)
     {
         m_catalog->fetchChanges(serverId, revision);
     }
+    if (m_syncingServers.contains(serverId)) publishSnapshot();
 }
 
 void LanLibraryRuntime::setPreferredQualityProfile(
@@ -403,20 +403,29 @@ void LanLibraryRuntime::onConnectionChanged()
     }
     const QList<LanServerCandidate> candidates =
         m_connections->candidates();
+    // A manually added address can be replaced with the server's real ID
+    // during discovery. Only retire the old selection when candidates change.
+    if (!m_activeServerId.isEmpty() && std::none_of(candidates.cbegin(), candidates.cend(),
+            [this](const auto& server) { return server.serverId == m_activeServerId; }))
+        m_activeServerId.clear();
+    QSet<QString> removed(m_lastStates.keyBegin(), m_lastStates.keyEnd());
     for (const LanServerCandidate& candidate : candidates)
     {
-        const LanConnectionState state =
-            m_connections->state(candidate.serverId);
+        const QString& id = candidate.serverId;
+        removed.remove(id);
+        const auto state = m_connections->state(id);
+        // Discovery also notifies us when a different server changes.
+        if (m_lastStates.contains(id) && m_lastStates.value(id) == state) continue;
+        if (state == LanConnectionState::Online && !acceptingRequests()) continue;
+        m_lastStates.insert(id, state);
+        if (state != LanConnectionState::Online) clearServerSync(id);
         if (state == LanConnectionState::Online)
         {
             if (m_activeServerId.isEmpty())
             {
                 m_activeServerId = candidate.serverId;
             }
-            if (!m_syncingServers.contains(candidate.serverId))
-            {
-                synchronize(candidate.serverId);
-            }
+            synchronize(id);
         }
         else if (state == LanConnectionState::Offline
                  || state == LanConnectionState::ServerUnavailable
@@ -428,6 +437,11 @@ void LanLibraryRuntime::onConnectionChanged()
                 m_library->markRemoteServerOffline(candidate.serverId);
             }
         }
+    }
+    for (const auto& id : removed)
+    {
+        m_lastStates.remove(id);
+        clearServerSync(id);
     }
     publishSnapshot();
 }

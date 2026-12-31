@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
-param([string]$BuildDir = 'build', [string]$OutputDirectory = 'dist/windows-release',
+param([string]$BuildDir = 'build', [string]$OutputDirectory = 'output/release/windows-split',
       [string]$QtBinDir, [string]$VCRuntimeDir)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -18,7 +18,7 @@ function WriteManifest([string]$root, [string]$kind, [string[]]$plugins) {
         [ordered]@{ path=$_.FullName.Substring($root.Length+1).Replace('\','/'); bytes=$_.Length
             sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); version=$_.VersionInfo.FileVersion }
     })
-    [ordered]@{ schema=1; product='QtMusic'; configuration='Release'; architecture='x64'; packageKind=$kind
+    [ordered]@{ schema=1; product='QtMusic'; configuration='Release'; channel='Release'; architecture='x64'; packageKind=$kind
         sourceRevision=$original.sourceRevision; sourceDirty=$original.sourceDirty; createdUtc=[DateTime]::UtcNow.ToString('o')
         qtVersion=$original.qtVersion; businessPlugins=@($plugins); files=$files } |
         ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $root 'manifest.json') -Encoding UTF8
@@ -43,11 +43,11 @@ try {
     $original=Get-Content -LiteralPath (Join-Path $core 'manifest.json') -Raw | ConvertFrom-Json
     [IO.Directory]::CreateDirectory($output) | Out-Null
     $catalog=@()
-    $sourceMap=@{ MusicAssistant='music_assistant/musicassistantplugin'; LanLibrary='lan_library/lanlibraryplugin';
+    $sourceMap=@{ VolumeControl='volume_control/volumecontrolplugin'; SleepTimer='sleep_timer/sleeptimerplugin'; PlaybackSpeed='playback_speed/playbackspeedplugin'; MusicAssistant='music_assistant/musicassistantplugin'; LanLibrary='lan_library/lanlibraryplugin';
         Playlist='playlist/playlistplugin'; ThemeSwitcher='theme_switcher/themeswitcherplugin'; OnlineMusic='online_music/onlinemusicplugin';
         Upload='upload/uploadplugin'; Mailbox='mailbox/mailboxplugin'; DesktopPet='desktop_pet/desktoppetplugin';
         Visualizer='visualizer/visualizerplugin'; Admin='admin/adminplugin'; DeepSeekVoice='deepseek_voice/deepseekvoiceplugin';
-        MvPlayer='mv_player/mvplayerplugin' }
+        PhoneLink='phone_link/phonelinkplugin'; BoardLink='board_link/boardlinkplugin'; MvPlayer='mv_player/mvplayerplugin' }
     foreach ($name in $original.businessPlugins) {
         $short=$name.Replace('QtMusic','').Replace('Plugin','')
         $stage=Join-Path $work $short

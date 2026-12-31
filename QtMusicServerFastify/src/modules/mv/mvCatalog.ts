@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, rename, stat, writeFile, open } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile, open } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
 import type { MediaCatalog } from '../../catalog/mediaCatalog.js';
 import type { CatalogTrack } from '../../catalog/catalogTypes.js';
@@ -32,6 +32,9 @@ export class MvChangedError extends Error {}
 
 export class MvCatalog {
   private records: MvRecord[] = [];
+  private revision = digest('[]');
+  private musicIndex = new Map<string, MvRecord>();
+  private idIndex = new Map<string, MvRecord>();
   private files: MvFile[] = [];
   private bindings: Record<string, string | null> = {};
   private scan: Promise<void> | null = null;
@@ -62,11 +65,14 @@ export class MvCatalog {
     return this.scan;
   }
   snapshot() {
-    return { revision: digest(JSON.stringify(this.records)), records: [...this.records] };
+    return { revision: this.revision, records: [...this.records] };
+  }
+  page(limit: number, offset: number) {
+    return { revision: this.revision, total: this.records.length, records: this.records.slice(offset, offset + limit) };
   }
   adminSnapshot() { return { ...this.snapshot(), files: [...this.files], bindings: { ...this.bindings } }; }
-  forMusic(musicId: string) { return this.records.find((record) => record.musicId === musicId) ?? null; }
-  byId(mvId: string) { return this.records.find((record) => record.mvId === mvId) ?? null; }
+  forMusic(musicId: string) { return this.musicIndex.get(musicId) ?? null; }
+  byId(mvId: string) { return this.idIndex.get(mvId) ?? null; }
   payload(record: MvRecord) {
     return {
       mv_id: record.mvId, music_id: record.musicId, title: record.title,
@@ -80,11 +86,18 @@ export class MvCatalog {
       if (!await this.audio.findById(musicId)) throw new Error('music not found');
       if (typeof path === 'string') await this.safePath(path);
       await this.scan?.catch(() => {});
-      const next = { ...this.bindings };
+      // A rescan can fail, or another catalog may already have saved an edit.
+      // Never rebuild the file from an older in-memory snapshot.
+      const next = await this.readBindings();
       if (path === undefined) delete next[musicId]; else next[musicId] = path;
       const temporary = `${this.manifest}.${randomUUID()}.tmp`;
-      await writeFile(temporary, JSON.stringify({ version: 1, bindings: next }, null, 2), { mode: 0o600 });
-      await rename(temporary, this.manifest);
+      try {
+        await writeFile(temporary, JSON.stringify({ version: 1, bindings: next }, null, 2), { mode: 0o600 });
+        await rename(temporary, this.manifest);
+      } catch (error) {
+        await rm(temporary, { force: true }).catch(() => {});
+        throw error;
+      }
       await this.scan?.catch(() => {});
       await this.refresh(true);
     });
@@ -122,8 +135,8 @@ export class MvCatalog {
       throw new Error('invalid MV relative path');
     return final;
   }
-  private async scanFiles(): Promise<void> {
-    let bindings: Record<string, string | null> = {};
+  private async readBindings(): Promise<Record<string, string | null>> {
+    const bindings: Record<string, string | null> = Object.create(null);
     try {
       const raw = JSON.parse(await readFile(this.manifest, 'utf8')) as { version?: number; bindings?: unknown };
       if (raw.version !== 1 || !raw.bindings || typeof raw.bindings !== 'object' || Array.isArray(raw.bindings))
@@ -133,6 +146,10 @@ export class MvCatalog {
         bindings[id] = value as string | null;
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    return bindings;
+  }
+  private async scanFiles(): Promise<void> {
+    const bindings = await this.readBindings();
     const root = await realpath(this.config.mvDirectory);
     const files: MvFile[] = [];
     const walk = async (directory: string) => {
@@ -153,46 +170,67 @@ export class MvCatalog {
     await walk(root);
     files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
     const tracks: CatalogTrack[] = [];
-    for (let offset = 0; ; offset += 5000) {
+    for (let offset = 0; files.length > 0; offset += 5000) {
       const page = await this.audio.snapshot(5000, offset);
       tracks.push(...page.tracks);
       if (offset + page.tracks.length >= page.total || !page.tracks.length) break;
     }
-    const indexes = Array.from({ length: 4 }, () => new Map<string, Set<string>>());
-    const add = (index: number, name: string, id: string) => {
-      const normalized = key(name);
-      if (!normalized) return;
-      const ids = indexes[index]!.get(normalized) ?? new Set<string>(); ids.add(id); indexes[index]!.set(normalized, ids);
-    };
-    for (const track of tracks) {
-      add(0, stem(track.relativePath), track.mediaId); add(1, stem(basename(track.relativePath)), track.mediaId);
-      if (track.artist) { add(2, `${track.artist} - ${track.title}`, track.mediaId); add(2, `${track.title} - ${track.artist}`, track.mediaId); }
-      add(3, track.title, track.mediaId);
+    const records = matchVideos(files, tracks, bindings);
+    // Publish one consistent generation only after all asynchronous work succeeded.
+    const revision = digest(JSON.stringify(records));
+    const musicIndex = new Map<string, MvRecord>();
+    const idIndex = new Map<string, MvRecord>();
+    for (const record of records) {
+      Object.freeze(record);
+      musicIndex.set(record.musicId, record);
+      idIndex.set(record.mvId, record);
     }
-    const matches = new Map<string, MvFile[]>();
-    for (const file of files) {
-      const names = [stem(file.relativePath), stem(basename(file.relativePath)), stem(basename(file.relativePath)), stem(basename(file.relativePath))];
-      for (let level = 0; level < indexes.length; level++) {
-        const candidates = indexes[level]!.get(key(names[level]!));
-        if (!candidates?.size) continue;
-        if (candidates.size === 1) {
-          const id = [...candidates][0]!;
-          matches.set(id, [...(matches.get(id) ?? []), file]);
-        }
-        break; // Ambiguous higher-confidence matches never fall through to guessing.
-      }
-    }
-    const records: MvRecord[] = [];
-    for (const track of tracks) {
-      const manual = Object.hasOwn(bindings, track.mediaId);
-      const candidates = matches.get(track.mediaId) ?? [];
-      const file = manual ? files.find((candidate) => candidate.relativePath === bindings[track.mediaId])
-        : candidates.length === 1 ? candidates[0] : undefined;
-      if (!file) continue;
-      records.push({ ...file, musicId: track.mediaId, mvId: digest(`${track.mediaId}\0${file.relativePath}`).slice(0, 32),
-        title: track.title, binding: manual ? 'manual' : 'automatic' });
-    }
-    records.sort((a, b) => a.mvId.localeCompare(b.mvId));
+    this.revision = revision;
+    this.musicIndex = musicIndex;
+    this.idIndex = idIndex;
     this.files = files; this.records = records; this.bindings = bindings; this.lastScan = Date.now();
   }
+}
+
+function matchVideos(files: MvFile[], tracks: CatalogTrack[], bindings: Record<string, string | null>): MvRecord[] {
+  const byPath = new Map(files.map((file) => [file.relativePath, file]));
+  const names = files.map((file) => ({
+    file, path: key(stem(file.relativePath)), name: key(stem(basename(file.relativePath)))
+  }));
+  const wanted = new Set(names.flatMap(({ path, name }) => [path, name]));
+  const indexes = Array.from({ length: 4 }, () => new Map<string, Set<string>>());
+  const add = (index: number, name: string, id: string) => {
+    const normalized = key(name);
+    if (!normalized || !wanted.has(normalized)) return;
+    const ids = indexes[index]!.get(normalized) ?? new Set<string>(); ids.add(id); indexes[index]!.set(normalized, ids);
+  };
+  for (const track of tracks) {
+    add(0, stem(track.relativePath), track.mediaId); add(1, stem(basename(track.relativePath)), track.mediaId);
+    if (track.artist) { add(2, `${track.artist} - ${track.title}`, track.mediaId); add(2, `${track.title} - ${track.artist}`, track.mediaId); }
+    add(3, track.title, track.mediaId);
+  }
+  // A second video for the same track makes automatic matching ambiguous.
+  const matches = new Map<string, MvFile | null>();
+  for (const { file, path, name } of names) {
+    for (let level = 0; level < indexes.length; level++) {
+      const candidates = indexes[level]!.get(level === 0 ? path : name);
+      if (!candidates?.size) continue;
+      if (candidates.size === 1) {
+        const id = [...candidates][0]!;
+        matches.set(id, matches.has(id) ? null : file);
+      }
+      break; // Ambiguous higher-confidence matches never fall through to guessing.
+    }
+  }
+  const records: MvRecord[] = [];
+  for (const track of tracks) {
+    const path = bindings[track.mediaId];
+    const manual = path !== undefined;
+    const file = manual ? (path === null ? undefined : byPath.get(path)) : matches.get(track.mediaId);
+    if (!file) continue;
+    records.push({ ...file, musicId: track.mediaId, mvId: digest(`${track.mediaId}\0${file.relativePath}`).slice(0, 32),
+      title: track.title, binding: manual ? 'manual' : 'automatic' });
+  }
+  records.sort((a, b) => a.mvId.localeCompare(b.mvId));
+  return records;
 }

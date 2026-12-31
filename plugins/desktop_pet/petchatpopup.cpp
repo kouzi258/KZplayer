@@ -73,7 +73,7 @@ PetChatPopup::PetChatPopup(QWidget* parent)
         " border: 1px solid palette(mid); border-radius: 14px; }"));
     setFixedWidth(410);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 16);
+    layout->setContentsMargins(18, 16, 18, 16);
     layout->setSpacing(10);
     auto* header = new QHBoxLayout;
     auto* title = new QLabel(QStringLiteral("小汐 · 鲸鱼娘"), this);
@@ -235,9 +235,11 @@ void PetChatPopup::refreshChat()
     m_cancel->setVisible(state.value("busy").toBool());
     if (!chat) m_feedback->setText(QStringLiteral("当前宿主未提供 AI 聊天。仍可输入 /help 使用音乐命令。"));
     else if (!state.value("writable").toBool()) m_feedback->setText(QStringLiteral("聊天记录处于只读状态，请检查用户数据目录。"));
-    else if (!state.value("configured").toBool()) m_feedback->setText(QStringLiteral("配置用户环境变量 TalkModel Api 后即可聊天。"));
     else if (!state.value("error").toString().isEmpty()) m_feedback->setText(state.value("error").toString());
     else if (state.value("busy").toBool()) m_feedback->setText(state.value("status").toString());
+    else if (!state.value("configured").toBool() && state.value("localTools").toBool())
+        m_feedback->setText(QStringLiteral("可直接说“快进半分钟”或“你能做什么”。自由聊天需要模型密钥。"));
+    else if (!state.value("configured").toBool()) m_feedback->setText(QStringLiteral("配置用户环境变量 TalkModel Api 后即可聊天。"));
     else m_feedback->setText(QStringLiteral("显示本次启动的对话 · 以往聊天仍保留为记忆"));
     if (!turns.isEmpty()) {
         const auto last = turns.last().toObject();

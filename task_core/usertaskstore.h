@@ -21,8 +21,11 @@ public:
                         const QJsonObject& checkpoint,
                         QString* errorMessage = nullptr);
     bool requestCancel(const QString& taskId, QString* errorMessage = nullptr);
+    QList<UserTaskSnapshot> exports() const;
+    bool removeFinishedExport(const QString& id);
     bool hasActive(UserTaskKind kind) const;
-    UserTaskSnapshot nextQueued(QString* errorMessage = nullptr) const;
+    UserTaskSnapshot nextQueued(QString* errorMessage = nullptr,
+                                bool allowExports = true, bool allowLocal = true) const;
     UserTaskSnapshot task(const QString& taskId, QString* errorMessage = nullptr) const;
 
 private:

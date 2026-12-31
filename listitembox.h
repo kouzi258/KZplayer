@@ -18,7 +18,13 @@ public:
     explicit ListItemBox(QWidget* parent = nullptr);
     ~ListItemBox() override;
 
+    static constexpr int RowHeight = 56;
+    void setMusicId(const QString& id);
+    void setFavoritePending(bool pending);
+    QString musicId() const { return m_musicId; }
     void setMusicName(const QString& musicName);
+    static int numberColumnWidth(int count);
+    void setTrackDetails(int number, qint64 durationMs, int count = 0);
     void setMusicSinger(const QString& musicSinger);
     void setMusicAlbum(const QString& musicAlbum);
     void setLikeMusic(bool isLike);
@@ -62,6 +68,8 @@ private:
     QLabel* m_singerLabel;
     QLabel* m_albumLabel;
     QLabel* m_sourceLabel;
+    QLabel* m_number;
+    QLabel* m_duration;
     ThemedIconButton* m_likeButton;
     ThemedIconButton* m_downloadButton;
     ThemedIconButton* m_addPlaylistButton;
@@ -69,6 +77,7 @@ private:
     bool m_isLike = false;
     bool m_hovered = false;
     bool m_hasFavoriteContext = false;
+    QString m_musicId;
     QUrl m_downloadUrl;
 };
 

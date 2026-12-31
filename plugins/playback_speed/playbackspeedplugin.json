@@ -1,0 +1,15 @@
+{
+  "id": "qt_music.playback_speed",
+  "name": "音乐倍速",
+  "version": "1.0.0",
+  "description": "调整音乐播放速度，也可通过助手查询或设置倍率。",
+  "author": "QtMusic",
+  "defaultEnabled": true,
+  "navigationPlacement": "my_music",
+  "requires": [
+    {
+      "capability": "host.playback-rate",
+      "version": ">=1.0.0 <2.0.0"
+    }
+  ]
+}

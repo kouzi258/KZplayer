@@ -1,4 +1,5 @@
 #include "audiooutputsettingsstore.h"
+#include "user_data/applicationpaths.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -9,7 +10,7 @@ namespace
 {
 QString defaultSettingsPath()
 {
-    const QString directory = QStandardPaths::writableLocation(
+    const QString directory = QtMusicPaths::writableLocation(
         QStandardPaths::AppConfigLocation);
     return QDir(directory).filePath(
         QStringLiteral("preferences.ini"));

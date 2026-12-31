@@ -25,8 +25,10 @@
 
 class AppSettingsPage;
 struct MusicToolContext;
+class VideoCommandExecutor;
 class DownloadPage;
 class CorePluginAdapter;
+class QTimer;
 class MusicCommandRuntime;
 class AssistantChatRuntime;
 class AssistantVoiceRuntime;
@@ -183,15 +185,17 @@ private:
     void showModulePage(QWidget* page);
     void returnFromModulePage();
     void refreshLikePage();
+    void clearPendingFavorite(const QString& id);
     void importLocalMusicPaths(const QStringList& paths, int targetPlaylistId = -1);
     void reloadLocalMusicLibrary(bool switchToLocalPage);
     void appendImportedLocalMusic(const QStringList& importedPaths, bool switchToLocalPage = true);
     void reloadLibraryProjections();
     void playBoundMv(const QString& audioAssetId);
+    void configureBoundVideoCommands(VideoCommandExecutor* executor);
     void requestLibraryScan(bool switchToLocalPage);
     void refreshUnreadInboxIndicator();
     void refreshAdministratorAccess();
-    void initPluginSystem();
+    void initPluginSystem(const std::function<void(int, const QString&)>& progress);
     void initImmersivePlaybackPage();
     void showImmersivePlaybackPage();
     void hideImmersivePlaybackPage();
@@ -248,6 +252,7 @@ private:
     CommonPage* currentPage;
     PlaybackHistory playbackHistory;
     MusicList externalFavoriteMusicList;
+    QHash<QString, QTimer*> favoriteRetries;
     MusicList recentMusicList;     // 最近播放列表
     DownloadPage* downloadPage;
     QPushButton* downloadEntryButton;

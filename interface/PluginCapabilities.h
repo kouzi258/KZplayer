@@ -7,6 +7,9 @@ namespace PluginCapabilities {
 inline const QString AssistantChat = QStringLiteral("host.assistant-chat");
 inline const QString AssistantVoice = QStringLiteral("host.assistant-voice");
 inline const QString MusicCommands = QStringLiteral("host.music-commands");
+inline const QString PlaybackRate = QStringLiteral("host.playback-rate");
+inline const QString PlaybackBoundary = QStringLiteral("host.playback-boundary");
+inline const QString PhonePlayback = QStringLiteral("host.phone-playback");
 inline const QString MvPlayer = QStringLiteral("media.mv-player");
 inline const QString MvLibrary = QStringLiteral("library.mv-videos");
 inline const QString HostMediaActions = QStringLiteral("host.media-actions");

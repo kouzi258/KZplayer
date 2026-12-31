@@ -18,6 +18,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QStandardPaths>
@@ -158,6 +159,31 @@ private slots:
 #endif
         ThemeRuntime::instance().apply(*qApp, QtMusicTheme::themeById("studio_light"));
         QVERIFY(QFontMetrics(qApp->font()).inFont(QChar(u'设')));
+    }
+
+    void motionSettingIsImmediateAndIndependentOfPlayback()
+    {
+        const auto previous = qApp->property("qtMusicReducedMotion");
+        const auto restore = qScopeGuard([previous] { qApp->setProperty("qtMusicReducedMotion", previous); });
+        qApp->setProperty("qtMusicReducedMotion", false);
+        QList<bool> writes;
+        AppSettingsBindings bindings;
+        bindings.saveReducedMotion = [&writes](bool value) { writes.append(value); return value; };
+        AppSettingsPage page(bindings);
+        page.selectSection("appearance");
+        page.show();
+        auto* reduce = control<QCheckBox>(page, "settingsReducedMotion");
+        auto* notice = control<QLabel>(page, "settingsNotice");
+        QVERIFY(reduce && notice && !reduce->isChecked());
+        reduce->click();
+        QVERIFY(qApp->property("qtMusicReducedMotion").toBool());
+        page.refresh();
+        QVERIFY(reduce->isChecked());
+        QCOMPARE(writes, QList<bool>{true});
+        reduce->click();
+        QVERIFY(!qApp->property("qtMusicReducedMotion").toBool());
+        QVERIFY(notice->text().contains(QStringLiteral("未能保存")));
+        QCOMPARE(writes, QList<bool>({true, false}));
     }
 
     void playbackSaveConfirmsOnlySuccessfulPersistence()

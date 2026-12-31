@@ -24,7 +24,7 @@ Item {
         anchors.margins: 20
         spacing: 16
         RowLayout {
-            Label { text: "收藏成章"; font.pixelSize: 28; font.weight: Font.DemiBold; Layout.fillWidth: true }
+            PageHeading { text: "我的歌单"; Layout.fillWidth: true }
             ActionButton {
                 colors: root.colors
                 text: "新建"

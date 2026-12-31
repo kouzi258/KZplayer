@@ -3,6 +3,7 @@
 #include "testvoicebus.h"
 #include "interface/PluginEvents.h"
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -52,6 +53,11 @@ static int fixture(const QStringList& args)
             result = {{"structuredContent", QJsonObject{{"request_id", id}, {"segments", QJsonArray{segment}}}}};
         }
         output({{"jsonrpc", "2.0"}, {"id", request.value("id")}, {"result", result}});
+    }
+    if (args.contains("slow-exit")) {
+        QThread::msleep(80);
+        std::cout << "late diagnostic" << std::endl;
+        QThread::msleep(1900);
     }
     return 0;
 }
@@ -105,6 +111,36 @@ private slots:
         QSignalSpy invalid(&broken, &VoiceMcpClient::failed);
         broken.start(); QTRY_COMPARE(invalid.size(), 1);
         QVERIFY(invalid.first().at(1).toString().contains(QStringLiteral("无效协议")));
+    }
+    void slowShutdownDoesNotBlockOrLeakOldOutput()
+    {
+        QTemporaryDir directory;
+        VoiceMcpClient client(fixtureConfig(directory.path(), "slow-exit"));
+        QSignalSpy initialized(&client, &VoiceMcpClient::initialized);
+        QSignalSpy failed(&client, &VoiceMcpClient::failed);
+        QSignalSpy done(&client, &VoiceMcpClient::synthesisFinished);
+        client.start();
+        QTRY_COMPARE(initialized.size(), 1);
+        int ticks = 0;
+        QTimer pulse;
+        connect(&pulse, &QTimer::timeout, this, [&] { ++ticks; });
+        pulse.start(10);
+        QElapsedTimer timer;
+        timer.start();
+        client.shutdown();
+        const auto elapsed = timer.elapsed();
+        qInfo() << "Voice shutdown returned in" << elapsed << "ms";
+        QVERIFY(elapsed < 150);
+        QVERIFY(!client.ready());
+        client.start();
+        client.start();
+        QTRY_COMPARE_WITH_TIMEOUT(initialized.size(), 2, 4000);
+        QVERIFY(ticks >= 3);
+        QVERIFY(client.synthesize("hello", "new-request"));
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done.first().at(0).toString(), QString("new-request"));
+        QCOMPARE(failed.size(), 0);
+        client.shutdown();
     }
     void startupFailureTerminatesQueuedRequest()
     {

@@ -26,6 +26,7 @@ public:
     quint64 sessionId = 0;
     quint64 generation = 0;
     int volume = 20;
+    double rate = 1.0;
     bool muted = false;
     PlaybackBackendState state = PlaybackBackendState::Idle;
     DeliveryMode deliveryMode = DeliveryMode::EventDriven;
@@ -160,6 +161,8 @@ void VlcPlaybackBackend::play()
         publishError(QStringLiteral("VLC 无法开始播放当前媒体。"));
         return;
     }
+    if (d->rate != 1.0 && libvlc_media_player_set_rate(d->player, float(d->rate)) != 0)
+        d->rate = 1.0;
     d->playRequested = true;
 
     if (d->deliveryMode == Impl::DeliveryMode::EventDriven)
@@ -225,6 +228,21 @@ void VlcPlaybackBackend::seek(qint64 positionMs)
     libvlc_media_player_set_time(
         d->player,
         qMax<qint64>(0, positionMs));
+}
+
+double VlcPlaybackBackend::playbackRate() const
+{
+    return d->player ? libvlc_media_player_get_rate(d->player) : d->rate;
+}
+
+bool VlcPlaybackBackend::setPlaybackRate(double rate)
+{
+    if (!qIsFinite(rate) || rate < 0.5 || rate > 2.0) return false;
+    if (d->player && (libvlc_media_player_set_rate(d->player, float(rate)) != 0
+                      || !qFuzzyCompare(double(libvlc_media_player_get_rate(d->player)), rate)))
+        return false;
+    d->rate = rate;
+    return true;
 }
 
 void VlcPlaybackBackend::setVolume(int volume)

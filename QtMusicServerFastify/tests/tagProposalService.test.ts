@@ -154,6 +154,8 @@ test('MySQL proposal review uses a pending-only conditional transition', async (
       queries.push(sql.replace(/\s+/g, ' ').trim());
       if (/^INSERT INTO tag_proposals/.test(sql.trim())) return [{ affectedRows: 1 }, []];
       if (/^UPDATE tag_proposals/.test(sql.trim())) {
+        assert.ok(Array.isArray(values), 'review uses positional SQL parameters');
+        assert.equal(values.length, 7);
         row.state = values[0];
         row.resolved_tag_key = values[1];
         row.requested_prominence = values[2];

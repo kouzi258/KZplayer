@@ -1,24 +1,31 @@
 # Docker 一键部署
 
+Linux 正式部署只上传 `output/release/server/QtMusicServer-Linux.tar.gz` 及其 `.sha256` 校验文件，解压及升级步骤见[包内 README](release.md)。
+下文也包含源码开发和故障演练步骤。中断脚本仅保留在源码中。测试网页使用 `output/test/server` 的独立预览包。
+
 Linux 主机从安装 Docker、准备目录到客户端验收的完整步骤，请先阅读
 [Linux 服务器部署手册](../../docs/linux-server-deployment.md)。
 
-复用现有 Fastify 服务器和 MySQL，不需要在宿主机安装 Node、pnpm、MySQL。
+播放器服务无需在宿主机安装 Node、pnpm、MySQL。使用 Docker 管理桥时宿主机还需 Node.js 22。
+请先看[仅在登记电脑上打开管理网页](../docs/管理员网页与性能.md)。
 需 Docker Engine + Compose v2（支持 `up --wait`），或 Windows Docker Desktop 的
 Linux 容器模式。首次构建需要联网下载镜像及锁定版本的依赖。建议预留 2 GB 可用内存，
 音乐、数据库和转码另计磁盘空间；这不是已经测量的最低硬件要求。
 
 ## 启动
 
-下载整个仓库，在 `QtMusicServerFastify/deployment` 目录执行：
+解压服务端部署包，在 `QtMusicServerFastify/deployment` 目录执行：
 
-Linux / NAS（有 Docker Compose 的终端）：
+Linux / NAS 首次部署可先生成配置。已有部署保留原来的 `.env` 和数据卷，直接检查配置并启动。
 
 ```sh
-sh start.sh
+./start.sh --init
+# 在这里检查 .env 中的音乐目录、绑定地址和对外 URL
+./start.sh --check
+./start.sh
 ```
 
-Windows PowerShell：
+从源码在 Windows 开发机试用时可运行以下命令。Linux 发布包仅保留 Shell 启动脚本。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
@@ -63,26 +70,17 @@ localhost。未设置时的 localhost 默认值仅适合同机访问；外部连
 
 ## 客户端连接
 
-首次启动先在服务器终端读取一次性管理员引导码，并创建唯一 owner：
+首次启动后，在登记电脑按[管理页指南](../docs/管理员网页与性能.md)连接服务。
+在“设备管理”中点击“查看初始化码”，只领取一次。随后在服务器的 deployment 目录执行以下命令，
+按提示输入至少 10 位的管理员密码。
 
 ```sh
-docker compose exec server node deployment/admin.mjs bootstrap-code
-printf '%s\n' '至少10位的管理员密码' | docker compose exec -T server \
-  node deployment/admin-cli.mjs bootstrap-owner \
+docker compose exec server node deployment/admin-cli.mjs bootstrap-owner \
   --server https://127.0.0.1:9001 --code 上一步的8位代码 --username owner
 ```
 
-引导码只从容器内回环管理端返回一次，不写入服务器日志。交互式终端可省略 `printf`，
-密码会通过隐藏输入读取。owner 创建后，其他设备使用客户端账户页登录。
-
 1. 在客户端启用“局域网音乐”插件，手动添加 `https://服务器局域网IP:9001`。
-2. 在服务器终端（本目录）执行：
-
-```sh
-docker compose exec server node deployment/admin.mjs identity
-docker compose exec server node deployment/admin.mjs pairing-code
-```
-
+2. 在管理页的“设备管理”中生成配对码。可以在服务器执行 `docker compose exec server node deployment/admin.mjs identity` 核对指纹。
 3. 对照服务器证书指纹，再在客户端输入配对码。配对码 5 分钟有效、一次使用；重启失效。
 4. 配对同步完成后，可继续使用“局域网音乐”，或启用“音乐馆”插件浏览、搜索、播放和下载。
    两个页面使用同一份宿主连接状态；Range 分片读取、证书固定和缓存不会重复创建。
@@ -90,13 +88,13 @@ docker compose exec server node deployment/admin.mjs pairing-code
 ## 上传审核
 
 客户端中的上传、站内信和服务器管理插件默认启用。普通账户可使用上传和站内信；
-只有已登录的 owner/admin 才显示服务器管理入口。首次 owner 在服务器终端初始化。
+跨机管理请使用登记电脑的管理网页。原服务端管理接口仅接受服务器回环请求，仍执行原有角色校验。
 上传成功只表示进入 `pending_review`。管理员批准后
 歌曲进入在线目录并可 Range 播放或下载；驳回会删除隔离文件，并把原因发送给上传者。
 上传接收和最终审核结果各发送一次站内信，客户端标题栏红点表示存在未读消息。
 
 `publishing_failed` 通常表示音乐目录不可写或目录索引失败；`rejecting_failed` 通常表示
-隔离文件无法删除。保留 `server-data` 和音乐目录原状，修复权限/空间后从管理插件重试。
+隔离文件无法删除。保留 `server-data` 和音乐目录原状，修复权限/空间后从网页的“上传审核”重试。
 不要直接删除数据库行，否则会失去幂等操作和结果通知记录。
 
 音乐馆中的收藏按钮先写入客户端“我喜欢”投影；登录后由宿主同步能力上传，并在同一账户
@@ -108,15 +106,13 @@ docker compose exec server node deployment/admin.mjs pairing-code
 使用真实证书或四层 TLS 透传，不能在会替换客户端所见证书的普通 HTTP 反代层终止 TLS。
 默认 Docker 网桥不启用 mDNS，不能保证自动发现；无需开放 UDP 5353。
 
-管理页仍在容器内 `127.0.0.1:9002`，宿主浏览器不能直接访问，属于刻意保留的安全边界。
-通过容器命令管理，无需开放管理端口：
+网页支持撤销设备及其绑定的会话。只会让选中的设备退出。
+也可以在登记的 Windows 电脑启动签名入口后，在 QtMusicServerFastify 目录执行以下命令。
 
-```sh
-docker compose exec server node deployment/admin.mjs devices
-docker compose exec server node deployment/admin.mjs revoke DEVICE_ID
+```powershell
+node deployment/admin.mjs devices
+node deployment/admin.mjs revoke DEVICE_ID
 ```
-
-`revoke` 只撤销指定设备以及绑定到该设备的账户会话，不会让其他设备退出。
 
 远端 Linux 服务器先用 SSH 登录，再执行上述命令。仅向可信网络开放 TCP 9001；
 MySQL 3306、管理页 9002 均未映射。默认服务端口绑定所有宿主接口，因此不要直接将此
@@ -133,7 +129,7 @@ docker compose stop
 docker compose start
 ```
 
-更新服务器源码后重新执行 `sh start.sh` 或 `start.ps1`，会重新构建并保留数据。
+更新 Linux 服务端后重新执行 `./start.sh --check` 和 `./start.sh`，会重新构建并保留数据。
 MySQL 镜像使用 8.4 系列；需要更新补丁镜像时先备份，再执行
 `docker compose pull mysql` 并重新启动。不要未经验证切换 MySQL 大版本。
 Node 基础镜像更新可使用 `docker compose build --pull server` 后 `docker compose up -d --wait`。

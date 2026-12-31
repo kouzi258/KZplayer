@@ -43,11 +43,20 @@ VoiceMcpClient::VoiceMcpClient(VoiceMcpConfig config, QObject* parent)
     : QObject(parent), m_config(std::move(config))
 {
     m_deadline.setSingleShot(true);
-    connect(&m_deadline, &QTimer::timeout, this, [this] { fail(QStringLiteral("语音 MCP 超时，已关闭进程；下次请求会重新启动。")); });
+    connect(&m_deadline, &QTimer::timeout, this, [this] {
+        if (m_phase == Stopping)
+            m_process.kill();
+        else if (m_phase != Stopped)
+            fail(QStringLiteral("语音 MCP 超时，下次请求会重新启动。"));
+    });
 #ifdef Q_OS_WIN
     m_process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) { args->flags |= 0x08000000; });
 #endif
     connect(&m_process, &QProcess::started, this, [this] {
+        if (m_phase == Stopping) {
+            m_process.closeWriteChannel();
+            return;
+        }
         m_phase = Initializing;
         send(QStringLiteral("initialize"), {{"protocolVersion", "2025-11-25"},
             {"capabilities", QJsonObject{}}, {"clientInfo", QJsonObject{{"name", "QtMusic DeepSeek Voice"}, {"version", "1.0.0"}}}});
@@ -56,17 +65,33 @@ VoiceMcpClient::VoiceMcpClient(VoiceMcpConfig config, QObject* parent)
     // Consume all diagnostics independently; never interpret library logs as protocol.
     connect(&m_process, &QProcess::readyReadStandardError, this, [this] { m_process.readAllStandardError(); });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (m_phase != Stopped && error == QProcess::FailedToStart)
-            fail(QStringLiteral("无法启动语音 MCP：%1").arg(m_process.errorString()));
+        if (error == QProcess::FailedToStart)
+            processEnded(QStringLiteral("无法启动语音 MCP：%1").arg(m_process.errorString()));
     });
     connect(&m_process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-        [this](int, QProcess::ExitStatus) { if (m_phase != Stopped) fail(QStringLiteral("语音 MCP 进程已退出。")); });
+        [this](int, QProcess::ExitStatus) { processEnded(QStringLiteral("语音 MCP 进程已退出。")); });
 }
-VoiceMcpClient::~VoiceMcpClient() { shutdown(); }
+
+VoiceMcpClient::~VoiceMcpClient()
+{
+    // At final host destruction the event loop may already be gone. Do not
+    // leave the child running, and never start another request during teardown.
+    m_deadline.stop();
+    disconnect(&m_process, nullptr, this, nullptr);
+    if (m_process.state() != QProcess::NotRunning) {
+        m_process.kill();
+        m_process.waitForFinished(250);
+    }
+}
 
 void VoiceMcpClient::start()
 {
+    if (m_phase == Stopping) {
+        m_restart = true;
+        return;
+    }
     if (m_phase != Stopped) return;
+    m_restart = false;
     if (m_config.program.isEmpty() || !QFileInfo::exists(m_config.program)) {
         emit failed({}, QStringLiteral("未找到本地语音 Python 环境，请检查 DEEPSEEK_VOICE_HOME 和 local-settings.json。"));
         return;
@@ -78,8 +103,8 @@ void VoiceMcpClient::start()
     m_process.setProcessEnvironment(environment);
     m_process.setProgram(m_config.program);
     m_process.setArguments(m_config.arguments);
-    m_process.start();
     m_deadline.start(30000);
+    m_process.start();
 }
 
 void VoiceMcpClient::send(const QString& method, const QJsonObject& params, bool notification)
@@ -103,7 +128,7 @@ bool VoiceMcpClient::synthesize(const QString& text, const QString& requestId)
 
 void VoiceMcpClient::readOutput()
 {
-    if (m_phase == Stopped) { m_process.readAllStandardOutput(); return; }
+    if (m_phase == Stopped || m_phase == Stopping) { m_process.readAllStandardOutput(); return; }
     m_buffer += m_process.readAllStandardOutput();
     if (m_buffer.size() > 2 * 1024 * 1024) { fail(QStringLiteral("语音 MCP 输出超过协议限制。")); return; }
     while (m_buffer.contains('\n')) {
@@ -178,11 +203,31 @@ void VoiceMcpClient::cancel()
 
 void VoiceMcpClient::shutdown()
 {
-    m_phase = Stopped; m_deadline.stop(); m_requestId.clear(); m_buffer.clear();
-    if (m_process.state() != QProcess::NotRunning) {
-        m_process.closeWriteChannel();
-        if (!m_process.waitForFinished(500)) { m_process.kill(); m_process.waitForFinished(3000); }
+    m_restart = false;
+    if (m_phase == Stopping) return;
+    m_deadline.stop();
+    m_requestId.clear();
+    m_buffer.clear();
+    if (m_process.state() == QProcess::NotRunning) {
+        m_phase = Stopped;
+        return;
     }
+    m_phase = Stopping;
+    m_deadline.start(500);
+    m_process.closeWriteChannel();
+}
+
+void VoiceMcpClient::processEnded(const QString& error)
+{
+    if (m_phase != Stopping) {
+        if (m_phase != Stopped) fail(error);
+        return;
+    }
+    m_deadline.stop();
+    m_phase = Stopped;
+    // Let Qt finish delivering the old process signals before reusing the pipe.
+    if (m_restart)
+        QTimer::singleShot(0, this, [this] { if (m_restart) start(); });
 }
 
 void VoiceMcpClient::fail(const QString& error)

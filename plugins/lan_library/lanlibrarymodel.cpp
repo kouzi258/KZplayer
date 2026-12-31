@@ -6,19 +6,14 @@ void LanLibraryModel::setSnapshot(
     const LanLibrarySnapshot& snapshot)
 {
     m_snapshot = snapshot;
-    if (m_activeServer.isEmpty())
-    {
-        m_activeServer = snapshot.activeServerId;
-    }
-    const bool activeStillExists = std::any_of(
-        snapshot.servers.cbegin(), snapshot.servers.cend(),
-        [this](const LanLibraryServer& server) {
-        return server.serverId == m_activeServer;
-    });
-    if (!activeStillExists)
-    {
-        m_activeServer = snapshot.activeServerId;
-    }
+    // Other plugins may also change the server. Never keep a stale selection
+    // after the host has switched or removed a device.
+    const auto present = [&snapshot](const QString& id) {
+        return std::any_of(snapshot.servers.cbegin(), snapshot.servers.cend(),
+                           [&id](const auto& server) { return id == server.serverId; });
+    };
+    if (present(snapshot.activeServerId)) m_activeServer = snapshot.activeServerId;
+    else if (!present(m_activeServer)) m_activeServer.clear();
 }
 
 LanLibrarySnapshot LanLibraryModel::snapshot() const
@@ -54,7 +49,8 @@ void LanLibraryModel::setFavorite(
 {
     for (LanLibraryTrack& track : m_snapshot.tracks)
     {
-        if (track.media.mediaId == mediaId)
+        if (!m_activeServer.isEmpty() && track.media.requestContextId == m_activeServer
+            && track.media.mediaId == mediaId)
         {
             track.favorite = favorite;
         }
@@ -81,23 +77,14 @@ QList<LanLibraryServer> LanLibraryModel::serverRows() const
 QList<LanLibraryTrack> LanLibraryModel::visibleTracks() const
 {
     QList<LanLibraryTrack> tracks;
-    const QString needle = m_searchText.toCaseFolded();
-    for (const LanLibraryTrack& track : m_snapshot.tracks)
+    if (m_activeServer.isEmpty()) return tracks;
+    for (const auto& track : m_snapshot.tracks)
     {
-        if (!m_activeServer.isEmpty()
-            && track.media.requestContextId != m_activeServer)
-        {
-            continue;
-        }
-        const QString searchable = QStringLiteral("%1\n%2\n%3")
-            .arg(track.media.title,
-                 track.media.artist,
-                 track.media.album)
-            .toCaseFolded();
-        if (!needle.isEmpty() && !searchable.contains(needle))
-        {
-            continue;
-        }
+        const auto& song = track.media;
+        if (song.requestContextId != m_activeServer) continue;
+        if (!m_searchText.isEmpty() && !song.title.contains(m_searchText,Qt::CaseInsensitive)
+            && !song.artist.contains(m_searchText,Qt::CaseInsensitive)
+            && !song.album.contains(m_searchText,Qt::CaseInsensitive)) continue;
         tracks.append(track);
     }
     return tracks;

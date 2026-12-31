@@ -1,12 +1,26 @@
 # QtMusicServerFastify
 
+## 安卓联动版 1.4 传输
+
+手机从已确认的字节位置请求一次下载范围，核对返回范围、文件版本及曲库中提供的 SHA-256。上传仍使用 `/v1/uploads/parts`。首片按 1 MiB 发送，响应提供 `X-QtMusic-Max-Part: 4194304` 后，手机可用 `X-QtMusic-Part-Size: 4194304` 发送 4 MiB 分片，末片按剩余长度发送。未声明新大小的请求继续使用 1 MiB。恢复位置仍以字节为单位，保留原先的配额、审核和发布流程。
+
+## 私有管理网页
+
+[本机访问、远程部署与性能实测](docs/管理员网页与性能.md) · [Docker 部署](deployment/README.md)
+
+管理页独立监听回环端口，每次请求都验证登记电脑的签名。服务端只需要公钥。
+Linux 部署使用 `output/release/server/QtMusicServer-Linux.tar.gz` 和同名的 `.sha256` 校验文件。参照[包内说明](deployment/release.md)启动或升级。
+管理入口是登记电脑上的 `deployment/Open-Admin.cmd`。
+本机试用请双击 `tests/Preview-Admin.cmd`，或解压 `output/test/server/QtMusicServer-test.zip`。
+预览仅使用临时密钥和独立的示例库。两类包的生成方法见[打包说明](../packaging/README.md)。
+
 ## Docker Quick Start
 
-For one-command server + MySQL deployment, run `sh start.sh` (Linux) or
-`powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1` (Windows) from
-`deployment/`. See [Docker deployment guide](deployment/README.md) for music mounts,
-   pairing, owner bootstrap, persistence, degraded mode and maintenance. Docker runtime
-   acceptance remains a release-host check because Docker is unavailable in this workspace.
+On Linux, extract the release archive and open `QtMusicServerFastify/deployment/`.
+For a new installation, run `./start.sh --init` and review `.env`. Keep the existing
+configuration on upgrades. Run `./start.sh --check` and then `./start.sh`.
+See the [Docker deployment guide](deployment/README.md) for music mounts, pairing,
+owner setup, persistence, and maintenance.
 
 This is the more modular server version for the current QtMusic client. It uses Fastify + TypeScript because that gives the project a lightweight enterprise shape: plugins, schemas, lifecycle hooks, clear module registration, and low framework ceremony.
 
@@ -106,6 +120,7 @@ Build check:
 pnpm test
 pnpm check:architecture
 pnpm typecheck
+pnpm typecheck:tests
 pnpm build
 ```
 

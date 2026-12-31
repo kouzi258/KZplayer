@@ -24,6 +24,21 @@ private slots:
     void init() { qApp->setProperty("qtMusicReducedMotion", false); }
     void cleanup() { qApp->setProperty("qtMusicReducedMotion", false); }
 
+    void unloadingPluginReleasesApplicationFilter()
+    {
+        for (int i = 0; i < 32; ++i) {
+            auto* page = new QWidget;
+            QPointer<PageTransitionController> transition = PageTransitionController::watch(page);
+            if (i % 2) {
+                page->show();
+                transition->reveal();
+            }
+            delete page;
+            QVERIFY(transition.isNull());
+            QCoreApplication::processEvents();
+        }
+    }
+
     void changesPageImmediatelyAndKeepsItsGeometry()
     {
         QStackedWidget stack; stack.resize(640, 420);

@@ -2,6 +2,7 @@
 #include "user_data/userdatabootstrap.h"
 #include "user_data/userdataruntimecontext.h"
 #include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
@@ -14,7 +15,13 @@ int main(int argc, char* argv[])
     QCoreApplication::setApplicationName(QStringLiteral("QtMusicMobile"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("QtMusic"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    const QString root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    QString root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+#ifdef Q_OS_WIN
+    // A portable desktop preview keeps its mobile library beside the executable.
+    const QDir previewDir(QCoreApplication::applicationDirPath());
+    if (QFileInfo(previewDir.filePath(QStringLiteral("portable.flag"))).isFile())
+        root = previewDir.filePath(QStringLiteral("data"));
+#endif
     UserDataBootstrap bootstrap; // Retains the process lock until all runtimes are destroyed.
     UserDataBootstrapOptions options;
     options.standardDataRoot = root;

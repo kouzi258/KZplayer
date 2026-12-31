@@ -2,6 +2,8 @@
 #include "playlistmodulepage.h"
 #include "widgets/pagetransitioncontroller.h"
 #include "widgets/elidedlabel.h"
+#include "widgets/uimotion.h"
+#include "widgets/vinyldisc.h"
 
 #include "themediconbutton.h"
 
@@ -15,13 +17,13 @@
 #include <QFileInfo>
 #include <QColor>
 #include <QEvent>
+#include <QFocusEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
-#include <QInputDialog>
+#include "widgets/musicfeedback.h"
 #include <QLabel>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
@@ -29,12 +31,14 @@
 #include <QFrame>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSize>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QVariantAnimation>
 
 #include "listitembox.h"
 #include "music.h"
@@ -42,6 +46,119 @@
 
 namespace
 {
+// Keep the original push button and its full hit area. Only the two pieces of
+// artwork move. A large playlist grid only allocates motion for visited cards.
+class PlaylistCoverButton final : public QPushButton
+{
+public:
+    using QPushButton::QPushButton;
+
+protected:
+    void enterEvent(QEnterEvent* event) override
+    {
+        QPushButton::enterEvent(event);
+        m_pointerInside = true;
+        reveal(true);
+    }
+    void leaveEvent(QEvent* event) override
+    {
+        QPushButton::leaveEvent(event);
+        m_pointerInside = false;
+        reveal(m_keyboardFocus);
+    }
+    void focusInEvent(QFocusEvent* event) override
+    {
+        QPushButton::focusInEvent(event);
+        m_keyboardFocus = event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason;
+        if (m_keyboardFocus) reveal(true);
+    }
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        QPushButton::focusOutEvent(event);
+        m_keyboardFocus = false;
+        if (!m_pointerInside) reveal(false);
+    }
+    void hideEvent(QHideEvent* event) override
+    {
+        reset();
+        QPushButton::hideEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        const auto cover = icon().pixmap(iconSize(), devicePixelRatioF());
+        const auto accent = palette().color(QPalette::Highlight);
+        const qreal side = width() * (1.0 - 0.23 * m_open);
+        if (m_open > 0) {
+            painter.save();
+            painter.translate(width() - side / 2, height() / 2.0);
+            painter.scale(side / 100, side / 100);
+            drawVinylDisc(painter, {}, accent, palette().color(QPalette::HighlightedText), true, m_angle);
+            painter.restore();
+        }
+        const QRectF jacket(0, (height() - side) / 2, side, side);
+        painter.drawPixmap(jacket, cover, cover.rect());
+        if (hasFocus()) {
+            painter.setPen(QPen(accent, 1.5, Qt::DashLine));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 12, 12);
+        }
+    }
+
+private:
+    void reset()
+    {
+        if (m_motion) m_motion->stop();
+        m_opening = false;
+        m_pointerInside = false;
+        m_keyboardFocus = false;
+        m_open = m_angle = 0;
+        update();
+    }
+    void reveal(bool open)
+    {
+        if (!UiMotion::enabled(this)) { reset(); return; }
+        if (!open && !m_motion) return;
+        if (!m_motion) {
+            m_motion = new QVariantAnimation(this);
+            m_motion->setObjectName(QStringLiteral("playlistSleeve"));
+            m_motion->setStartValue(0.0);
+            m_motion->setEndValue(1.0);
+            connect(m_motion, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+                if (!UiMotion::enabled(this)) { reset(); return; }
+                // Only the disc loops. Drive the sleeve from total elapsed
+                // time so it cannot close for one frame at each revolution.
+                const int elapsed = m_motion->currentTime();
+                const qreal t = m_opening ? qMin(1.0, elapsed / 300.0) : value.toReal();
+                const auto slide = QEasingCurve(QEasingCurve::InOutCubic).valueForProgress(t);
+                m_open = m_from + ((m_opening ? 1.0 : 0.0) - m_from) * slide;
+                if (m_opening) m_angle = m_origin + 360.0 * (elapsed % kTurnMs) / kTurnMs;
+                update();
+            });
+        }
+        const int loops = open && m_pointerInside ? -1 : 1;
+        if (m_opening == open && loops == m_motion->loopCount()) return;
+        m_motion->stop();
+        m_opening = open;
+        m_from = m_open;
+        m_origin = m_angle >= 360 ? m_angle - 360 : m_angle;
+        {
+            const QSignalBlocker block(m_motion);
+            m_motion->setLoopCount(loops);
+            m_motion->setDuration(open ? (m_pointerInside ? kTurnMs : 740) : 190);
+            m_motion->setCurrentTime(0);
+        }
+        m_motion->start();
+    }
+    static constexpr int kTurnMs = 1800;
+    QVariantAnimation* m_motion = nullptr;
+    bool m_opening = false;
+    bool m_pointerInside = false;
+    bool m_keyboardFocus = false;
+    qreal m_open = 0, m_from = 0, m_angle = 0, m_origin = 0;
+};
+
 QString playlistDbPath()
 {
     const UserDataPaths paths = UserDataRuntimeContext::paths();
@@ -59,7 +176,7 @@ QString playlistCoverDir()
         .filePath(QStringLiteral("playlist_covers"));
 }
 
-QPixmap roundedPixmap(const QString& imagePath, const QSize& size)
+QPixmap roundedPixmap(const QString& imagePath, const QSize& size, const QString& title)
 {
     const qreal ratio = qApp ? qApp->devicePixelRatio() : 1.0;
     const QSize pixelSize(qRound(size.width() * ratio), qRound(size.height() * ratio));
@@ -70,29 +187,40 @@ QPixmap roundedPixmap(const QString& imagePath, const QSize& size)
     }
     if (source.isNull())
     {
-        const QPalette palette = qApp->palette();
+        // Give each untitled cover a stable screen-print palette, in both grid and detail views.
+        struct PrintColors { QRgb sky, sun, ridge, water; };
+        static constexpr PrintColors prints[] = {
+            {0xfff7c288, 0xffffebba, 0xffc45636, 0xff344d50},
+            {0xff285166, 0xffffdc92, 0xff458585, 0xff122e44},
+            {0xffd3d8b6, 0xfffff3ce, 0xff719889, 0xff204741},
+            {0xffccb8c5, 0xffffdfa8, 0xff987891, 0xff3e3a59}
+        };
+        const auto colors = prints[qHash(title, 0) % 4];
         source = QPixmap(pixelSize);
-        source.fill(palette.color(QPalette::AlternateBase));
+        source.fill(QColor::fromRgb(colors.sky));
         QPainter art(&source);
         art.setRenderHint(QPainter::Antialiasing);
-        art.scale(ratio, ratio);
-        const QPointF center(size.width() / 2.0, size.height() / 2.0);
-        const qreal radius = qMin(size.width(), size.height()) * 0.36;
-        QColor ink = palette.color(QPalette::Text);
-        ink.setAlpha(28);
+        art.scale(pixelSize.width() / 160.0, pixelSize.height() / 160.0);
         art.setPen(Qt::NoPen);
-        art.setBrush(ink);
-        art.drawEllipse(center, radius, radius);
-        ink.setAlpha(40);
-        art.setPen(QPen(ink, 1.0));
+        art.setBrush(QColor::fromRgb(colors.sun));
+        art.drawEllipse(QPointF(98, 62), 33, 33);
+        art.setBrush(QColor::fromRgb(colors.ridge));
+        art.drawPolygon(QPolygonF{{0,79},{32,59},{67,84},{85,76},{130,93},{160,65},{160,160},{0,160}});
+        art.setBrush(QColor::fromRgb(colors.water));
+        QPainterPath shoreline;
+        shoreline.moveTo(0, 76);
+        shoreline.cubicTo(76, 82, 72, 126, 160, 89);
+        shoreline.lineTo(160, 160);
+        shoreline.lineTo(0, 160);
+        art.drawPath(shoreline);
+        art.setPen(QPen(QColor::fromRgb(colors.sun), 1.2));
         art.setBrush(Qt::NoBrush);
-        for (const qreal groove : {0.85, 0.72, 0.59})
-            art.drawEllipse(center, radius * groove, radius * groove);
-        art.setPen(Qt::NoPen);
-        art.setBrush(palette.color(QPalette::Highlight));
-        art.drawEllipse(center, radius * 0.3, radius * 0.3);
-        art.setBrush(palette.color(QPalette::Base));
-        art.drawEllipse(center, radius * 0.06, radius * 0.06);
+        for (int y = 115; y < 162; y += 6) {
+            QPainterPath ripple;
+            ripple.moveTo(0, y - 20);
+            ripple.cubicTo(76, y - 14, 72, y + 30, 160, y - 7);
+            art.drawPath(ripple);
+        }
     }
 
     QPixmap scaled = source.scaled(pixelSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
@@ -274,18 +402,17 @@ PlaylistModulePage::PlaylistModulePage(IPlaylistLibrary* library, QWidget* paren
             return;
         }
         const QString name = m_detailTitle->text();
-        if (QMessageBox::question(
+        if (!MusicFeedback::confirm(
                 this,
                 QStringLiteral("删除歌单"),
                 QStringLiteral("确定删除歌单“%1”吗？歌曲文件不会被删除。").arg(name),
-                QMessageBox::Yes | QMessageBox::No,
-                QMessageBox::No) != QMessageBox::Yes)
+                QStringLiteral("删除歌单"), true))
         {
             return;
         }
         if (!repository().deletePlaylist(m_currentPlaylistId))
         {
-            QMessageBox::warning(
+            MusicFeedback::warning(
                 this,
                 QStringLiteral("删除失败"),
                 repository().lastError().isEmpty()
@@ -335,14 +462,14 @@ bool PlaylistModulePage::ensureStoreReady()
     }
     if (UserDataRuntimeContext::canWrite())
     {
-        QMessageBox::critical(this,
+        MusicFeedback::critical(this,
                               QStringLiteral("歌单"),
                               QStringLiteral("宿主未提供 LibraryCore 歌单能力。"));
         return false;
     }
     if (!m_store.open(playlistDbPath()))
     {
-        QMessageBox::critical(this, QStringLiteral("歌单"), QStringLiteral("数据库初始化失败:\n%1").arg(m_store.lastError()));
+        MusicFeedback::critical(this, QStringLiteral("歌单"), QStringLiteral("数据库初始化失败:\n%1").arg(m_store.lastError()));
         return false;
     }
     return true;
@@ -467,9 +594,10 @@ QWidget* PlaylistModulePage::createPlaylistCard(const PlaylistInfo& info)
     layout->setContentsMargins(8, 8, 8, 10);
     layout->setSpacing(8);
 
-    auto* imageButton = new QPushButton(card);
+    auto* imageButton = new PlaylistCoverButton(card);
+    imageButton->setAccessibleName(info.name);
     imageButton->setFixedSize(160, 160);
-    imageButton->setIcon(QIcon(roundedPixmap(info.coverPath, QSize(160, 160))));
+    imageButton->setIcon(QIcon(roundedPixmap(info.coverPath, QSize(160, 160), info.name)));
     imageButton->setIconSize(QSize(160, 160));
     imageButton->setCursor(Qt::PointingHandCursor);
     imageButton->setProperty("playlistCoverButton", true);
@@ -543,9 +671,9 @@ int PlaylistModulePage::createPlaylist()
         return -1;
     }
 
-    const QString name = QInputDialog::getText(this,
+    const QString name = MusicFeedback::text(this,
                                                QStringLiteral("新建歌单"),
-                                               QStringLiteral("歌单名称:"));
+                                               QStringLiteral("歌单名称"));
     if (name.trimmed().isEmpty())
     {
         return -1;
@@ -554,7 +682,7 @@ int PlaylistModulePage::createPlaylist()
     const QString storedCover = copyCoverToPlaylistDir(coverPath);
     if (!repository().createPlaylist(name, QString(), storedCover))
     {
-        QMessageBox::warning(this, QStringLiteral("新建失败"), repository().lastError());
+        MusicFeedback::warning(this, QStringLiteral("新建失败"), repository().lastError());
         return -1;
     }
 
@@ -608,7 +736,7 @@ void PlaylistModulePage::openPlaylist(int playlistId)
         {
             m_currentPlaylistId = playlistId;
             m_detailTitle->setText(info.name);
-            m_detailCover->setPixmap(roundedPixmap(info.coverPath, QSize(120, 120)));
+            m_detailCover->setPixmap(roundedPixmap(info.coverPath, QSize(120, 120), info.name));
             refreshSongList();
             m_stack->setCurrentWidget(m_detailPage);
             return;
@@ -641,6 +769,7 @@ void PlaylistModulePage::refreshSongList()
     for (const PlaylistSong& song : songs)
     {
         auto* listItemBox = new ListItemBox(m_songList);
+        listItemBox->setTrackDetails(m_songList->count() + 1, song.durationMs);
         listItemBox->setMusicName(song.title);
         listItemBox->setMusicSinger(song.artist);
         listItemBox->setMusicAlbum(song.album);
@@ -791,7 +920,7 @@ bool PlaylistModulePage::addMusicToPlaylist(const Music& music, int playlistId)
         return true;
     }
 
-    QMessageBox::information(this, QStringLiteral("歌单"), QStringLiteral("这首歌已经在该歌单中，或暂时无法加入。"));
+    MusicFeedback::information(this, QStringLiteral("歌单"), QStringLiteral("这首歌已经在该歌单中，或暂时无法加入。"));
     return false;
 }
 

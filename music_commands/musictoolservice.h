@@ -21,6 +21,9 @@ struct MusicToolContext
     LibraryCore *library = nullptr;
     std::function<MusicToolIdentity()> identity;
     std::function<PlaybackSnapshot()> playback;
+    std::function<PlaybackQueueSnapshot()> queue;
+    std::function<void(int)> playIndex;
+    std::function<bool(const PlaybackQueueItem &, bool)> favorite;
     std::function<void(const QString &, const QVector<PlaybackQueueItem> &)> control;
     std::function<void(const QString &, const QJsonObject &)> configurePlayback;
     std::function<bool(const QString &)> openPage;
@@ -65,6 +68,8 @@ class MusicToolService final : public MusicCommandExecutor
     void playlist(QObject *, const MusicCommandRequest &, Completion);
     void transport(QObject *, QObject *, const MusicCommandRequest &, Completion);
     void configure(QObject *, const MusicCommandRequest &, Completion);
+    void seek(QObject *, const MusicCommandRequest &, Completion);
+    void queueList(const MusicCommandRequest &, Completion);
     MusicToolContext m_context;
     QNetworkAccessManager *m_network;
     QHash<QObject *, Session> m_sessions;

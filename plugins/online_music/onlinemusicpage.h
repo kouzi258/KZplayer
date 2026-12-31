@@ -10,7 +10,9 @@
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QTableWidget;
+class QTableView;
+class RemoteCatalog;
+class CatalogScene;
 class QVBoxLayout;
 class AccountPanel;
 
@@ -34,6 +36,7 @@ public:
     void setPageTitle(
         const QString& title);
     QString searchText() const;
+    void setSearchText(const QString& value);
     void setAccountPanel(AccountPanel* panel);
     void setPendingFavoriteIds(const QSet<QString>& mediaIds,
                                bool syncFailed);
@@ -59,30 +62,22 @@ signals:
     void hideFavoriteOnDeviceRequested(const HostMediaTrack& track);
 
 private:
-    void rebuildRows();
     void playRow(int row);
-    void updateColumns();
-protected:
-    void resizeEvent(QResizeEvent* event) override;
-private:
+    void updateResultsView(const QString& message);
 
+    CatalogScene* m_scene = nullptr;
     QLabel* m_title;
     QLabel* m_status;
+    QWidget* m_emptyPanel = nullptr;
+    QLabel* m_emptyMessage = nullptr;
     QLineEdit* m_search;
     QPushButton* m_searchButton;
     QPushButton* m_refreshButton;
     QPushButton* m_playAllButton;
-    QTableWidget* m_table;
+    QTableView* m_table;
+    RemoteCatalog* m_catalog;
     QVBoxLayout* m_rootLayout;
     AccountPanel* m_accountPanel = nullptr;
-    QList<HostMediaTrack> m_tracks;
-    QSet<QString> m_favoriteIds;
-    QSet<QString> m_pendingFavoriteIds;
-    QSet<QString> m_localSourceIds;
-    QSet<QString> m_downloadedIds;
-    QHash<QString, QString> m_syncStates;
-    bool m_syncFailed = false;
-    QSet<QString> m_mvAssets;
 };
 
 #endif // ONLINEMUSICPAGE_H

@@ -97,6 +97,9 @@ PageTransitionController::PageTransitionController(QWidget* surface)
 
 PageTransitionController::~PageTransitionController()
 {
+    // Member QObjects send ChildRemoved during teardown. The application filter
+    // must stop inspecting animation state before those members are destroyed.
+    if (qApp) qApp->removeEventFilter(this);
     cancel();
     delete m_overlay.data();
 }

@@ -58,12 +58,6 @@ public:
     void setMediaActions(IHostMediaActions* mediaActions);
 
 private:
-    struct Observer
-    {
-        QPointer<QObject> context;
-        std::function<void()> callback;
-    };
-
     void refreshAuthorization();
     void invalidateRequests();
     void request(const QString& path, const QJsonObject* body,
@@ -73,7 +67,7 @@ private:
     void applyUploads(const QJsonObject& payload);
     void completeUploadCommand(const QJsonObject& payload);
     void fail(const QString& message);
-    void notifyObservers();
+    Q_SIGNAL void snapshotChanged();
 
     ILanConnectionService* m_connections = nullptr;
     AccountSessionRuntime* m_accountSession = nullptr;
@@ -84,7 +78,6 @@ private:
     QString m_accountIdentity;
     QPointer<QNetworkReply> m_reply;
     quint64 m_generation = 0;
-    QList<Observer> m_observers;
 };
 
 #endif // SERVERADMINISTRATIONRUNTIME_H

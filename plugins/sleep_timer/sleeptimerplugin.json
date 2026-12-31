@@ -1,0 +1,18 @@
+{
+  "id": "qt_music.sleep_timer",
+  "name": "播放定时",
+  "version": "1.0.0",
+  "description": "播完本首停止，按时暂停、继续或播放指定歌单。支持助手、桌宠和手机。",
+  "author": "QtMusic",
+  "defaultEnabled": true,
+  "requires": [
+    {
+      "capability": "host.playback-boundary",
+      "version": ">=1.0.0 <2.0.0"
+    },
+    {
+      "capability": "host.music-commands",
+      "version": ">=1.0.0 <2.0.0"
+    }
+  ]
+}

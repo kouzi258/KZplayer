@@ -1,0 +1,73 @@
+#libraryTitle{flex:1;font-size:27px}
+#listBack{padding:0;width:38px;margin-left:-8px}
+#add svg{flex:none}
+#add[aria-label="歌单选项"] svg{stroke-width:3.7}
+#library button:disabled,.sheet button:disabled{opacity:.45}
+#songs button.addToList{min-width:38px;min-height:44px;padding:0;color:var(--muted)}
+#songs button.addToList svg{height:21px;width:21px}
+#newList,.mixRow{display:flex;align-items:center;justify-content:flex-start;text-align:left;gap:15px;width:100%;min-width:0;padding:11px 0;border-radius:0}
+#newList span,.mixCover{flex:none;width:64px;height:58px;display:grid;place-items:center;position:relative}
+#newList span{border:1px dashed var(--accent);border-radius:15px;background:var(--soft);color:var(--accent)}
+#newList{font-weight:600;letter-spacing:.3px;color:var(--accent)}
+.mixCover{--cover:url(lake-sunset.png);--focus:60%;--tint:#d98367}
+.mixCover.c1,.mixCover.c3{--cover:url(lake-nocturne.png);--tint:#85b4c7}
+.mixCover.c2{--focus:94%;--tint:#efb96f}
+.mixCover.c3{--focus:9%;--tint:#a9aeeb}
+.mixCover b{position:absolute;display:block}
+.mixDisc{height:88%;aspect-ratio:1;right:0;border-radius:50%;background:radial-gradient(circle,#eee 0 4%,var(--tint) 5% 27%,#262428 28% 32%,transparent 33%),repeating-radial-gradient(circle,#26262b 0 2px,#47464a 3px,#27272d 4px);box-shadow:0 2px 4px #0002}
+.mixSleeve{width:81%;height:100%;left:0;border-radius:12px;background:var(--cover) var(--focus) center/cover;box-shadow:inset 0 0 0 1px #0000000a,0 2px 7px #15233619}
+.mixText{min-width:0;flex:1}
+.mixText strong,.mixText small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mixText strong{font-size:15px;font-weight:550}
+.mixText small{font-size:12px;color:var(--muted);font-weight:400;margin-top:4px}
+.mixRow i{flex:none;color:var(--muted)}
+.mixRow svg{width:19px}
+#listShelf p,.sheet p{color:var(--muted);font-size:13px;line-height:1.65;margin:10px 0 0;overflow-wrap:anywhere}
+#listIntro{border-top:1px solid var(--line);padding:16px 3px}
+#listHero{display:flex;align-items:center;gap:19px;margin:20px 0 23px}
+#listHero div{min-width:0}
+#listHero small{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:1px}
+#listHero h2{font:600 24px/1.28 serif;overflow-wrap:anywhere;margin:6px 0}
+#listHero p{margin:0}
+#heroArt .mixCover{width:115px;height:101px}
+#heroArt .mixSleeve{border-radius:17px}
+#listButtons,.pairButtons{display:flex;align-items:center;gap:12px}
+#listButtons button,.pairButtons button{min-width:0;flex:1;padding-inline:5px;font-size:14px}
+#listButtons svg{width:17px}
+#entries{margin-top:17px}
+.mixSong{display:flex;align-items:center;gap:7px;border-bottom:1px solid var(--line)}
+.mixNumber{font-size:12px;width:24px;color:var(--muted);font-variant-numeric:tabular-nums}
+.mixSong .mixRow{flex:1;gap:10px}
+.mixSong .minus{padding:0;min-width:44px;margin-right:-6px;color:var(--muted)}
+.mixSong .minus i{border:1px solid var(--line);border-radius:50%;padding:1px}
+.minus svg{width:15px;height:15px}
+#listMessage{text-align:center;padding-top:17px}
+.unavailable strong{color:var(--muted)}
+.sheet{width:min(94%,460px);margin:auto auto 10px;padding:22px;max-height:94vh;overflow:auto;border-radius:24px;box-shadow:0 10px 38px #1318221a}
+.sheet h3{font-size:18px;font-weight:600;line-height:1.35;margin-bottom:14px}
+.sheetScroll{overflow:auto;max-height:46vh;overscroll-behavior:contain;margin:11px 0 0}
+.sheet .mixRow{margin:0;gap:12px}
+.sheet .mixCover{width:49px;height:44px}
+.sheet .mixSleeve{border-radius:9px}
+.sheet p{margin:5px 0 12px;text-align:center}
+.sheet .danger,#nameError{color:#b64a34}
+.dark .sheet .danger,.dark #nameError{color:#ffa48b}
+#nameError:empty{display:none}
+#collectionName{padding:13px 15px;background:var(--pale);border-radius:14px;font-size:16px;width:100%}
+.sheet .switch button{padding-inline:5px;margin:0}
+.sheet .search{margin-top:12px;background:var(--bg)}
+#songSheet[open]{display:flex;flex-direction:column;max-height:92vh}
+#songSheet .sheetScroll{min-height:64px}
+#songSheet .pairButtons,#songSheet .switch,#songSheet .search{flex:none}
+.choice i{border-radius:50%;border:1px solid var(--line);padding:2px;color:transparent}
+.choice[aria-pressed=true] i{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.choice svg{width:16px;height:16px;stroke-width:2.5}
+@media(max-width:365px){
+ #songs>div{gap:2px}
+ #songs button.action{padding:0 6px}
+ #songs button.addToList{min-width:32px;padding:0}
+ #songs button.action:last-child{padding:0 7px}
+ #songs b{width:35px;height:38px}
+ #heroArt .mixCover{width:91px;height:83px}
+ #listHero h2{font-size:21px}
+}

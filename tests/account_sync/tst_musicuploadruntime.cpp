@@ -2,6 +2,11 @@
 #include "account_sync/musicuploadruntime.h"
 
 #include <QDateTime>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QNetworkProxy>
+#include <QScopeGuard>
+#include "task_core/transferlimits.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -192,6 +197,9 @@ private slots:
     void doesNotStartWithoutAccountSession();
     void streamsBoundedChunksAndKeepsProgressMonotonic();
     void cancellationAndSessionChangeCloseSources();
+    void batchControlsAndHistory();
+    void pacedDeviceStreamsToLocalSocket();
+    void resumesConfirmedPartsAndSupportsLegacyServers();
 };
 
 void MusicUploadRuntimeTest::doesNotStartWithoutAccountSession()
@@ -261,6 +269,142 @@ void MusicUploadRuntimeTest::streamsBoundedChunksAndKeepsProgressMonotonic()
     }));
     QCOMPARE(runtime.tasks().constLast().state, QStringLiteral("pending_review"));
     QCOMPARE(runtime.tasks().constLast().sentBytes, qint64(data.size()));
+}
+
+void MusicUploadRuntimeTest::resumesConfirmedPartsAndSupportsLegacyServers()
+{
+    QTemporaryDir directory;
+    constexpr qint64 part = 1024 * 1024;
+    const auto path = createAudioFile(directory,QByteArray(part,'z')+"last bytes");
+    UploadTestConnections connections;
+    UploadNetwork auth, network;
+    AccountSessionRuntime account(&connections,
+        std::make_unique<EphemeralAccountCredentialStore>(),&auth,nullptr);
+    signIn(account,auth);
+    QString id;
+    {
+        MusicUploadRuntime runtime(&account,&network,{},nullptr);
+        runtime.setStorageDirectory(directory.path());
+        id = runtime.enqueue(path);
+        QCOMPARE(network.requests.last().url().path(),QString("/v1/uploads/parts"));
+        QCOMPARE(network.requests.last().rawHeader("X-QtMusic-Offset"),QByteArray("0"));
+        const auto body = network.outgoingDevices.last()->readAll();
+        QVERIFY(body.contains(QByteArray(part,'z')));
+        QVERIFY(!body.contains("last bytes"));
+        network.replies.last()->complete(200,envelope({{"status","receiving"},
+            {"received_bytes",part},{"upload_id","upl-1"}}));
+        QCOMPARE(network.requests.size(),2);
+        QCOMPARE(runtime.tasks().first().sentBytes,part);
+        QVERIFY(runtime.control(id,"pause"));
+    }
+    MusicUploadRuntime runtime(&account,&network,{},nullptr);
+    runtime.setStorageDirectory(directory.path());
+    QCOMPARE(runtime.tasks().first().sentBytes,part);
+    QVERIFY(runtime.control(id,"resume"));
+    QTRY_COMPARE(network.requests.size(),3);
+    QCOMPARE(network.requests.last().rawHeader("X-QtMusic-Offset"),QByteArray::number(part));
+    QCOMPARE(network.requests.last().rawHeader("X-QtMusic-Transfer"),id.toUtf8());
+    const auto tail = network.outgoingDevices.last()->readAll();
+    QVERIFY(tail.contains("last bytes"));
+    QVERIFY(tail.size() < 1024);
+    network.replies.last()->complete(200,envelope({{"status","pending_review"},
+        {"received_bytes",part+10},{"upload_id","upl-1"}}));
+    QCOMPARE(runtime.tasks().first().state,QString("pending_review"));
+    const auto legacy = runtime.enqueue(path);
+    network.replies.last()->complete(404, {});
+    QCOMPARE(network.requests.last().url().path(),QString("/upload"));
+    QVERIFY(!network.requests.last().hasRawHeader("X-QtMusic-Transfer"));
+    const auto complete = network.outgoingDevices.last()->readAll();
+    QVERIFY(complete.contains(QByteArray(part,'z')+"last bytes"));
+    runtime.cancel(legacy);
+}
+
+void MusicUploadRuntimeTest::pacedDeviceStreamsToLocalSocket()
+{
+    QTemporaryDir directory;
+    const QByteArray bytes(192 * 1024,'m');
+    const auto path = createAudioFile(directory,bytes);
+    UploadTestConnections connections;
+    UploadNetwork auth, network;
+    AccountSessionRuntime account(&connections,
+        std::make_unique<EphemeralAccountCredentialStore>(),&auth,nullptr);
+    signIn(account,auth);
+    MusicUploadRuntime runtime(&account,&network,{},nullptr);
+    TransferLimits::uploadKiB.store(512);
+    const auto reset = qScopeGuard([]{ TransferLimits::uploadKiB.store(0); });
+    const auto id = runtime.enqueue(path);
+    QTcpServer receiver;
+    QVERIFY(receiver.listen(QHostAddress::LocalHost));
+    QNetworkAccessManager sender;
+    sender.setProxy(QNetworkProxy::NoProxy);
+    QNetworkRequest request(QUrl(QString("http://127.0.0.1:%1/upload").arg(receiver.serverPort())));
+    const auto size = network.requests.last().header(QNetworkRequest::ContentLengthHeader).toLongLong();
+    request.setHeader(QNetworkRequest::ContentLengthHeader,size);
+    request.setAttribute(QNetworkRequest::DoNotBufferUploadDataAttribute,true);
+    QElapsedTimer clock;
+    clock.start();
+    auto* reply = sender.post(request,network.outgoingDevices.last());
+    QTRY_VERIFY_WITH_TIMEOUT(receiver.hasPendingConnections(),2000);
+    auto* socket = receiver.nextPendingConnection();
+    QByteArray received;
+    auto drained = [&]() {
+        received.append(socket->readAll());
+        const auto header = received.indexOf("\r\n\r\n");
+        return header >= 0 && received.size()-header-4 == size;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(drained(),5000);
+    QVERIFY(clock.elapsed() >= 200);
+    QVERIFY(received.contains(bytes));
+    socket->write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    QTRY_VERIFY(reply->isFinished());
+    QCOMPARE(reply->error(),QNetworkReply::NoError);
+    runtime.cancel(id);
+}
+
+void MusicUploadRuntimeTest::batchControlsAndHistory()
+{
+    QTemporaryDir directory;
+    const auto a = createAudioFile(directory,QByteArray(1024,'x'));
+    const auto b = directory.filePath("second.flac");
+    QVERIFY(QFile::copy(a,b));
+    UploadTestConnections connections;
+    UploadNetwork auth, network;
+    AccountSessionRuntime account(&connections,
+        std::make_unique<EphemeralAccountCredentialStore>(),&auth,nullptr);
+    signIn(account,auth);
+    QString first, second;
+    {
+        MusicUploadRuntime runtime(&account,&network,{},nullptr);
+        runtime.setStorageDirectory(directory.path());
+        runtime.setConcurrency(1);
+        runtime.enqueueFiles({a,b,a});
+        QCOMPARE(runtime.tasks().size(),2);
+        QCOMPARE(network.requests.size(),1);
+        first = runtime.tasks()[0].taskId;
+        second = runtime.tasks()[1].taskId;
+        QCOMPARE(runtime.tasks()[1].state,QString("queued"));
+        QVERIFY(runtime.control(first,"pause"));
+        QTRY_COMPARE(network.requests.size(),2);
+        QCOMPARE(runtime.tasks()[0].state,QString("paused"));
+        network.replies.last()->complete(429,envelope({{"error_code","daily_quota"}}));
+        QCOMPARE(runtime.tasks()[1].state,QString("failed"));
+        QVERIFY(runtime.control(second,"retry"));
+        QTRY_COMPARE(network.requests.size(),3);
+    }
+    MusicUploadRuntime runtime(&account,&network,{},nullptr);
+    runtime.setStorageDirectory(directory.path());
+    QCOMPARE(runtime.tasks().size(),2);
+    QCOMPARE(runtime.tasks()[0].state,QString("paused"));
+    QCOMPARE(runtime.tasks()[1].state,QString("paused"));
+    QCOMPARE(network.requests.size(),3);
+    QVERIFY(runtime.control(first,"resume"));
+    QTRY_COMPARE(network.requests.size(),4);
+    QVERIFY(runtime.control(second,"cancel"));
+    QVERIFY(runtime.control(second,"clear"));
+    QCOMPARE(runtime.tasks().size(),1);
+    network.replies.last()->complete(200,envelope({{"upload_id","ok"},{"status","pending_review"}}));
+    QCOMPARE(runtime.tasks().first().state,QString("pending_review"));
+    QVERIFY(!runtime.control(first,"retry"));
 }
 
 void MusicUploadRuntimeTest::cancellationAndSessionChangeCloseSources()

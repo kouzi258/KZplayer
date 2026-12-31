@@ -59,12 +59,6 @@ public:
     void setSynchronizationPrerequisite(std::function<bool()> prerequisite);
 
 private:
-    struct Observer
-    {
-        QPointer<QObject> context;
-        std::function<void()> callback;
-    };
-
     void uploadPending();
     void beginSynchronization(bool retainAuthorizationRetry);
     bool recoverUnauthorized(int status, const QString& rejection, const QString& error);
@@ -87,14 +81,13 @@ private:
     void finish();
     void fail(const QString& message);
     void refreshSnapshot();
-    void notifyObservers();
+    Q_SIGNAL void snapshotChanged();
 
     AccountSessionRuntime* m_accountSession = nullptr;
     LibraryUserDataCoordinator* m_coordinator = nullptr;
     std::unique_ptr<QNetworkAccessManager> m_ownedNetwork;
     QNetworkAccessManager* m_network = nullptr;
     UserDataSyncSnapshot m_snapshot;
-    QList<Observer> m_observers;
     bool m_repeatRequested = false;
     bool m_waitingForSession = false;
     bool m_authorizationRetried = false;
